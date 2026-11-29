@@ -1439,17 +1439,16 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     {canSee('networks')&&<><button onClick={()=>flowAction('route')}>Маршрут</button>
     <button onClick={()=>flowAction('security')}>СЗИ</button></>}
   </div>
-  const relationScope=<>
-        {(!flowEditMode||viewSystem)&&<select aria-label={layer==='flows'?'Система потоков':'Фокус на ИС'} value={viewSystem} disabled={mapNavigationLocked} onChange={event=>{
+  const relationScope=
+    (!flowEditMode||viewSystem)&&<select aria-label={layer==='flows'?'Система потоков':'Фокус на ИС'} value={viewSystem} disabled={mapNavigationLocked} onChange={event=>{
           setViewSystem(event.target.value);setFlowComponentFocus('');setSelectedFlow('')
           setHomeFocusSystemId('');setInspectorOpen(false)
         }}>
           <option value="">{hasAreaScope?'Все участники областей':'Все системы'}</option>
           {objects.map(system=><option key={system.id} value={system.id} disabled={hasAreaScope&&registryRegions!==null&&!allowedFlowSystems.has(system.id)}>{system.name}</option>)}
-        </select>}
-        {layer==='flows'&&canWrite('flows')&&<button type="button" disabled={mapNavigationLocked} className={flowEditMode?'primary':''} aria-pressed={flowEditMode}
-          onClick={()=>openFlowWorkspace(viewSystem,!flowEditMode)}>{flowEditMode?'Вернуться в реестр':'Редактор потоков'}</button>}
-  </>
+        </select>
+  const relationEditAction=layer==='flows'&&canWrite('flows')&&<button type="button" disabled={mapNavigationLocked} className={flowEditMode?'primary':''} aria-pressed={flowEditMode}
+          onClick={()=>openFlowWorkspace(viewSystem,!flowEditMode)}>{flowEditMode?'Вернуться в реестр':'Редактор потоков'}</button>
   return <div className={`shell shellNoCatalog${inspectorOpen&&!inspectorExpanded?" shellInspectorOpen":""}${diagramEditing?" shellDiagramEditing":""}`}>
     <header ref={globalHeaderRef} className="globalHeader workspaceHeader" aria-label="Главная панель Architecture Hub">
       <div className="globalBrand" aria-label="Architecture Hub"><span aria-hidden="true" className="globalBrandMark"/><strong>ArchHub</strong><BuildVersion /></div>
@@ -1534,7 +1533,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
         <div className="knowledgeWorkspaceHead workspaceActionBar"><div><h2>База знаний</h2></div><label className="knowledgeSearch">Поиск системы <input type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Название ИС"/></label>{wikiPublicUrl&&<a href={wikiPublicUrl} target="_blank" rel="noopener noreferrer" className="knowledgeOpenLink">Открыть Wiki.js ↗</a>}</div>
         {wikiStatus==='connected'?<div className="knowledgeWorkspaceStatus" role="status"><strong>Интеграция подключена</strong><p>Выберите информационную систему, чтобы искать статьи и привязывать документацию к её паспорту.</p></div>:<div className="knowledgeWorkspaceStatus" role="status"><strong>{wikiStatus==='checking'?'Проверяем подключение…':wikiStatus==='unconfigured'?'Wiki.js ещё не подключена к Architecture Hub':'Подключение Wiki.js не удалось проверить'}</strong><p>Документацию системы можно открыть из списка ниже.</p></div>}
         <div className="knowledgeWorkspaceSystems"><div className="knowledgeWorkspaceList">{objects.filter(o=>!search||o.name.toLowerCase().includes(search.toLowerCase())).map(o=><button key={o.id} type="button" onClick={()=>{setSelected(o.id);setInspectorOpen(true);setPanelTab('knowledge')}}><span>{o.name}</span><small>Открыть документацию</small></button>)}</div>{!objects.length&&<p>После входа здесь появятся информационные системы.</p>}</div>
-      </section>:layer==='home'||flowMapActive ? <ArchitectureHome scopeControls={relationScope} flowSystemId={viewSystem} onFlowSystemChange={setViewSystem} selectedAreaIds={areaIds} setSelectedAreaIds={setAreaIds} onOpenFlow={openFlowCard} onNavigationLockChange={setMapNavigationLocked} mode={flowMapActive?flowView:homeEntry} logical={{
+      </section>:layer==='home'||flowMapActive ? <ArchitectureHome scopeControls={relationScope} editAction={relationEditAction} flowSystemId={viewSystem} onFlowSystemChange={setViewSystem} selectedAreaIds={areaIds} setSelectedAreaIds={setAreaIds} onOpenFlow={openFlowCard} onNavigationLockChange={setMapNavigationLocked} mode={flowMapActive?flowView:homeEntry} logical={{
         relations, positions, controls: <><select aria-label="Схема" value={diagramId} onChange={e => selectDiagram(e.target.value)}>
           {!diagrams.length && <option value="">Основная карта</option>}
           {diagrams.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
@@ -1664,6 +1663,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
           <div className="relationToolbar registryRelationToolbar" role="group" aria-label="Инструменты потоков и связей">
           {relationScope}
           {!flowEditMode&&workspaceFilters}
+          {relationEditAction}
           <div className="relationCount">{flowView==='diagram'&&<label className="flowDetailControl">Детализация <select aria-label="Детализация схемы потоков" value={flowDetailPreference} onChange={e=>{setFlowDetailPreference(e.target.value as 'auto'|'systems'|'components');setSelectedFlow('');setExpandedFlowPair('')}}><option value="auto">Автоматически</option><option value="systems">По системам</option><option value="components">Все компоненты</option></select></label>}<span>{visibleFlows.length} потоков</span>
           {flowView==='diagram'&&selectedFlow&&flowTools}
           {scopedFlowRegistry&&<button type="button" onClick={()=>{setAreaIds([]);setViewSystem('')}}>Сбросить бизнес-области</button>}</div>

@@ -212,7 +212,7 @@ export function FlowSequence({toolbarControls,searchResults,onOpenFlow,exchanges
       </div>}
       {storageError&&<span role="status">Настройки доступны до закрытия страницы.</span>}
     </div>
-    <span>{current
+    <span className="sequenceStatus">{current
         ?'Общий сценарий · версия '+current.revision+(current.process_id?' · БП: '+(processes.find(p=>p.id===current.process_id)?.name||'Неизвестен'):'')
         :settings.order.length?'Порядок шагов задан в этом браузере':'Потоки по названию · порядок шагов не задан'}</span>
     {searchResults}

@@ -77,11 +77,20 @@ body {font-family:var(--hub-font-family)}
 .shell .main > .incidentWorkspace {padding:0}
 .shell .main > .incidentWorkspace > .incidentTable,
 .shell .sectionScene .decisionRegister > .decisionTable {margin-inline:var(--hub-gutter)}
-.shell .main :is(.architectureRegistryTableWrap,.systemsTableWrap,.decisionTable,.networkTableWrap,.businessMatrixScroll) table {
+.shell .main .workspaceTable {
   font:400 var(--hub-control-size)/var(--hub-line-height) var(--hub-font-family);
 }
-.shell .main :is(.architectureRegistryTableWrap,.systemsTableWrap,.decisionTable,.networkTableWrap,.businessMatrixScroll) th {
-  font-size:var(--hub-caption-size);font-weight:600;color:var(--hub-muted);
+.shell .main .workspaceTable thead th {
+  font-size:var(--hub-caption-size);
+  font-weight:600;
+  color:var(--hub-muted);
+  background:var(--hub-canvas);
+}
+@media (min-width:721px) {
+  .shell .main .workspaceTable :is(th,td) {
+    padding:var(--hub-gap) var(--hub-gutter);
+    border-bottom-color:var(--hub-line);
+  }
 }
 .shell .main :is(.knowledgeWorkspaceSystems,.architectureRegistry,.resourceMapHead,.businessMatrix) h3 {
   font:650 var(--hub-text-size)/var(--hub-line-height) var(--hub-font-family);

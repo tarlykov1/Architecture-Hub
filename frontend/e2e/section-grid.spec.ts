@@ -56,6 +56,18 @@ for (const width of [390, 1440]) {
           expect(control.left, control.name).toBeGreaterThanOrEqual(-1)
           expect(control.right, control.name).toBeLessThanOrEqual(width+1)
         }
+        if (['/business', '/systems', '/networks', '/decisions'].includes(path)) {
+          const table = page.locator('table.workspaceTable')
+          await expect(table).toHaveCount(1)
+          await expect(table).toHaveCSS('font-family', family)
+          await expect(table).toHaveCSS('font-size', '13px')
+          const heading = table.locator('thead th').first()
+          await expect(heading).toHaveCSS('font-size', '12px')
+          await expect(heading).toHaveCSS('font-weight', '600')
+          if (width === 1440) {
+            await expect(heading).toHaveCSS('padding', '8px 16px')
+          }
+        }
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+1)
         const badge = page.getByLabel('Версия сборки', {exact:true})
         await expect(badge).toHaveCount(1)

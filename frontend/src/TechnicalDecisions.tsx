@@ -80,7 +80,7 @@ export default function TechnicalDecisions({request, profile, systems, items, fl
   const close=()=>{select('');setSchema(false)}
   return <section className="decisionWorkspace" aria-label="Технические решения">
     {!schema&&<div className="decisionRegister">
-      <header><h2>Технические решения</h2>{canCreate&&<button className="primary" onClick={()=>{close();setCreating(true)}}><Plus size={15}/>Создать решение</button>}</header>
+      <header><h2>Технические решения</h2>{canCreate&&<button className="primary" onClick={()=>{close();setCreating(true)}}><Plus size={15}/>Создать решение</button>}
       <div className="decisionFilters">
         <div className="decisionFilterTabs workspaceActionBar" role="group" aria-label="Статус решения">
           {myService && <button type="button" aria-pressed={showQueue} onClick={()=>setFilter('mine')}>Моё согласование · {myQueue.length}</button>}
@@ -89,6 +89,7 @@ export default function TechnicalDecisions({request, profile, systems, items, fl
         <input type="search" aria-label="Поиск решений" placeholder="Найти решение" value={query} onChange={e=>setQuery(e.target.value)}/>
         <button disabled={!filter&&!query} onClick={()=>{setFilter('');setQuery('')}}>Сбросить</button>
       </div>
+      </header>
       {loading?<p role="status">Загрузка…</p>:<div className="decisionTable"><table><thead><tr><th scope="col">Название</th><th scope="col">Статус</th><th scope="col">Система</th><th scope="col">Обновлено</th></tr></thead>
         <tbody>{visible.map(row=><tr key={row.id} className={selection===row.id?'current':''}>
           <td><button className="entityName" onClick={()=>{setCreating(false);setOpenReview(showQueue);select(row.id)}}><FileText size={15}/>{row.title}</button></td>

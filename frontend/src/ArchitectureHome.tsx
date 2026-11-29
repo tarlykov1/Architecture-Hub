@@ -40,7 +40,7 @@ type LogicalMap = {
  move: (id:string, point:{x:number;y:number}, startingPositions?:LogicalMap['positions'])=>void
  onConnect: (connection:Connection)=>void
 }
-export default function ArchitectureHome({flowSystemId,onFlowSystemChange,selectedAreaIds,setSelectedAreaIds,onNavigationLockChange,onOpenFlow,mode,logical,systems,components,flows,processes,categories,links,onOpenProcess,onOpenSystem,onCloseSystem,inspectorOpen,onOpenComponents,onOpenComponent,focusSystemId='',request,canEditLayers=false,canEditFlows=false}:{flowSystemId:string;onFlowSystemChange:(id:string)=>void;selectedAreaIds:string[];setSelectedAreaIds:React.Dispatch<React.SetStateAction<string[]>>;onNavigationLockChange:(locked:boolean)=>void;onOpenFlow:(id:string)=>void;mode:OverviewMode;logical:LogicalMap;systems:System[];components:Component[];flows:Flow[];processes:Process[];categories:Category[];links:Link[];networks:Network[];interfaces:Interface[];onOpenProcess?:(id:string)=>void;onOpenSystem:(id:string)=>void;onCloseSystem:()=>void;inspectorOpen:boolean;onOpenComponents:(id:string)=>void;onOpenComponent:(id:string)=>void;onOpenNetworks:()=>void;focusSystemId?:string;request?:<T>(url:string,init?:RequestInit)=>Promise<T>;canEditLayers?:boolean;canEditFlows?:boolean}){
+export default function ArchitectureHome({scopeControls,editAction,flowSystemId,onFlowSystemChange,selectedAreaIds,setSelectedAreaIds,onNavigationLockChange,onOpenFlow,mode,logical,systems,components,flows,processes,categories,links,onOpenProcess,onOpenSystem,onCloseSystem,inspectorOpen,onOpenComponents,onOpenComponent,focusSystemId='',request,canEditLayers=false,canEditFlows=false}:{scopeControls:React.ReactNode;editAction:React.ReactNode;flowSystemId:string;onFlowSystemChange:(id:string)=>void;selectedAreaIds:string[];setSelectedAreaIds:React.Dispatch<React.SetStateAction<string[]>>;onNavigationLockChange:(locked:boolean)=>void;onOpenFlow:(id:string)=>void;mode:OverviewMode;logical:LogicalMap;systems:System[];components:Component[];flows:Flow[];processes:Process[];categories:Category[];links:Link[];networks:Network[];interfaces:Interface[];onOpenProcess?:(id:string)=>void;onOpenSystem:(id:string)=>void;onCloseSystem:()=>void;inspectorOpen:boolean;onOpenComponents:(id:string)=>void;onOpenComponent:(id:string)=>void;onOpenNetworks:()=>void;focusSystemId?:string;request?:<T>(url:string,init?:RequestInit)=>Promise<T>;canEditLayers?:boolean;canEditFlows?:boolean}){
  const [layers,setLayers]=useState({systems:true,components:false,flows:false,business:false})
  const sequence=mode==='sequence'
  const mapMode=sequence?'flows':mode
@@ -322,13 +322,12 @@ export default function ArchitectureHome({flowSystemId,onFlowSystemChange,select
    style:{stroke:'#69707e',strokeWidth:1.4}
  })):[]
  const environments=[...new Set(components.map(c=>String(c.details.environment||'').toLowerCase()).filter(Boolean))].sort()
- return <section className="homeMap" aria-label="Главная карта архитектуры">
-  <div className="overviewToolbar">
-
+ const toolbarControls=<>
+ {scopeControls}
  <div className="homeMapTools"><input aria-label="Поиск на карте" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Найти систему или ВМ…"/><Disclosure label="Фильтры и слои"><select aria-label="Контур карты" value={environment} onChange={e=>setEnvironment(e.target.value)}><option value="all">Все контуры</option>{environments.map(e=><option key={e} value={e}>{e}</option>)}</select>
   {!sequence&&<details className="homeMapLayersDisclosure"><summary>Слои карты <span aria-hidden="true">▾</span></summary><div className="homeMapLayers" aria-label="Слои карты">{([['systems','Информационные системы']] as const).map(([key,label])=><label key={key}><input type="checkbox" checked={layers[key]} onChange={e=>setLayers(old=>({...old,[key]:e.target.checked}))}/>{label}</label>)}</div></details>}</Disclosure></div>
-  </div>
-  {logicalMode&&<div className="overviewToolbar" role="group" aria-label="Раскладка логических связей">{logical.controls}
+  {editAction}
+  {logicalMode&&<div className="relationLayoutTools" role="group" aria-label="Раскладка логических связей">{logical.controls}
     {Object.keys(logical.positions).length>0&&<label><input type="checkbox" disabled={editingSystems} checked={manualLayout} onChange={event=>setManualLayout(event.target.checked)}/> Ручная раскладка</label>}
     {canEditLayers&&<button type="button" aria-pressed={editingSystems} onClick={logical.toggleEdit}>{editingSystems?'Завершить редактирование':'Редактировать схему'}</button>}
   </div>}
@@ -348,14 +347,8 @@ export default function ArchitectureHome({flowSystemId,onFlowSystemChange,select
    setLayers({systems:true,components:false,flows:false,business:false})
  }}>Сбросить фильтры</button>
  </div>}
- {!logicalMode&&!sequence&&!editingLayers&&selectedAreas.length>0&&!mapSystems.some(system=>areaLabels.has(system.id))&&<p role="status">Среди показанных систем нет участников выбранных областей.</p>}
-  {!sequence&&!logicalMode&&!editingLayers&&onOpenProcess&&(selectedAreas.length>0||contextSystem)&&
-    <section className="overviewProcessContext" aria-label="Связанные бизнес-процессы">
-      <strong>{selectedAreas.length?'Процессы выбранных областей':'Процессы ИС'}{contextSystem?' · '+contextSystem.name:''}</strong>
-      {contextProcesses.map(p=><button type="button" key={p.id} onClick={()=>onOpenProcess(p.id)}>{p.name}</button>)}
-      {!contextProcesses.length&&<span>{contextSystem?'Для этой ИС связи с процессами не указаны.':'В области пока нет процессов.'}</span>}
-    </section>}
-  {query.trim()&&<div className="homeMapSearchMatches" role="region" aria-label="Результаты поиска по архитектуре">
+ </>
+ const searchResults=query.trim()&&<div className="homeMapSearchMatches" role="region" aria-label="Результаты поиска по архитектуре">
     <strong>Найденные ИС: {filteredSystems.length}</strong>
     {!filteredSystems.length&&<span>Системы не найдены.</span>}
     {filteredSystems.slice(0,12).map(system=><div key={system.id} className="homeMapSearchMatch">
@@ -365,8 +358,18 @@ export default function ArchitectureHome({flowSystemId,onFlowSystemChange,select
       <button type="button" disabled={!canSelectSystem(system.id)} onClick={()=>onOpenComponents(system.id)} aria-label={`Открыть компоненты ИС из поиска: ${system.name}`}>Компоненты</button>
     </div>)}
     {filteredSystems.length>12&&<small>Показаны первые 12 систем. Уточните запрос.</small>}
-  </div>}
-  {sequence&&<FlowSequence onOpenFlow={onOpenFlow} exchanges={exchanges} systems={systems} visible={visibleIds} processes={processes} request={request} canEdit={canEditFlows}/>}
+  </div>
+ return <section className="homeMap" aria-label="Главная карта архитектуры">
+  {!sequence&&<div className="relationToolbar" role="group" aria-label="Инструменты потоков и связей">{toolbarControls}</div>}
+ {!logicalMode&&!sequence&&!editingLayers&&selectedAreas.length>0&&!mapSystems.some(system=>areaLabels.has(system.id))&&<p role="status">Среди показанных систем нет участников выбранных областей.</p>}
+  {!sequence&&!logicalMode&&!editingLayers&&onOpenProcess&&(selectedAreas.length>0||contextSystem)&&
+    <section className="overviewProcessContext" aria-label="Связанные бизнес-процессы">
+      <strong>{selectedAreas.length?'Процессы выбранных областей':'Процессы ИС'}{contextSystem?' · '+contextSystem.name:''}</strong>
+      {contextProcesses.map(p=><button type="button" key={p.id} onClick={()=>onOpenProcess(p.id)}>{p.name}</button>)}
+      {!contextProcesses.length&&<span>{contextSystem?'Для этой ИС связи с процессами не указаны.':'В области пока нет процессов.'}</span>}
+    </section>}
+  {!sequence&&searchResults}
+  {sequence&&<FlowSequence toolbarControls={toolbarControls} searchResults={searchResults} onOpenFlow={onOpenFlow} exchanges={exchanges} systems={systems} visible={visibleIds} processes={processes} request={request} canEdit={canEditFlows}/>}
   {!sequence&&layers.systems&&<div className={editingLayers?'homeLayerEditorStage editing':'homeLayerEditorStage'}>
 
    {editingLayers&&<div className="homeLayerTools" role="toolbar" aria-label="Инструменты слоёв">

@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useRef,useState,type ReactNode} from 'react'
 import {Background,Controls,MarkerType,Position,ReactFlow,type Edge,type Node} from '@xyflow/react'
 import {architectureIcon} from './DiagramVisual'
 import {assetKinds,placeName,type Asset,type Place,type Request} from './equipment'
@@ -7,7 +7,7 @@ import {ResourceEquipmentLinks} from './ResourceEquipmentLinks'
 import './resourceMap.css'
 
 type Component={id:string;parent_id:string|null;name:string;kind:string;description:string}
-type Props={system:{id:string;name:string};items:Component[];request:Request;onOpen:(id:string)=>void;readAssets:boolean;canEditAssets:boolean;canEditComponents:boolean
+type Props={scopeControls:ReactNode;system:{id:string;name:string};items:Component[];request:Request;onOpen:(id:string)=>void;readAssets:boolean;canEditAssets:boolean;canEditComponents:boolean
   onCreate:()=>void;onSaved:(moves:Map<string,string|null>)=>void;onOpenAsset:(id:string)=>void}
 type Card={id:string;name:string;kind:string;detail?:string;open?:()=>void}
 const lanes=['Информационная система','Приложения и сервисы','Виртуальные машины','Серверы','Хранение данных','Сетевое оборудование']
@@ -19,7 +19,7 @@ function componentLane(kind:string){
   return 1
 }
 
-export default function SystemResourceMap({system,items,request,onOpen,readAssets,canEditAssets,canEditComponents,onCreate,onSaved,onOpenAsset}:Props){
+export default function SystemResourceMap({scopeControls,system,items,request,onOpen,readAssets,canEditAssets,canEditComponents,onCreate,onSaved,onOpenAsset}:Props){
   const [editor,setEditor]=useState<'placement'|'equipment'|null>(null)
   const [assetId,setAssetId]=useState('')
   const [notice,setNotice]=useState('')
@@ -83,6 +83,7 @@ export default function SystemResourceMap({system,items,request,onOpen,readAsset
     y+=height+22
   })
   return <section aria-label="Ресурсная карта ИС">
+    <div className="resourceMapControls">{scopeControls}
     <header className="resourceMapHead"><h3>{system.name}</h3>
       {(canEditComponents||canEditAssets)&&<div className="resourceCompositionActions workspaceActionBar" role="group" aria-label="Действия ресурсной карты">
         {canEditComponents&&<>
@@ -91,7 +92,7 @@ export default function SystemResourceMap({system,items,request,onOpen,readAsset
         </>}
         {canEditAssets&&<button type="button" onClick={()=>openEquipment('')}>Связать оборудование</button>}
       </div>}
-    </header>
+    </header></div>
     {notice&&<p role="status">{notice}</p>}
     {editor&&<div className="architectureDrawerBackdrop" onMouseDown={event=>{if(event.target===event.currentTarget)close()}}>
       <section className="architectureDrawer resourceCompositionDrawer" role="dialog" aria-modal="true" aria-label="Состав ресурсной карты" ref={panel}>

@@ -99,7 +99,7 @@ export default function SystemResourceMap({system,items,request,onOpen,readAsset
         {editor==='placement'&&<PlacementEditor items={items} systemId={system.id} request={request} onCancel={close} onSaved={moves=>{
           onSaved(moves);setNotice('Размещение сохранено');setEditor(null)
         }}/>}
-        {editor==='equipment'&&<ResourceEquipmentLinks items={items} systemId={system.id} assets={assets} initialAssetId={assetId} request={request} onSaved={asset=>{
+        {editor==='equipment'&&<ResourceEquipmentLinks items={items} systemId={system.id} assets={assets} initialAssetId={assetId} request={request} onRefresh={setAssets} onSaved={asset=>{
           setAssets(current=>current.map(item=>item.id===asset.id?asset:item));setNotice('Связи оборудования сохранены');setEditor(null)
         }}/>}
       </section>

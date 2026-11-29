@@ -7,9 +7,10 @@ type Props={
   systemId:string
   initialAssetId:string
   request:Request
+  onRefresh:(assets:Asset[])=>void
   onSaved:(asset:Asset)=>void
 }
-export function ResourceEquipmentLinks({assets,items,systemId,initialAssetId,request,onSaved}:Props){
+export function ResourceEquipmentLinks({assets,items,systemId,initialAssetId,request,onRefresh,onSaved}:Props){
   const [assetId,setAssetId]=useState(initialAssetId)
   const [changes,setChanges]=useState<Record<string,boolean>>({})
   const [busy,setBusy]=useState(false)
@@ -17,6 +18,16 @@ export function ResourceEquipmentLinks({assets,items,systemId,initialAssetId,req
   const asset=assets.find(entry=>entry.id===assetId)
   const previous=items.filter(item=>asset?.equipment?.component_ids.includes(item.id)).map(item=>item.id)
   const dirty=Object.keys(changes).length>0
+  async function refresh(){
+    if(busy)return
+    if(dirty&&!window.confirm('Загрузить текущие связи и отменить несохранённые изменения?'))return
+    setBusy(true)
+    try{
+      const updated=await request<Asset[]>('/api/network-assets')
+      onRefresh(updated);setChanges({});setError('')
+      if(!updated.some(item=>item.id===assetId))setAssetId('')
+    }catch(e){setError(String(e))}finally{setBusy(false)}
+  }
   async function save(event:React.FormEvent){
     event.preventDefault()
     if(!asset||!dirty||busy)return
@@ -48,7 +59,7 @@ export function ResourceEquipmentLinks({assets,items,systemId,initialAssetId,req
     </fieldset>}
     {!assets.length&&<p>В реестре оборудования пока нет устройств.</p>}
     {!items.length&&<p>Добавьте компонент в ИС, чтобы связать его с устройством.</p>}
-    {error&&<p role="alert">{error}</p>}
+    {error&&<div role="alert"><p>{error}</p><button type="button" disabled={busy} onClick={()=>void refresh()}>Обновить связи</button></div>}
     <button className="primary" disabled={!asset||!dirty||busy}>{busy?'Сохранение…':'Сохранить связи'}</button>
   </form>
 }

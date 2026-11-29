@@ -1001,7 +1001,7 @@ test('VM node explains purpose and its owning system, and opens right-side passp
   const drawer=page.getByRole('dialog',{name:'Карточка компонента HR-APP-01'})
   await expect(drawer).toBeVisible()
   await expect(drawer).toContainText('Обработка кадровых событий')
-  await drawer.getByRole('button',{name:'Закрыть ×'}).click()
+  await drawer.getByRole('button',{name:'Закрыть карточку компонента'}).click()
   await expect(drawer).toHaveCount(0)
 })
 

@@ -1,3 +1,4 @@
+import {BusinessAreaFilter,processInBusinessAreas} from './BusinessAreaFilter'
 import React, {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {architectureIcon,DiagramNodeLabel,diagramCardStyle} from './DiagramVisual'
 import {OverviewFlowEdge, type OverviewFlow} from './OverviewFlowEdge'
@@ -160,6 +161,7 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
  }
  const pairProcesses=new Map<string,Process[]>()
  for(const process of processes){
+   if(!processInBusinessAreas(process,selectedAreaIds))continue
    const members=processSystems.get(process.id)
    if(!members)continue
    const ids=[...members].sort()
@@ -211,9 +213,6 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
    if(!canSelectSystem(id))return
    setSelectedSystem(id)
    onOpenSystem(id)
- }
- function toggleArea(id:string){
-   setSelectedAreaIds(ids=>ids.includes(id)?ids.filter(key=>key!==id):[...ids,id])
  }
  function changeArea(group:OverlayGroup,changes:Partial<LayerDraft>){
    // Older installations also store rectangle geometry. Preserve it on membership edits.
@@ -272,7 +271,7 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
  const selectedFlowCount=crossFlows.filter(f=>f.source===selectedSystem||f.target===selectedSystem).length
  const contextSystem = filteredSystems.find(s=>s.id===focus) || selectedSystemInfo
  const contextProcesses = processes.filter(process =>
-   (!selectedAreas.length || selectedAreas.some(group=>group.id==='business:'+process.category_id || group.id==='business:process:'+process.id)) &&
+   processInBusinessAreas(process,selectedAreaIds) &&
    (!contextSystem || links.some(link=>link.process_id===process.id && link.system_id===contextSystem.id))
  )
  const highlightedNodes=nodes.map(node=>{
@@ -332,10 +331,8 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
     {canEditLayers&&<button type="button" aria-pressed={editingSystems} onClick={logical.toggleEdit}>{editingSystems?'Завершить редактирование':'Редактировать схему'}</button>}
   </div>}
   {!logicalMode&&!sequence&&<div className="homeLayerToolbar" role="group" aria-label="Бизнес-области">
- <div className="overviewAreaChips">{overlayGroups.length>0&&<strong>Бизнес-области</strong>}{overlayGroups.map(group=>
-   <button key={group.id} type="button" disabled={editingLayers} aria-pressed={selectedAreaIds.includes(group.id)} onClick={()=>toggleArea(group.id)}>
-     <i className="areaColorKey" aria-hidden="true" style={{backgroundColor:groupColor(group)}}/>{group.name}
-   </button>)}</div>
+ <BusinessAreaFilter areas={overlayGroups.map(group=>({...group,color:groupColor(group)}))}
+   selected={selectedAreaIds} onChange={setSelectedAreaIds} disabled={editingLayers}/>
  {selectedAreas.length>0&&!editingLayers&&<label><input type="checkbox" checked={membersOnly} onChange={event=>setMembersOnly(event.target.checked)}/> Только участники</label>}
  {canEditLayers&&layerApiReady&&!editingLayers&&overlayGroups.length>0&&<button type="button" aria-label="Изменить состав бизнес-областей" onClick={()=>{
    setEditingAreaId(selectedAreas[0]?.id||overlayGroups[0].id);setEditingLayers(true);setLayerError('')

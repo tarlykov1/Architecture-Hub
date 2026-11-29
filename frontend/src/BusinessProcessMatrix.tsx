@@ -45,7 +45,7 @@ export default function BusinessProcessMatrix({processes,passports,systems,flows
    <span>{rows.length} БП · {cols.length} объектов · {marked} связей</span>
   </div>
   <div className="businessMatrixScroll" role="region" aria-label="Таблица зависимостей БП">
-   <table>
+   <table className="workspaceTable">
     <thead><tr><th scope="col">Бизнес-процесс</th><th scope="col">Шаги</th><th scope="col">Владелец</th>{cols.map(item=><th scope="col" key={item.id} title={item.name}>{item.name}</th>)}</tr></thead>
     <tbody>{rows.map(process=>{
       const profile=profiles.get(process.id),related=members.get(process.id)||new Set<string>()

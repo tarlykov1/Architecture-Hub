@@ -1,5 +1,6 @@
+import {ActionBar, ActionButton} from './ActionButton'
 import {useEffect,useState} from 'react'
-import {ArrowDown,ArrowUp,ChevronRight,Download,Plus,Save,Trash2} from 'lucide-react'
+import {ArrowDown,ArrowUp,ChevronRight,Download,Save,Trash2} from 'lucide-react'
 import {buildBusinessProcessMarkdown} from './businessProcessDocument'
 import './businessProcessPassport.css'
 
@@ -32,8 +33,9 @@ function values(p:Passport){
  }))}
 }
 export function BusinessProcessPassport({processId,processes,systems,components,flows,
-  request,canEdit,onClose,onSaved}:{
+  request,canEdit,onClose,onSaved,linkedSystemIds,onOpenSystem,onEditLinks}:{
  processId:string;processes:Process[];systems:System[];components:Component[];flows:Flow[]
+ linkedSystemIds:string[];onOpenSystem?:(id:string)=>void;onEditLinks?:()=>void
  request:Api;canEdit:boolean;onClose:()=>void;onSaved?:(passport:Passport)=>void
 }){
  const [record,setRecord]=useState<Passport|null>(null)
@@ -131,9 +133,18 @@ export function BusinessProcessPassport({processId,processes,systems,components,
     <div><small>Паспорт бизнес-процесса</small><h2>{record?.name||processes.find(p=>p.id===processId)?.name||'Бизнес-процесс'}</h2></div>
     <div className="businessPassportHeaderActions workspaceActionBar">
       {record&&<span className="businessPassportRevision">Версия {record.revision}</span>}
-      <button type="button" aria-label="Закрыть паспорт БП" onClick={close}>Закрыть ×</button>
+      <ActionBar>{onEditLinks&&<ActionButton action="add" label="Добавить связь с ИС" onClick={onEditLinks}/>}<ActionButton action="close" label="Закрыть паспорт БП" onClick={close}/></ActionBar>
     </div>
    </header>
+   <section className="businessPassportLinks" aria-label="Бизнес-связи процесса">
+    <strong>Бизнес-связи процесса</strong>
+    {linkedSystemIds.map(id=>{
+      const name=systems.find(system=>system.id===id)?.name
+      if(!name)return null
+      return onOpenSystem?<button type="button" key={id} onClick={()=>onOpenSystem(id)}>{name}</button>:<span key={id}>{name}</span>
+    })}
+    {!systems.some(system=>linkedSystemIds.includes(system.id))&&<span>Нет связанных систем</span>}
+   </section>
    {loading?<p role="status">Загрузка паспорта…</p>:data&&record?<>
     <div className="businessPassportWorkspace">
      <div className="businessPassportMain">
@@ -143,10 +154,10 @@ export function BusinessProcessPassport({processId,processes,systems,components,
         <button type="button" aria-pressed={view==='map'} onClick={()=>setView('map')}>Схема</button>
        </div>
        <span>{data.steps.length} шагов</span>
-       {canEdit&&<button type="button" disabled={busy||data.steps.length>=100} onClick={()=>{
+       {canEdit&&<ActionButton action="add" label="Добавить шаг" disabled={busy||data.steps.length>=100} onClick={()=>{
         const step=freshStep();step.position=data.steps.length
         modify({steps:[...data.steps,step]});setView('steps');setActiveStep(step.id)
-       }}><Plus size={15}/> Добавить шаг</button>}
+       }}/>}
       </div>
       {view==='map'?<div className="businessStepMap" role="region" aria-label="Схема шагов бизнес-процесса">
        {data.steps.map((step,i)=><div key={step.id} className="businessStepMapRow">

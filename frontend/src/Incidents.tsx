@@ -1,6 +1,6 @@
+import {ActionBar, ActionButton} from './ActionButton'
 import React, {useCallback,useEffect,useState} from 'react'
 import {createPortal} from 'react-dom'
-import {RefreshCw} from 'lucide-react'
 import './incidents.css'
 import {SectionHeader} from './SectionHeader'
 export type Incident = {id:string;title:string;description:string;status:string;severity:string;owner:string;assignee:string;resolution:string;links:{entity_type:string;entity_id:string}[];created_at:string;updated_at:string}
@@ -51,9 +51,9 @@ export default function Incidents({request,systems,components,networks,flows,con
   return <section className="incidentWorkspace" data-workspace-draft={dirty}>
     <SectionHeader className="incidentHeader" title={context?'Инциденты объекта':'Инциденты'}
       actions={<div className="incidentActions workspaceActionBar">
-        {!readOnly&&<button className="primary" onClick={create}>Создать инцидент</button>}
-        <button type="button" aria-label="Обновить" title="Обновить список инцидентов" onClick={load}><RefreshCw size={16} aria-hidden="true"/></button>
-        {onClose&&<button onClick={onClose}>Закрыть</button>}
+        {!readOnly&&<ActionButton action="add" label="Создать инцидент" className="primary" onClick={create}/>}
+        <ActionButton action="refresh" label="Обновить" onClick={load}/>
+        {onClose&&<ActionButton action="close" label="Закрыть" onClick={onClose}/>}
       </div>}
       controls={<div className="incidentFilters workspaceActionBar" role="group" aria-label="Фильтры инцидентов">
       <input type="search" aria-label="Поиск инцидентов" placeholder="Найти инцидент" value={search} onChange={e=>setSearch(e.target.value)}/>
@@ -75,7 +75,7 @@ export default function Incidents({request,systems,components,networks,flows,con
     {error&&!editing&&<p role="alert" className="kisError">{error}</p>}
     {!error&&!selected.length&&<p className="hint">Нет инцидентов по выбранному фильтру.</p>}
     {(editing||current)&&createPortal(<div className="architectureDrawerBackdrop" onClick={e=>e.stopPropagation()} onMouseDown={e=>{e.stopPropagation();if(e.target===e.currentTarget)close()}}><aside className="incidentDetail architectureDrawer" role="dialog" aria-modal="true" aria-label={editing?'Редактор инцидента':'Просмотр инцидента'}>
-      <div className="registryHeader"><div><small className="panelKind">Инцидент{editing&&current?' · '+current.title:''}</small><h3>{editing?(current?'Изменить инцидент':'Новый инцидент'):current?.title}</h3></div><div className="incidentActions workspaceActionBar">{current&&!editing&&!readOnly&&<button onClick={()=>setEditing(true)}>Редактировать</button>}<button type="button" onClick={close}>{editing?'Отмена':'Закрыть'} ×</button></div></div>
+      <div className="registryHeader"><div><small className="panelKind">Инцидент{editing&&current?' · '+current.title:''}</small><h3>{editing?(current?'Изменить инцидент':'Новый инцидент'):current?.title}</h3></div><ActionBar>{current&&!editing&&!readOnly&&<ActionButton action="edit" label="Редактировать" onClick={()=>setEditing(true)}/>}<ActionButton action="close" label={editing?'Отмена':'Закрыть'} onClick={close}/></ActionBar></div>
       {editing?<form className="incidentForm" onSubmit={save}>
         <label>Название<input required minLength={2} value={form.title} onChange={e=>setForm({...form,title:e.target.value})}/></label>
         <label>Описание<textarea rows={4} value={form.description} onChange={e=>setForm({...form,description:e.target.value})}/></label>

@@ -1,9 +1,11 @@
+import {ActionBar, ActionButton} from './ActionButton'
 import { useEffect, useRef, type ReactNode } from 'react'
 
-export function RegistrySelection({ kind, title, onClose, children }: {
+export function RegistrySelection({ kind, title, onClose, actions, children }: {
   kind: string
   title: string
   onClose: () => void
+  actions?: ReactNode
   children: ReactNode
 }) {
   const panel = useRef<HTMLElement>(null)
@@ -27,7 +29,7 @@ export function RegistrySelection({ kind, title, onClose, children }: {
       }
     }}>
     <header><div><small className="panelKind">{kind}</small><h3>{title}</h3></div>
-      <button type="button" aria-label="Закрыть карточку" onClick={close}>Закрыть ×</button>
+      <ActionBar>{actions}<ActionButton action="close" label="Закрыть карточку" onClick={close}/></ActionBar>
     </header>
     {children}
   </aside>

@@ -169,6 +169,7 @@ function App() {
   const [componentView,setComponentView]=useState<'diagram'|'registry'|'cards'|'composition'|'resources'>(readComponentView)
   const [areaIds,setAreaIds]=useState(()=>new URLSearchParams(location.search).getAll('area'))
   const [registryRegions,setRegistryRegions]=useState<Record<string,string[]>|null>(null)
+  const [mapNavigationLocked,setMapNavigationLocked]=useState(false)
   const [homeEntry,setHomeEntry]=useState(()=>readOverviewMode(location.search))
   const [systemsShowTechnologyInventory,setSystemsShowTechnologyInventory]=useState(()=>location.pathname==='/systems'&&new URLSearchParams(location.search).get('tab')==='technologies')
   const [flowEditMode,setFlowEditMode]=useState(false)
@@ -207,7 +208,9 @@ function App() {
   const [segments,setSegments] = useState<Segment[]>([])
   const [nics,setNics] = useState<Nic[]>([])
   const [viewMode,setViewMode] = useState<'architecture'|'security'>('architecture')
-  const [selectedFlow,setSelectedFlow] = useState(()=>parseWorkspaceRoute(window.location).flowId)
+  const initialCard=()=>parseWorkspaceRoute(window.location).layer==='flows'?new URLSearchParams(location.search).get('card')||'':''
+  const [linkedFlowCard,setLinkedFlowCard]=useState(initialCard)
+  const [selectedFlow,setSelectedFlow] = useState(()=>parseWorkspaceRoute(window.location).flowId||initialCard())
   // The focus belongs to the overview URL so a link from the flow registry
   // works even across a reload, browser back/forward and a reopened tab.
   const [homeFocusSystemId,setHomeFocusSystemId]=useState(
@@ -632,13 +635,13 @@ function App() {
       setHomeFocusSystemId(route.layer==='home'?new URLSearchParams(window.location.search).get('focus')||'':'')
       if(route.layer==='infrastructure'){setComponentView(readComponentView());setDiagramEditMode(false)}
       setViewSystem(readWorkspaceSystem())
-      setSelectedFlow(route.flowId)
+      const card=initialCard()
+      setLinkedFlowCard(card);setSelectedFlow(route.flowId||card)
       if(route.layer==='flows'){
         setFlowEditMode(false);setFlowView(readFlowView())
       }
-      if(route.flowId){setFlowView('diagram');setFlowEditMode(false);setFlowDetailPreference('components');setFlowFocusOnly(true);setFlowComponentFocus('')
-        setWorkspaceFiltersBySection(previous=>({...previous,flows:{query:'',kind:previous.flows?.kind||'all',verification:'all'}}))
-      }
+      if(route.flowId){setFlowView('diagram');setFlowEditMode(false);setFlowDetailPreference('components');setFlowFocusOnly(true);setFlowComponentFocus('')}
+      if(route.flowId||card)setWorkspaceFiltersBySection(previous=>({...previous,flows:{query:'',kind:previous.flows?.kind||'all',verification:'all'}}))
       setSelected(route.passportId)
       setInspectorOpen(Boolean(route.passportId))
       setInspectorExpanded(route.passportExpanded)
@@ -651,11 +654,12 @@ function App() {
     const nextUrl=new URL(workspaceRouteUrl(layer,viewSystem,inspectorOpen?selected:'',inspectorExpanded,layer==='flows'&&flowView==='diagram'?selectedFlow:''),window.location.origin)
     if(layer==='infrastructure'&&componentView!=='registry')nextUrl.searchParams.set('view',componentView)
     if(layer==='systems'&&viewSystem)nextUrl.searchParams.set('system',viewSystem)
+    if(layer==='flows'&&flowView==='cards'&&linkedFlowCard&&linkedFlowCard===selectedFlow)nextUrl.searchParams.set('card',linkedFlowCard)
     if(layer==='flows'&&(flowView==='flows'||flowView==='sequence'))nextUrl.searchParams.set('map',flowView)
     if(layer==='systems'&&(equipmentOpen||systemsShowTechnologyInventory))nextUrl.searchParams.set('tab',equipmentOpen?'equipment':'technologies')
     if(layer==='flows'||layer==='home')for(const id of areaIds)nextUrl.searchParams.append('area',id)
-    if(layer==='home'&&(homeEntry==='flows'||homeEntry==='sequence')&&viewSystem)nextUrl.searchParams.set('system',viewSystem)
-    if(layer==='home'&&homeEntry!=='business')nextUrl.searchParams.set('map',homeEntry)
+    if(layer==='home'&&viewSystem)nextUrl.searchParams.set('system',viewSystem)
+    if(layer==='home'&&(homeEntry==='business'||homeEntry==='logical'))nextUrl.searchParams.set('map',homeEntry)
     if(layer==='home'&&homeFocusSystemId)nextUrl.searchParams.set('focus',homeFocusSystemId)
     // Preserve a direct link to a selected VM/flow while bootstrapping Topology.
     // The section router must not erase inspector-specific query parameters
@@ -669,12 +673,14 @@ function App() {
     const next=nextUrl.pathname+nextUrl.search
     if(window.location.pathname+window.location.search===next)return
     const currentRoute=parseWorkspaceRoute(window.location)
-    if(layer==='systems'&&currentRoute.passportId&&currentRoute.passportId===nextUrl.searchParams.get('passport')){
+    if(location.pathname==='/'&&currentRoute.layer===layer){
+      writeWorkspaceUrl(next,true)
+    }else if(layer==='systems'&&currentRoute.passportId&&currentRoute.passportId===nextUrl.searchParams.get('passport')){
       writeWorkspaceUrl(next,true)
     }else{
       writeWorkspaceUrl(next)
     }
-  },[layer,viewSystem,inspectorOpen,selected,inspectorExpanded,homeFocusSystemId,selectedFlow,flowView,componentView,homeEntry,areaIds,equipmentOpen,systemsShowTechnologyInventory])
+  },[layer,viewSystem,inspectorOpen,selected,inspectorExpanded,homeFocusSystemId,selectedFlow,linkedFlowCard,flowView,componentView,homeEntry,areaIds,equipmentOpen,systemsShowTechnologyInventory])
   const [infraName,setInfraName] = useState('')
   // The create form has its own explicit IS context; `selected` also points to passports.
   const [infraSystemId,setInfraSystemId] = useState('')
@@ -706,7 +712,7 @@ function App() {
     // Links from bookmarks and old tabs must not open a workspace outside
     // this account's grants; server checks still enforce the real boundary.
     if(!canOpenSection(authProfile,true,layer)){
-      resetWorkspacePanels();setLayer('home');setViewSystem('')
+      resetWorkspacePanels();setHomeEntry('business');setLayer('home');setViewSystem('')
     }
     if(!canAccess(authProfile,true,'diagrams','write'))setDiagramEditMode(false)
     if(!canAccess(authProfile,true,'flows','write'))setFlowEditMode(false)
@@ -760,7 +766,7 @@ function App() {
       setTokenReady(false);setAuthProfile(null)
       setUserManagerOpen(false);setChangePasswordOpen(false)
       setInspectorOpen(false);setInspectorExpanded(false)
-      resetWorkspacePanels();setLayer('home');setViewSystem('')
+      resetWorkspacePanels();setHomeEntry('business');setLayer('home');setViewSystem('')
       setObjects([]);setRelations([]);setDiagrams([]);setInfra([]);setFlows([])
       setSegments([]);setNics([]);setCategories([]);setProcesses([]);setBusinessLinks([])
       setError('');setNotice('Сеанс завершился или доступ был изменён. Войдите повторно.')
@@ -1165,17 +1171,18 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     return {item:i,issues}
   })
   const incompleteComponents=componentQuality.filter(x=>x.issues.length>0)
-  const scopedFlowRegistry=layer==='flows'&&areaIds.length>0
+  const hasAreaScope=areaIds.length>0&&(layer==='flows'||(layer==='home'&&homeEntry==='business'))
+  const scopedFlowRegistry=layer==='flows'&&hasAreaScope
   useEffect(()=>{
-    if(!scopedFlowRegistry){setRegistryRegions(null);return}
+    if(!hasAreaScope){setRegistryRegions(null);return}
     let current=true
     request<{group_key:string;members:string[]}[]>('/api/diagrams/layer-regions').then(rows=>{
       if(current)setRegistryRegions(Object.fromEntries(rows.map(row=>[row.group_key,row.members])))
     }).catch(()=>{if(current)setRegistryRegions({})})
     return ()=>{current=false}
-  },[scopedFlowRegistry,tokenReady])
+  },[hasAreaScope,mapNavigationLocked,tokenReady])
   const allowedFlowSystems=new Set<string>()
-  if(scopedFlowRegistry&&registryRegions){
+  if(hasAreaScope&&registryRegions){
     for(const id of areaIds){
       const saved=registryRegions[id]
       if(saved){for(const member of saved)allowedFlowSystems.add(member);continue}
@@ -1301,10 +1308,11 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   },[modalOpen,authOpen,kisOpen,passportEditId,componentInspectId,createObjectOpen,registryOpen])
   const diagramEditing=(layer==='infrastructure'&&componentView==='diagram'&&diagramEditMode)||(layer==='flows'&&flowView==='diagram'&&flowEditMode)
   const flowMapActive=layer==='flows'&&(flowView==='flows'||flowView==='sequence')
-  const navSection=layer==='infrastructure'?'systems':layer
+  const navSection=layer==='infrastructure'?'systems':layer==='flows'?'home':layer
+  const relationType=layer==='flows'?'flows':homeEntry
   function resetWorkspacePanels(){
     setInspectorOpen(false);setInspectorExpanded(false);setPanelTab('overview')
-    setSelected('');setSelectedFlow('');setNetworkDetailId('');setProcessDetailId('')
+    setSelected('');setSelectedFlow('');setLinkedFlowCard('');setNetworkDetailId('');setProcessDetailId('')
     setBusinessPassportId('');setBusinessEditorOpen(false);setSystemDataId('')
     setFlowDataOpen(false);setNetworkPathOpen(false);setComponentInspectId('')
     setComponentEditing(false);setPassportEditId('');setRegistryOpen(null);setRegistryDirty(false)
@@ -1333,6 +1341,22 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
       if(id==='systems'){setSystemsShowTechnologyInventory(false);setEquipmentOpen(false)}
       setLayer(id)
     }
+  }
+  function selectRelationType(mode:'business'|'flows'|'logical'){
+    if(mode===relationType||mapNavigationLocked||!leaveWorkspace())return
+    if(mode==='flows'){
+      setLayer('flows');setFlowView('flows')
+    }else{
+      setHomeEntry(mode);setLayer('home')
+    }
+  }
+  function openFlowCard(id:string){
+    if(!leaveWorkspace())return
+    setWorkspaceFiltersBySection(previous=>({...previous,flows:{query:'',kind:'all',verification:'all'}}))
+    const flow=flows.find(item=>item.id===id)
+    if(flow&&viewSystem&&!scopedIds.has(flow.source_id)&&!scopedIds.has(flow.target_id))setViewSystem('')
+    if(flow&&scopedFlowRegistry&&(!allowedComponents.has(flow.source_id)||!allowedComponents.has(flow.target_id)))setAreaIds([])
+    setFlowView('cards');setLayer('flows');setSelectedFlow(id);setLinkedFlowCard(id)
   }
   function openFlowWorkspace(id:string,edit:boolean){
     if(!leaveWorkspace())return
@@ -1388,15 +1412,14 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
       <div className="globalBrand" aria-label="Architecture Hub"><span aria-hidden="true" className="globalBrandMark"/><strong>ArchHub</strong></div>
       <nav className="layerTabs" aria-label="Разделы архитектуры">
         <details className="mobileSectionMenu">
-          <summary aria-label="Выбрать раздел">{({home:'Обзор',decisions:'Техрешения',systems:'Системы',infrastructure:'Компоненты',flows:'Потоки',business:'Бизнес-процессы',networks:'Сети',topology:'Сети',incidents:'Инциденты',knowledge:'База знаний'} as Record<string,string>)[navSection]}</summary>
+          <summary aria-label="Выбрать раздел">{({home:'Потоки и связи',decisions:'Техрешения',systems:'Системы',infrastructure:'Компоненты',flows:'Потоки',business:'Бизнес-процессы',networks:'Сети',topology:'Сети',incidents:'Инциденты',knowledge:'База знаний'} as Record<string,string>)[navSection]}</summary>
           <div className="mobileSectionOptions">
-            {([['home','Обзор'],['systems','Системы'],['flows','Потоки'],['decisions','Техрешения'],['business','Бизнес-процессы'],['networks','Реестр сетей'],['topology','Топология сетей'],['incidents','Инциденты'],['knowledge','Wiki.js · База знаний']] as const).filter(([id])=>canSee(id)).map(([id,label])=><button key={id} type="button" className={navSection===id?'current':''} onClick={e=>{openSection(id);e.currentTarget.closest('details')?.removeAttribute('open')}}>{label}</button>)}
+            {([['home','Потоки и связи'],['systems','Системы'],['decisions','Техрешения'],['business','Бизнес-процессы'],['networks','Реестр сетей'],['topology','Топология сетей'],['incidents','Инциденты'],['knowledge','Wiki.js · База знаний']] as const).filter(([id])=>canSee(id)).map(([id,label])=><button key={id} type="button" className={navSection===id?'current':''} onClick={e=>{openSection(id);e.currentTarget.closest('details')?.removeAttribute('open')}}>{label}</button>)}
             <BuildVersion inMenu />
           </div>
         </details>
-        <button className={navSection==='home'?'current':''} onClick={()=>openSection('home')}>Обзор</button>
+        <button className={navSection==='home'?'current':''} onClick={()=>openSection('home')}>Потоки и связи</button>
         {canSee('systems')&&<button className={navSection==='systems'?'current':''} onClick={()=>openSection('systems')}>Системы</button>}
-        {canSee('flows')&&<button className={navSection==='flows'?'current':''} onClick={()=>openSection('flows')}>Потоки</button>}
         {(canSee('networks')||canSee('topology'))&&<button className={layer==='networks'||layer==='topology'?'current':''} onClick={()=>openSection(canSee('networks')?'networks':'topology')}>Сети</button>}
         <details className="layerActions secondaryNavigation">
           <summary aria-label="Другие разделы">{({business:'Бизнес-процессы',decisions:'Техрешения',incidents:'Инциденты',knowledge:'База знаний'} as Record<string,string>)[layer]||'Ещё'} ▾</summary>
@@ -1449,16 +1472,34 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
         <button type="button" onClick={()=>openSection('home')}>Общая карта</button>
         {canWrite('systems')&&<button type="button" className="primary" onClick={()=>{setPassportEditId('');setCreateObjectOpen(true)}}>Создать ИС</button>}
       </header>}
-      {layer==='flows'&&<>
-        <header className="hubSectionBar"><h2>Потоки</h2>
-          <nav className="hubViewTabs" aria-label="Представления потоков">
-            <button aria-pressed={flowView==='cards'} onClick={()=>openFlowWorkspace(viewSystem,false)}>Реестр потоков</button>
-            {(['flows','sequence'] as const).map(mode=><button key={mode} aria-pressed={flowView===mode} onClick={()=>{if(flowView===mode||!leaveWorkspace())return;setFlowView(mode)}}>{mode==='flows'?'Карта':'Последовательность'}</button>)}
-          </nav>
-          {canWrite('flows')&&<button className="primary" onClick={()=>editFlow()}>Создать поток</button>}
-        </header>
-        <div className="viewHead flowWorkspaceTools">{(!flowEditMode||viewSystem)&&<select aria-label="Система потоков" value={viewSystem} onChange={e=>{setViewSystem(e.target.value);setFlowComponentFocus('');setSelectedFlow('')}}><option value="">{scopedFlowRegistry?'Все участники областей':'Все системы'}</option>{objects.map(o=><option key={o.id} value={o.id} disabled={scopedFlowRegistry&&!allowedFlowSystems.has(o.id)}>{o.name}</option>)}</select>}{canWrite('flows')&&<button type="button" className={flowEditMode?'primary':''} aria-pressed={flowEditMode} onClick={()=>{const next=!flowEditMode;setFlowEditMode(next);setFlowView(next?'diagram':'cards');setFlowDetailPreference('components');setFlowComponentFocus('');setExpandedFlowPair('')}}>{flowEditMode?'Вернуться в реестр':'Редактор потоков'}</button>}</div>
-      </>}
+      {navSection==='home'&&<header className="hubSectionBar relationSectionHeader">
+        <h2>Потоки и связи</h2>
+        <div className="hubViewTabs" role="group" aria-label="Тип связей на архитектурной карте">
+          {([['business','Бизнес-связи'],['flows','Потоки данных'],['logical','Логические связи']] as const)
+            .filter(([id])=>id!=='flows'||canSee('flows')).map(([id,label])=>
+              <button key={id} type="button" disabled={mapNavigationLocked} aria-pressed={relationType===id} onClick={()=>selectRelationType(id)}>{label}</button>)}
+        </div>
+        {layer==='flows'&&canWrite('flows')&&<button className="primary" onClick={()=>editFlow()}>Создать поток</button>}
+      </header>}
+      {layer==='flows'&&<nav className="hubViewTabs flowViewNavigation" aria-label="Представления потоков">
+          <button disabled={mapNavigationLocked} aria-pressed={flowView==='cards'} onClick={()=>{if(flowView!=='cards')openFlowWorkspace(viewSystem,false)}}>Реестр потоков</button>
+          {(['flows','sequence'] as const).map(mode=><button key={mode} disabled={mapNavigationLocked}
+            aria-pressed={flowView===mode||(mode==='flows'&&flowView==='diagram')} onClick={()=>{
+              if(flowView===mode||!leaveWorkspace())return
+              setFlowView(mode)
+            }}>{mode==='flows'?'Карта':'Последовательность'}</button>)}
+        </nav>}
+      {navSection==='home'&&<div className="viewHead flowWorkspaceTools">
+        {(!flowEditMode||viewSystem)&&<select aria-label={layer==='flows'?'Система потоков':'Фокус на ИС'} value={viewSystem} disabled={mapNavigationLocked} onChange={event=>{
+          setViewSystem(event.target.value);setFlowComponentFocus('');setSelectedFlow('')
+          setHomeFocusSystemId('');setInspectorOpen(false)
+        }}>
+          <option value="">{hasAreaScope?'Все участники областей':'Все системы'}</option>
+          {objects.map(system=><option key={system.id} value={system.id} disabled={hasAreaScope&&registryRegions!==null&&!allowedFlowSystems.has(system.id)}>{system.name}</option>)}
+        </select>}
+        {layer==='flows'&&canWrite('flows')&&<button type="button" disabled={mapNavigationLocked} className={flowEditMode?'primary':''} aria-pressed={flowEditMode}
+          onClick={()=>openFlowWorkspace(viewSystem,!flowEditMode)}>{flowEditMode?'Вернуться в реестр':'Редактор потоков'}</button>}
+      </div>}
       {(layer==='networks'||layer==='topology')&&<div className="hubSectionBar">
         <h2>Сети</h2><nav className="hubViewTabs" aria-label="Представления сетей">
           {canSee('networks')&&<button aria-pressed={layer==='networks'} onClick={()=>openSection('networks')}>Реестр</button>}
@@ -1469,7 +1510,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
         <div className="knowledgeWorkspaceHead workspaceActionBar"><div><h2>База знаний</h2></div>{wikiPublicUrl&&<a href={wikiPublicUrl} target="_blank" rel="noopener noreferrer" className="knowledgeOpenLink">Открыть Wiki.js ↗</a>}</div>
         {wikiStatus==='connected'?<div className="knowledgeWorkspaceStatus" role="status"><strong>Интеграция подключена</strong><p>Выберите информационную систему, чтобы искать статьи и привязывать документацию к её паспорту.</p></div>:<div className="knowledgeWorkspaceStatus" role="status"><strong>{wikiStatus==='checking'?'Проверяем подключение…':wikiStatus==='unconfigured'?'Wiki.js ещё не подключена к Architecture Hub':'Подключение Wiki.js не удалось проверить'}</strong><p>Документацию системы можно открыть из списка ниже.</p></div>}
         <div className="knowledgeWorkspaceSystems"><label className="knowledgeSearch">Поиск системы <input type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Название ИС"/></label><div className="knowledgeWorkspaceList">{objects.filter(o=>!search||o.name.toLowerCase().includes(search.toLowerCase())).map(o=><button key={o.id} type="button" onClick={()=>{setSelected(o.id);setInspectorOpen(true);setPanelTab('knowledge')}}><span>{o.name}</span><small>Открыть документацию</small></button>)}</div>{!objects.length&&<p>После входа здесь появятся информационные системы.</p>}</div>
-      </section>:layer==='home'||flowMapActive ? <ArchitectureHome embeddedFlows={flowMapActive} flowSystemId={viewSystem} onFlowSystemChange={setViewSystem} selectedAreaIds={areaIds} setSelectedAreaIds={setAreaIds} onOpenFlowWorkspace={openFlowWorkspace} mode={flowMapActive?flowView:homeEntry} onModeChange={mode=>{if(flowMapActive&&(mode==='flows'||mode==='sequence'))setFlowView(mode);else setHomeEntry(mode)}} logical={{
+      </section>:layer==='home'||flowMapActive ? <ArchitectureHome flowSystemId={viewSystem} onFlowSystemChange={setViewSystem} selectedAreaIds={areaIds} setSelectedAreaIds={setAreaIds} onOpenFlow={openFlowCard} onNavigationLockChange={setMapNavigationLocked} mode={flowMapActive?flowView:homeEntry} logical={{
         relations, positions, controls: <><select aria-label="Схема" value={diagramId} onChange={e => selectDiagram(e.target.value)}>
           {!diagrams.length && <option value="">Основная карта</option>}
           {diagrams.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}

@@ -1,6 +1,6 @@
 import {useEffect, useState, type CSSProperties} from 'react'
 import {ArrowDown, ArrowUp, Plus, RefreshCw, Trash2} from 'lucide-react'
-import {workspaceRouteUrl} from './workspaceRoutes'
+import {FlowRegistryLink} from './FlowRegistryLink'
 import type {OverviewFlow} from './OverviewFlowEdge'
 import './flowSequence.css'
 
@@ -37,7 +37,8 @@ function payload(row:Scenario){
   }
 }
 
-export function FlowSequence({exchanges,systems,visible,request,processes=[],canEdit=false}:{
+export function FlowSequence({onOpenFlow,exchanges,systems,visible,request,processes=[],canEdit=false}:{
+  onOpenFlow:(id:string)=>void
   exchanges:SystemExchange[]
   systems:{id:string;name:string}[]
   visible:Set<string>
@@ -248,10 +249,10 @@ export function FlowSequence({exchanges,systems,visible,request,processes=[],can
           return <li key={stepId} className="sequenceRow">
             <div className={'sequenceMessage'+(start>end?' backwards':'')+(same?' self':'')+(reply?' reply':'')}
               style={{gridColumn:(Math.min(start,end)*2+2)+' / span '+(same?1:2*Math.abs(start-end))}}>
-              <a href={workspaceRouteUrl('flows','','',false,flow.id)}
-                aria-label={`${index+1}. ${label}. ${names.get(source)} → ${names.get(target)}${reply?'. Ответ':''}`}>
+              <FlowRegistryLink id={flow.id} onOpen={onOpenFlow}
+                label={`${index+1}. ${label}. ${names.get(source)} → ${names.get(target)}${reply?'. Ответ':''}`}>
                 <span>{index+1}.</span> {label}
-              </a>
+              </FlowRegistryLink>
               <div className="sequenceArrow" aria-hidden="true"/>
               {note&&<small className="sequenceNote">{note}</small>}
               {editing&&<div className="sequenceActions">

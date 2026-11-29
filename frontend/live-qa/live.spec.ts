@@ -78,7 +78,7 @@ test('test server: navigation, viewport and deployed build revision', async ({ p
   await expect(page.getByRole('region', { name: 'Главная карта архитектуры' })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('01-overview.png'), fullPage: true })
 
-  const sections = ['Системы', 'Компоненты', 'Потоки', 'Обзор']
+  const sections = ['Системы', 'Компоненты', 'Потоки', 'Потоки и связи']
   for (const section of sections) {
     await switchSection(page, section)
     await checkBuildVersion(page)
@@ -101,6 +101,12 @@ test('test server: deployed revision is available without authentication', async
 })
 
 async function switchSection(page: import('@playwright/test').Page, section: string) {
+  if(section==='Потоки'){
+    await switchSection(page,'Потоки и связи')
+    await page.getByRole('button',{name:'Потоки данных',exact:true}).click()
+    await page.getByRole('button',{name:'Реестр потоков',exact:true}).click()
+    return
+  }
   if(section==='Компоненты'){
     await switchSection(page,'Системы')
     await page.locator('.systemsWorkspaceActions').getByRole('button',{name:'Компоненты',exact:true}).click()
@@ -203,6 +209,6 @@ test('test server: overview diagram zoom controls work without blocking overlay'
     return { content: style.content, pointerEvents: style.pointerEvents }
   })
   expect(overlay.content === 'none' || overlay.pointerEvents === 'none').toBeTruthy()
-  await switchSection(page, 'Обзор')
+  await switchSection(page, 'Потоки и связи')
   await checkBuildVersion(page)
 })

@@ -10,6 +10,6 @@ test('QA-WORK: Systems button labeled Общая карта opens the shared arc
   const openMap=page.getByRole('button',{name:'Общая карта',exact:true})
   await expect(openMap).toBeVisible()
   await openMap.click()
-  await expect(page).toHaveURL(/\/$/)
+  await expect(page).toHaveURL(/\/flows\?map=business$/)
   await expect(page.getByRole('region',{name:'Главная карта архитектуры'})).toBeVisible()
 })

@@ -38,7 +38,7 @@ for (const width of [390, 1440]) {
     await expect(steps.nth(1).locator('.backwards')).toHaveCount(1)
     await expect(steps.nth(2).locator('.self')).toHaveCount(1)
     await expect(page.locator('.homeMapGraph')).toHaveCount(0)
-    await expect(diagram.getByRole('link').first()).toHaveAttribute('href','/flows?flow=exchange-A')
+    await expect(diagram.getByRole('link').first()).toHaveAttribute('href','/flows?card=exchange-A')
     await diagram.getByRole('button',{name:'Настроить шаги'}).click()
     await steps.nth(1).getByRole('checkbox',{name:'Ответ'}).check()
     await steps.nth(1).getByRole('button',{name:'Поднять шаг Б. Обратно'}).click()

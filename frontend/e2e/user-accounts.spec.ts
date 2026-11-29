@@ -84,8 +84,8 @@ test('viewer sees read-only sections without unavailable create and edit control
  await expect(page.getByRole('status').filter({hasText:'только для просмотра'})).toBeVisible()
  // A bookmarked restricted URL may not bypass the navigation policy.
  await page.goto('/networks')
- await expect(page.getByRole('button',{name:'Обзор',exact:true})).toBeVisible()
- await expect.poll(()=>new URL(page.url()).pathname).toBe('/')
+ await expect(page.getByRole('button',{name:'Потоки и связи',exact:true})).toBeVisible()
+ await expect(page).toHaveURL(/\/flows\?map=business$/)
 })
 
 test('revoked personal session clears protected data and returns to demo',async({page})=>{

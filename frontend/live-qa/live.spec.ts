@@ -58,7 +58,7 @@ test.beforeEach(async ({ page }) => {
 })
 
 async function checkBuildVersion(page: import('@playwright/test').Page) {
-  await expect(page.getByLabel('Версия сборки').filter({visible:true})).toBeVisible()
+  await expect(page.getByLabel('Версия сборки',{exact:true})).toBeVisible()
 }
 
 test('test server: navigation, viewport and deployed build revision', async ({ page, request }, testInfo) => {

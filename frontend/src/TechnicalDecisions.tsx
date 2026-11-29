@@ -8,6 +8,7 @@ import {autoFlowPorts} from './flowPorts'
 import {flowPortError} from './fieldValidation'
 import {ObstacleAwareEdge} from './ObstacleAwareEdge'
 import {AutoFit} from './WorkspaceUI'
+import {SectionHeader} from './SectionHeader'
 import type {AuthProfile} from './UserManagement'
 import {buildTechnicalDecisionMarkdown} from './technicalDecisionDocument'
 import {DecisionExistingChanges,type ExistingChange,type ExistingInput,existingSummary} from './DecisionExistingChanges'
@@ -78,18 +79,20 @@ export default function TechnicalDecisions({request, profile, systems, items, fl
   const filtered = showQueue ? myQueue : rows.filter(row => !filter || filter === 'mine' || row.status === filter)
   const visible = filtered.filter(row => row.title.toLowerCase().includes(query.trim().toLowerCase()))
   const close=()=>{select('');setSchema(false)}
-  return <section className="decisionWorkspace" aria-label="Технические решения">
-    {!schema&&<div className="decisionRegister">
-      <header><h2>Технические решения</h2>{canCreate&&<button className="primary" onClick={()=>{close();setCreating(true)}}><Plus size={15}/>Создать решение</button>}
-      <div className="decisionFilters">
-        <div className="decisionFilterTabs workspaceActionBar" role="group" aria-label="Статус решения">
+  return <section className="sectionScene" aria-label="Технические решения">
+    <SectionHeader title="Технические решения"
+      views={!schema&&<div className="decisionFilterTabs workspaceActionBar" role="group" aria-label="Статус решения">
           {myService && <button type="button" aria-pressed={showQueue} onClick={()=>setFilter('mine')}>Моё согласование · {myQueue.length}</button>}
           {[['','Все'],...Object.entries(states)].map(([key,label])=><button type="button" key={key} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{label}</button>)}
-        </div>
+        </div>}
+      actions={!schema&&canCreate&&<button className="primary" onClick={()=>{close();setCreating(true)}}><Plus size={15}/>Создать решение</button>}
+      controls={!schema&&<div className="decisionFilters">
         <input type="search" aria-label="Поиск решений" placeholder="Найти решение" value={query} onChange={e=>setQuery(e.target.value)}/>
         <button disabled={!filter&&!query} onClick={()=>{setFilter('');setQuery('')}}>Сбросить</button>
-      </div>
-      </header>
+      </div>}
+    />
+    <div className="decisionWorkspace">
+    {!schema&&<div className="decisionRegister">
       {loading?<p role="status">Загрузка…</p>:<div className="decisionTable"><table><thead><tr><th scope="col">Название</th><th scope="col">Статус</th><th scope="col">Система</th><th scope="col">Обновлено</th></tr></thead>
         <tbody>{visible.map(row=><tr key={row.id} className={selection===row.id?'current':''}>
           <td><button className="entityName" onClick={()=>{setCreating(false);setOpenReview(showQueue);select(row.id)}}><FileText size={15}/>{row.title}</button></td>
@@ -104,6 +107,7 @@ export default function TechnicalDecisions({request, profile, systems, items, fl
     </form>}
     {selection&&!creating&&<DecisionInspector key={selection+':'+openReview} initialReview={openReview} id={selection} request={request} profile={profile} items={items} flows={flows} systemName={systems.find(s=>s.id===rows.find(x=>x.id===selection)?.system_id)?.name||''} schema={schema} openSchema={()=>setSchema(true)} close={close} update={update}/>}
     {error&&<div className="decisionError" role="alert">{error} <button onClick={()=>retry(v=>v+1)}>Обновить список</button></div>}
+    </div>
   </section>
 }
 

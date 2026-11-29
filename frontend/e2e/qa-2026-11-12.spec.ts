@@ -17,7 +17,7 @@ test('AH-01: public demo network route shows an empty state without a white scre
  await expect(drawer).toBeVisible()
  await expect(drawer.getByRole('region',{name:'Шаги технического маршрута'}))
   .toContainText('Промежуточные объекты не описаны')
- await expect(page.getByLabel('Версия сборки').filter({visible:true})).toBeVisible()
+ await expect(page.getByLabel('Версия сборки',{exact:true})).toBeVisible()
  expect(exceptions).toEqual([])
  await drawer.getByRole('button',{name:'Закрыть маршрут'}).click()
  await expect(drawer).toHaveCount(0)

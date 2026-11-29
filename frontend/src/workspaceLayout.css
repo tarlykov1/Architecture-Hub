@@ -1,0 +1,116 @@
+/* Shared section geometry and typography. Imported after the workspace modules. */
+:root {
+  --hub-font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --hub-text-size: 14px;
+  --hub-control-size: 13px;
+  --hub-caption-size: 12px;
+  --hub-title-size: 18px;
+  --hub-line-height: 20px;
+  --hub-title-height: 24px;
+  --hub-control-height: 32px;
+  --hub-control-radius: 6px;
+  --hub-gap: 8px;
+  --hub-gap-small: 4px;
+  --hub-gutter: 16px;
+}
+@media(max-width:700px) {
+  :root { --hub-gutter:8px }
+}
+
+body {font-family:var(--hub-font-family)}
+.shell .main {
+  font:400 var(--hub-text-size)/var(--hub-line-height) var(--hub-font-family);
+  color:var(--hub-ink);
+}
+.sectionScene {
+  display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;
+}
+
+/* The title, view switches, actions and filters flow in document order. */
+.shell .sectionHeader {
+  display:flex;flex:0 0 auto;flex-wrap:wrap;align-items:center;justify-content:flex-start;
+  gap:var(--hub-gap-small) var(--hub-gap);padding:var(--hub-gap) var(--hub-gutter);
+  min-width:0;margin:0;color:var(--hub-ink);background:var(--hub-surface);
+  border:0;border-bottom:1px solid var(--hub-line);
+}
+.shell .sectionHeader > .sectionTitle {
+  flex:0 1 auto;margin:0;padding:0;color:var(--hub-ink);
+  font:650 var(--hub-title-size)/var(--hub-title-height) var(--hub-font-family);
+  letter-spacing:normal;overflow-wrap:anywhere;
+}
+.shell .sectionHeader :is(.sectionViews,.sectionActions,.sectionToolbar) {
+  display:flex;align-items:center;flex-wrap:wrap;min-width:0;max-width:100%;gap:var(--hub-gap-small);
+}
+.shell .sectionHeader .sectionToolbar {flex:1 1 auto}
+.shell .sectionHeader :is(.hubViewTabs,.systemsWorkspaceActions,.businessRegistryToolbar,.decisionFilterTabs,.incidentActions) {
+  display:flex;align-items:center;flex-wrap:wrap;gap:var(--hub-gap-small);
+  padding:0;margin:0;max-width:100%;border:0;
+}
+.shell .sectionHeader :is(.workspaceFiltersCompact,.networkRegistryFilters,.knowledgeSearch,.incidentFilters,.decisionFilters) {
+  display:flex;align-items:center;flex-wrap:wrap;gap:var(--hub-gap-small) var(--hub-gap);
+  min-width:0;max-width:100%;padding:0;margin:0;border:0;background:transparent;
+}
+.shell .sectionHeader :is(.workspaceFiltersCompact,.networkRegistryFilters,.incidentFilters,.decisionFilters) > :is(input,select) {
+  flex:0 1 auto;min-width:0;max-width:min(15rem,100%);width:auto;
+}
+.shell .sectionHeader :is(.workspaceFiltersCompact,.networkRegistryFilters,.incidentFilters,.decisionFilters) > input {width:10rem}
+.shell .sectionHeader :is(.sectionViews,.sectionActions,.sectionToolbar) :is(button,select,input:not([type=checkbox]):not([type=radio]),summary,a.knowledgeOpenLink),
+.shell .main :is(.relationToolbar,.flowViewNavigation,.viewHead,.systemRegisterControls,.resourceCompositionActions,.topologyWorkspace > .workspaceActionBar) :is(button,select,input:not([type=checkbox]):not([type=radio]),summary) {
+  box-sizing:border-box;min-height:var(--hub-control-height);max-width:100%;
+  padding:5px var(--hub-gap);border-radius:var(--hub-control-radius);
+  font:500 var(--hub-control-size)/var(--hub-line-height) var(--hub-font-family);
+  letter-spacing:normal;
+}
+.shell .sectionHeader .sectionToolbar :is(input:not([type=checkbox]),select) {
+  color:var(--hub-ink);background:var(--hub-surface);border:1px solid var(--hub-line);
+}
+.shell .sectionHeader .sectionViews button:is([aria-pressed=true],[aria-current=page]) {
+  color:var(--hub-accent);background:var(--hub-accent-soft);border-color:#beb8ec
+}
+
+/* One horizontal inset for the working surface beneath each section header. */
+.shell .main > :is(.infraPanel,.networkRegistry,.systemsWorkspace,.topologyWorkspace),
+.shell .sectionScene > .knowledgeWorkspace {
+  padding-inline:var(--hub-gutter);
+}
+.shell .main > .incidentWorkspace {padding:0}
+.shell .main > .incidentWorkspace > .incidentTable,
+.shell .sectionScene .decisionRegister > .decisionTable {margin-inline:var(--hub-gutter)}
+.shell .main :is(.architectureRegistryTableWrap,.systemsTableWrap,.decisionTable,.networkTableWrap,.businessMatrixScroll) table {
+  font:400 var(--hub-control-size)/var(--hub-line-height) var(--hub-font-family);
+}
+.shell .main :is(.architectureRegistryTableWrap,.systemsTableWrap,.decisionTable,.networkTableWrap,.businessMatrixScroll) th {
+  font-size:var(--hub-caption-size);font-weight:600;color:var(--hub-muted);
+}
+.shell .main :is(.knowledgeWorkspaceSystems,.architectureRegistry,.resourceMapHead,.businessMatrix) h3 {
+  font:650 var(--hub-text-size)/var(--hub-line-height) var(--hub-font-family);
+}
+.shell .main > .relationToolbar,.shell .main .homeMap > .relationToolbar,.shell .main > .flowViewNavigation {padding-inline:var(--hub-gutter)}
+
+@media(max-width:700px){
+  .shell .sectionHeader {padding-block:var(--hub-gap-small)}
+  .shell .sectionHeader .sectionToolbar :is(input:not([type=checkbox]),select) {min-width:0;max-width:100%}
+  .shell .sectionHeader .sectionToolbar input[type=search] {flex:1 1 8rem}
+}
+
+/* Align the title to the first control line even when a long action group wraps. */
+.shell .sectionHeader > .sectionTitle {align-self:flex-start;padding-block:var(--hub-gap-small)}
+
+/* Dialogs may be mounted in a portal outside the main workspace. */
+:is(.editorDialog,.architectureDrawer,.accountDialog,.businessPassport,.decisionSide,.registrySelection,.boardDock)
+  :is(input,select,textarea,button) {
+  font-family:var(--hub-font-family);font-size:var(--hub-control-size);line-height:var(--hub-line-height);
+}
+:is(.editorDialog,.architectureDrawer,.accountDialog,.businessPassport,.decisionSide) form
+  :is(input:not([type=checkbox]):not([type=radio]),select,textarea) {
+  min-height:var(--hub-control-height);border-radius:var(--hub-control-radius);
+}
+
+@media(max-width:700px) {
+  .shell .sectionHeader:has(> .sectionViews) {
+    display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;
+  }
+  .sectionHeader:has(> .sectionViews) > .sectionActions {grid-column:2;grid-row:1;justify-content:flex-end}
+  .sectionHeader:has(> .sectionViews) > .sectionViews,
+  .sectionHeader:has(> .sectionViews) > .sectionToolbar {grid-column:1/-1}
+}

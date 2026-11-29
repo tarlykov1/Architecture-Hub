@@ -19,6 +19,7 @@ import {downstreamImpact,impactRoutes} from './dependencyImpact'
 import Incidents from './Incidents'
 import {readOverviewMode} from './workspaceRoutes'
 import ArchitectureHome from './ArchitectureHome'
+import {SectionHeader} from './SectionHeader'
 import ArchitectureBoard from './ArchitectureBoard'
 import MonitoringPanel from './MonitoringPanel'
 import UserManagement,{ChangePasswordDialog,roleLabel,type AuthProfile} from './UserManagement'
@@ -48,6 +49,7 @@ import {ReadonlyFlowNode,autoFlowPorts,type FlowPortPair} from './flowPorts'
 import {AutoFit, Disclosure, InspectorErrorBoundary, useWorkspaceKeyboard} from './WorkspaceUI'
 import './workspaceTheme.css'
 import './relationToolbar.css'
+import './workspaceLayout.css'
 
 type Obj = { id: string; kind: string; name: string; description: string; status: string; attributes: Record<string, unknown> }
 type Rel = { id: string; source_id: string; target_id: string; kind: string; description: string }
@@ -1451,7 +1453,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
           onClick={()=>openFlowWorkspace(viewSystem,!flowEditMode)}>{flowEditMode?'Вернуться в реестр':'Редактор потоков'}</button>
   return <div className={`shell shellNoCatalog${inspectorOpen&&!inspectorExpanded?" shellInspectorOpen":""}${diagramEditing?" shellDiagramEditing":""}`}>
     <header ref={globalHeaderRef} className="globalHeader workspaceHeader" aria-label="Главная панель Architecture Hub">
-      <div className="globalBrand" aria-label="Architecture Hub"><span aria-hidden="true" className="globalBrandMark"/><strong>ArchHub</strong><BuildVersion /></div>
+      <div className="globalBrand" aria-label="Architecture Hub"><span aria-hidden="true" className="globalBrandMark"/><strong>ArchHub</strong></div>
       <nav className="visibleSections" aria-label="Разделы архитектуры">
         {([['home','Потоки и связи'],['business','Бизнес-процессы'],['systems','Системы'],[canSee('networks')?'networks':'topology','Сети'],
           ['decisions','Техрешения'],['incidents','Инциденты'],['knowledge','База знаний']] as const)
@@ -1500,20 +1502,18 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
       {notice && <div className="notice" role="status">{notice}<button onClick={()=>setNotice('')}>×</button></div>}
       {error && <div className="error" role="alert">{error}<button onClick={() => setError('')}>×</button></div>}
 
-      {navSection==='systems'&&<header className="hubSectionBar">
-        <h2>Системы</h2>{systemsTabs}
+      {navSection==='systems'&&<SectionHeader title="Системы" views={systemsTabs} actions={<>
         <button type="button" onClick={()=>openSection('home')}>Общая карта</button>
         {canWrite('systems')&&<button type="button" className="primary" onClick={()=>{setPassportEditId('');setCreateObjectOpen(true)}}>Создать ИС</button>}
-      </header>}
-      {navSection==='home'&&<header className="hubSectionBar relationSectionHeader">
-        <h2>Потоки и связи</h2>
-        <div className="hubViewTabs" role="group" aria-label="Тип связей на архитектурной карте">
+      </>}/>}
+      {navSection==='home'&&<SectionHeader title="Потоки и связи" className="relationSectionHeader"
+        views={<div className="hubViewTabs" role="group" aria-label="Тип связей на архитектурной карте">
           {([['business','Бизнес-связи'],['flows','Потоки данных'],['logical','Логические связи']] as const)
             .filter(([id])=>id!=='flows'||canSee('flows')).map(([id,label])=>
               <button key={id} type="button" disabled={mapNavigationLocked} aria-pressed={relationType===id} onClick={()=>selectRelationType(id)}>{label}</button>)}
-        </div>
-        {layer==='flows'&&canWrite('flows')&&<button className="primary" onClick={()=>editFlow()}>Создать поток</button>}
-      </header>}
+        </div>}
+        actions={layer==='flows'&&canWrite('flows')&&<button className="primary" onClick={()=>editFlow()}>Создать поток</button>}
+      />}
       {layer==='flows'&&<nav className="hubViewTabs flowViewNavigation" aria-label="Представления потоков">
           <button disabled={mapNavigationLocked} aria-pressed={flowView==='cards'} onClick={()=>{if(flowView!=='cards')openFlowWorkspace(viewSystem,false)}}>Реестр потоков</button>
           {(['flows','sequence'] as const).map(mode=><button key={mode} disabled={mapNavigationLocked}
@@ -1522,17 +1522,20 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
               setFlowView(mode)
             }}>{mode==='flows'?'Карта':'Последовательность'}</button>)}
         </nav>}
-      {(layer==='networks'||layer==='topology')&&<div className="hubSectionBar">
-        <h2>Сети</h2><nav className="hubViewTabs" aria-label="Представления сетей">
+      {(layer==='networks'||layer==='topology')&&<SectionHeader title="Сети"
+        views={<nav className="hubViewTabs" aria-label="Представления сетей">
           {canSee('networks')&&<button aria-pressed={layer==='networks'} onClick={()=>openSection('networks')}>Реестр</button>}
           {canSee('topology')&&<button aria-pressed={layer==='topology'} onClick={()=>openSection('topology')}>Топология</button>}
-        </nav>{canWrite('networks')&&<button className="primary" onClick={()=>editNetwork()}>Создать сеть</button>}
-        {layer==='networks'&&<div className="networkRegistryFilters"><input aria-label="Поиск сети" placeholder="Поиск по имени и описанию" value={networkFilter} onChange={e=>setNetworkFilter(e.target.value)}/><select aria-label="Тип сети" value={networkTypeFilter} onChange={e=>setNetworkTypeFilter(e.target.value)}><option value="all">Все типы</option><option value="zone">Зоны</option><option value="vrf">VRF</option><option value="vlan">VLAN</option></select><button disabled={!networkFilter&&networkTypeFilter==='all'} onClick={()=>{setNetworkFilter('');setNetworkTypeFilter('all')}}>Сбросить</button><span>{filteredNetworks.length} записей</span></div>}
-      </div>}
-      {layer==='decisions'?<TechnicalDecisions key={authProfile?.id||authProfile?.auth_kind||'demo'} request={request} profile={tokenReady?authProfile:null} systems={objects} items={infra} flows={flows}/>:layer==='knowledge'?<section className="knowledgeWorkspace" aria-label="База знаний Wiki.js">
-        <div className="knowledgeWorkspaceHead workspaceActionBar"><div><h2>База знаний</h2></div><label className="knowledgeSearch">Поиск системы <input type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Название ИС"/></label>{wikiPublicUrl&&<a href={wikiPublicUrl} target="_blank" rel="noopener noreferrer" className="knowledgeOpenLink">Открыть Wiki.js ↗</a>}</div>
+        </nav>}
+        actions={canWrite('networks')&&<button className="primary" onClick={()=>editNetwork()}>Создать сеть</button>}
+        controls={layer==='networks'&&<div className="networkRegistryFilters"><input aria-label="Поиск сети" placeholder="Поиск по имени и описанию" value={networkFilter} onChange={e=>setNetworkFilter(e.target.value)}/><select aria-label="Тип сети" value={networkTypeFilter} onChange={e=>setNetworkTypeFilter(e.target.value)}><option value="all">Все типы</option><option value="zone">Зоны</option><option value="vrf">VRF</option><option value="vlan">VLAN</option></select><button disabled={!networkFilter&&networkTypeFilter==='all'} onClick={()=>{setNetworkFilter('');setNetworkTypeFilter('all')}}>Сбросить</button><span>{filteredNetworks.length} записей</span></div>}
+      />}
+      {layer==='decisions'?<TechnicalDecisions key={authProfile?.id||authProfile?.auth_kind||'demo'} request={request} profile={tokenReady?authProfile:null} systems={objects} items={infra} flows={flows}/>:layer==='knowledge'?<section className="sectionScene" aria-label="База знаний Wiki.js">
+        <SectionHeader title="База знаний" controls={<label className="knowledgeSearch">Поиск системы <input type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Название ИС"/></label>} actions={wikiPublicUrl&&<a href={wikiPublicUrl} target="_blank" rel="noopener noreferrer" className="knowledgeOpenLink">Открыть Wiki.js ↗</a>}/>
+        <div className="knowledgeWorkspace">
         {wikiStatus==='connected'?<div className="knowledgeWorkspaceStatus" role="status"><strong>Интеграция подключена</strong><p>Выберите информационную систему, чтобы искать статьи и привязывать документацию к её паспорту.</p></div>:<div className="knowledgeWorkspaceStatus" role="status"><strong>{wikiStatus==='checking'?'Проверяем подключение…':wikiStatus==='unconfigured'?'Wiki.js ещё не подключена к Architecture Hub':'Подключение Wiki.js не удалось проверить'}</strong><p>Документацию системы можно открыть из списка ниже.</p></div>}
         <div className="knowledgeWorkspaceSystems"><div className="knowledgeWorkspaceList">{objects.filter(o=>!search||o.name.toLowerCase().includes(search.toLowerCase())).map(o=><button key={o.id} type="button" onClick={()=>{setSelected(o.id);setInspectorOpen(true);setPanelTab('knowledge')}}><span>{o.name}</span><small>Открыть документацию</small></button>)}</div>{!objects.length&&<p>После входа здесь появятся информационные системы.</p>}</div>
+        </div>
       </section>:layer==='home'||flowMapActive ? <ArchitectureHome scopeControls={relationScope} editAction={relationEditAction} flowSystemId={viewSystem} onFlowSystemChange={setViewSystem} selectedAreaIds={areaIds} setSelectedAreaIds={setAreaIds} onOpenFlow={openFlowCard} onNavigationLockChange={setMapNavigationLocked} mode={flowMapActive?flowView:homeEntry} logical={{
         relations, positions, controls: <><select aria-label="Схема" value={diagramId} onChange={e => selectDiagram(e.target.value)}>
           {!diagrams.length && <option value="">Основная карта</option>}
@@ -1566,14 +1569,17 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
       const uri=id?'/api/network-interfaces/'+id:'/api/network-interfaces'
       await request(uri,{method:id?'PUT':'POST',body:JSON.stringify(value)})
       setNics(await request<Nic[]>('/api/network-interfaces'))
-    }} saveSegment={async (value,id)=>{await request(id?'/api/networks/'+id:'/api/networks',{method:id?'PUT':'POST',body:JSON.stringify(value)});setSegments(await request<Segment[]>('/api/networks'))}} saveFlow={async (value,id)=>{ await request(id?'/api/flows/'+id:'/api/flows',{method:id?'PUT':'POST',body:JSON.stringify(value)}); setFlows(await request<Flow[]>('/api/flows')) }}/> : layer==='business' ? <section className="infraPanel"><header className="hubSectionBar"><h2>Бизнес-процессы</h2>
-      <div className="businessRegistryToolbar hubViewTabs" role="group" aria-label="Представление бизнес-архитектуры">
+    }} saveSegment={async (value,id)=>{await request(id?'/api/networks/'+id:'/api/networks',{method:id?'PUT':'POST',body:JSON.stringify(value)});setSegments(await request<Segment[]>('/api/networks'))}} saveFlow={async (value,id)=>{ await request(id?'/api/flows/'+id:'/api/flows',{method:id?'PUT':'POST',body:JSON.stringify(value)}); setFlows(await request<Flow[]>('/api/flows')) }}/> : layer==='business' ? <>
+      <SectionHeader title="Бизнес-процессы"
+        views={<div className="businessRegistryToolbar hubViewTabs" role="group" aria-label="Представление бизнес-архитектуры">
         <button type="button" aria-pressed={businessView==='registry'} onClick={()=>{if(businessView!=='registry'&&leaveWorkspace())setBusinessView('registry')}}>Реестр процессов</button>
         <button type="button" aria-pressed={businessView==='matrix'} onClick={()=>{if(businessView!=='matrix'&&leaveWorkspace())setBusinessView('matrix')}}>Матрица зависимостей</button>
 
-      </div>
-      {canWrite('business')&&<button className="primary" onClick={()=>openBusinessEditor()}>Создать процесс</button>}
-      {businessView==='registry'&&workspaceFilters}</header>
+      </div>}
+        actions={canWrite('business')&&<button className="primary" onClick={()=>openBusinessEditor()}>Создать процесс</button>}
+        controls={businessView==='registry'&&workspaceFilters}
+      />
+      <section className="infraPanel businessWorkspace">
       <div className="registrySplit">
         {businessView==='matrix'?<BusinessProcessMatrix
         processes={processes} passports={businessPassports}
@@ -1590,7 +1596,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
           <p>{currentProcess.description}</p><h4>Связанные системы</h4>
           {businessLinks.filter(l=>l.process_id===currentProcess.id).map(l=><button key={l.id} onClick={()=>{if(!leaveWorkspace())return;setEquipmentOpen(false);setSystemsShowTechnologyInventory(false);setSelected(l.system_id);setInspectorOpen(true);setPanelTab('overview');setLayer('systems')}}>{objects.find(o=>o.id===l.system_id)?.name||'Система'}</button>)}
         </RegistrySelection>}</div>
-      </section> : layer==='systems' ? <section className="systemsWorkspace" data-filters-open={systemFiltersOpen} data-full-table={fullSystemTable} aria-label="Реестр информационных систем">
+      </section></> : layer==='systems' ? <section className="systemsWorkspace" data-filters-open={systemFiltersOpen} data-full-table={fullSystemTable} aria-label="Реестр информационных систем">
         {!equipmentOpen&&!systemsShowTechnologyInventory&&<div className="systemRegisterControls">{workspaceFilters}
         <div id="systems-security-filters" className="systemSecurityFilterBar" role="group" aria-label="Фильтры защиты информации">
           <strong>Обработка ПДн: {objects.filter(o=>readSystemSecurity(o.attributes).personal_data==='yes').length} ИС</strong>
@@ -2020,7 +2026,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
 function BuildVersion() {
  const revision=__BUILD_REVISION__
  const short=revision==='unknown'?'local':revision.slice(0,8)
- return <div className="buildVersion compactBuildVersion" aria-label="Версия сборки" title={`Frontend: ${revision} · Собрано: ${__BUILD_TIME__}`}>
+ return <div className="buildVersion" aria-label="Версия сборки" title={`Frontend: ${revision} · Собрано: ${__BUILD_TIME__}`}>
   Сборка <code>{short}</code>
  </div>
 }
@@ -2035,6 +2041,6 @@ async function startApp(){
       if(openAccess)saveAccessToken('')
     }
   }catch{/* Old or unavailable backend: keep password login. */}
-  createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>)
+  createRoot(document.getElementById('root')!).render(<React.StrictMode><App /><BuildVersion /></React.StrictMode>)
 }
 void startApp()

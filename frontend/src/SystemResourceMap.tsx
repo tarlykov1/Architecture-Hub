@@ -1,11 +1,14 @@
-import {useEffect,useState} from 'react'
+import {useEffect,useRef,useState} from 'react'
 import {Background,Controls,MarkerType,Position,ReactFlow,type Edge,type Node} from '@xyflow/react'
 import {architectureIcon} from './DiagramVisual'
 import {assetKinds,placeName,type Asset,type Place,type Request} from './equipment'
+import {PlacementEditor} from './PlacementEditor'
+import {ResourceEquipmentLinks} from './ResourceEquipmentLinks'
 import './resourceMap.css'
 
 type Component={id:string;parent_id:string|null;name:string;kind:string;description:string}
-type Props={system:{id:string;name:string};items:Component[];request:Request;onOpen:(id:string)=>void;readAssets:boolean}
+type Props={system:{id:string;name:string};items:Component[];request:Request;onOpen:(id:string)=>void;readAssets:boolean;canEditAssets:boolean;canEditComponents:boolean
+  onCreate:()=>void;onSaved:(moves:Map<string,string|null>)=>void;onOpenAsset:(id:string)=>void}
 type Card={id:string;name:string;kind:string;detail?:string;open?:()=>void}
 const lanes=['Информационная система','Приложения и сервисы','Виртуальные машины','Серверы','Хранение данных','Сетевое оборудование']
 function componentLane(kind:string){
@@ -16,7 +19,19 @@ function componentLane(kind:string){
   return 1
 }
 
-export default function SystemResourceMap({system,items,request,onOpen,readAssets}:Props){
+export default function SystemResourceMap({system,items,request,onOpen,readAssets,canEditAssets,canEditComponents,onCreate,onSaved,onOpenAsset}:Props){
+  const [editor,setEditor]=useState<'menu'|'placement'|'equipment'|null>(null)
+  const [assetId,setAssetId]=useState('')
+  const [notice,setNotice]=useState('')
+  const panel=useRef<HTMLElement>(null)
+  function close(){
+    if(panel.current?.querySelector('[aria-busy="true"]'))return
+    if(panel.current?.querySelector('[data-workspace-draft="true"]')&&!window.confirm('Отменить несохранённые изменения состава?'))return
+    setEditor(null)
+  }
+  function openEquipment(id:string){
+    setAssetId(id);setNotice('');setEditor('equipment')
+  }
   const [assets,setAssets]=useState<Asset[]>([])
   const [places,setPlaces]=useState<Place[]>([])
   const [error,setError]=useState('')
@@ -47,7 +62,7 @@ export default function SystemResourceMap({system,items,request,onOpen,readAsset
     const id='asset:'+asset.id
     const place=places.find(p=>p.id===asset.equipment?.location_id)
     bands[asset.kind==='server'?3:asset.kind==='storage'?4:5].push({
-      id,name:asset.name,kind:asset.kind,detail:[assetKinds[asset.kind],asset.equipment?.model,place&&placeName(place)].filter(Boolean).join(' · ')
+      id,name:asset.name,kind:asset.kind,open:()=>canEditAssets?openEquipment(asset.id):onOpenAsset(asset.id),detail:[assetKinds[asset.kind],asset.equipment?.model,place&&placeName(place)].filter(Boolean).join(' · ')
     })
     links.forEach(component=>connect(component,id))
   }
@@ -67,7 +82,29 @@ export default function SystemResourceMap({system,items,request,onOpen,readAsset
     })
     y+=height+22
   })
-  return <section aria-label="Ресурсная карта ИС">{error&&<p role="alert">{error}</p>}<div className="resourceMap">
+  return <section aria-label="Ресурсная карта ИС">
+    <header className="resourceMapHead"><h3>{system.name}</h3>
+      {(canEditComponents||canEditAssets)&&<button className="primary" type="button" onClick={()=>{setEditor('menu');setNotice('')}}>Изменить состав</button>}
+    </header>
+    {notice&&<p role="status">{notice}</p>}
+    {editor&&<div className="architectureDrawerBackdrop" onMouseDown={event=>{if(event.target===event.currentTarget)close()}}>
+      <section className="architectureDrawer resourceCompositionDrawer" role="dialog" aria-modal="true" aria-label="Состав ресурсной карты" ref={panel}>
+        <header className="dialogHead"><div><small className="panelKind">Ресурсная карта · {system.name}</small><h2>Состав ресурсной карты</h2></div>
+          <button type="button" aria-label="Закрыть редактор состава" onClick={close}>Закрыть ×</button></header>
+        {editor==='menu'&&<div className="resourceCompositionActions">
+          {canEditComponents&&<><button onClick={()=>{setEditor(null);onCreate()}}>Добавить компонент</button>
+          <button onClick={()=>setEditor('placement')}>Разместить компоненты на ВМ</button></>}
+          {canEditAssets&&<button onClick={()=>openEquipment('')}>Связать оборудование</button>}
+        </div>}
+        {editor==='placement'&&<PlacementEditor items={items} systemId={system.id} request={request} onCancel={close} onSaved={moves=>{
+          onSaved(moves);setNotice('Размещение сохранено');setEditor(null)
+        }}/>}
+        {editor==='equipment'&&<ResourceEquipmentLinks items={items} systemId={system.id} assets={assets} initialAssetId={assetId} request={request} onSaved={asset=>{
+          setAssets(current=>current.map(item=>item.id===asset.id?asset:item));setNotice('Связи оборудования сохранены');setEditor(null)
+        }}/>}
+      </section>
+    </div>}
+    {error&&<p role="alert">{error}</p>}<div className="resourceMap">
     <ReactFlow key={system.id+':'+nodes.length} nodes={nodes} edges={edges} nodesDraggable={false} nodesConnectable={false}
       deleteKeyCode={null} fitView fitViewOptions={{padding:0.1,maxZoom:1}} minZoom={0.05}>
       <Background gap={24}/><Controls showInteractive={false}/>

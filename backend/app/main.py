@@ -549,6 +549,11 @@ class NetworkAssetInput(BaseModel):
     verification: str = Field(default="draft", pattern="^(draft|assumed|verified)$")
 
 
+class EquipmentSystemLinks(BaseModel):
+    previous_component_ids: list[UUID] = Field(max_length=500)
+    component_ids: list[UUID] = Field(max_length=500)
+
+
 class NetworkAssetOutput(NetworkAssetInput):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
@@ -3002,11 +3007,47 @@ def add_network_asset(payload: NetworkAssetInput, db: Session = Depends(db_sessi
     return inventory_rows(db, asset.id)[0]
 
 
-@app.put("/api/network-assets/{asset_id}", response_model=NetworkAssetOutput)
-def update_network_asset(asset_id: UUID, payload: NetworkAssetInput, db: Session = Depends(db_session)):
-    asset = db.get(NetworkAsset, asset_id)
+def lock_network_asset(db: Session, asset_id: UUID) -> NetworkAsset:
+    # SQLite ignores SELECT FOR UPDATE. Take its write lock before reading links.
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(sql_text("BEGIN IMMEDIATE"))
+    asset = db.scalar(select(NetworkAsset).where(NetworkAsset.id == asset_id).with_for_update())
     if asset is None:
         raise HTTPException(404, "Network object not found")
+    return asset
+
+
+@app.put("/api/network-assets/{asset_id}/system-links/{system_id}", response_model=NetworkAssetOutput)
+def update_equipment_system_links(asset_id: UUID, system_id: UUID, payload: EquipmentSystemLinks,
+                                  db: Session = Depends(db_session)):
+    lock_network_asset(db, asset_id)
+    system = db.get(ArchitectureObject, system_id)
+    if system is None or system.kind != "system":
+        raise HTTPException(404, "Информационная система не найдена")
+    requested = set(payload.component_ids)
+    members = select(InfrastructureItem.id).where(InfrastructureItem.system_id == system_id)
+    if requested != set(db.scalars(members.where(InfrastructureItem.id.in_(requested)).with_for_update())):
+        raise HTTPException(422, "Выберите компоненты указанной системы")
+    linked = set(db.scalars(select(EquipmentComponent.component_id).where(EquipmentComponent.asset_id == asset_id)))
+    current = set(db.scalars(members.where(InfrastructureItem.id.in_(linked)).with_for_update()))
+    if current != set(payload.previous_component_ids):
+        raise HTTPException(409, "Привязки изменились. Обновите данные перед сохранением")
+    if len(linked - current) + len(requested) > 500:
+        raise HTTPException(422, "Для оборудования допустимо до 500 компонентов")
+    if requested and db.get(EquipmentProfile, asset_id) is None:
+        db.add(EquipmentProfile(asset_id=asset_id, inventory_number="", serial_number="", model=""))
+    if current - requested:
+        db.query(EquipmentComponent).filter(EquipmentComponent.asset_id == asset_id,
+                                           EquipmentComponent.component_id.in_(current - requested)).delete()
+    db.add_all(EquipmentComponent(asset_id=asset_id, component_id=item) for item in requested - current)
+    result = inventory_rows(db, asset_id)[0]
+    db.commit()
+    return result
+
+
+@app.put("/api/network-assets/{asset_id}", response_model=NetworkAssetOutput)
+def update_network_asset(asset_id: UUID, payload: NetworkAssetInput, db: Session = Depends(db_session)):
+    asset = lock_network_asset(db, asset_id)
     if db.scalars(select(NetworkAsset).where(NetworkAsset.name == payload.name, NetworkAsset.kind == payload.kind, NetworkAsset.id != asset_id)).first():
         raise HTTPException(409, "Network object already exists")
     for key, value in payload.model_dump(exclude={"equipment"}).items():
@@ -3020,9 +3061,7 @@ def update_network_asset(asset_id: UUID, payload: NetworkAssetInput, db: Session
 
 @app.delete("/api/network-assets/{asset_id}", status_code=204)
 def delete_network_asset(asset_id: UUID, db: Session = Depends(db_session)):
-    asset = db.get(NetworkAsset, asset_id)
-    if asset is None:
-        raise HTTPException(404, "Network object not found")
+    asset = lock_network_asset(db, asset_id)
     if db.scalars(select(FlowNetworkHop).where(FlowNetworkHop.asset_id == asset_id)).first():
         raise HTTPException(409, "Object is referenced by flow paths")
     db.query(EquipmentComponent).filter_by(asset_id=asset_id).delete()

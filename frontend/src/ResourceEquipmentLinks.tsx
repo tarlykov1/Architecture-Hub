@@ -37,6 +37,7 @@ export function ResourceEquipmentLinks({assets,items,systemId,initialAssetId,req
       <option value="">Выберите устройство</option>
       {assets.map(entry=><option key={entry.id} value={entry.id}>{entry.name}</option>)}
     </select></label>
+    {asset&&<p className="hint">Отметьте компоненты этой ИС, которые используют устройство.</p>}
     {asset&&<fieldset className="resourceLinkChoices"><legend>Компоненты ИС</legend>
       {items.map(item=><label key={item.id}><input type="checkbox" checked={changes[item.id]??previous.includes(item.id)} disabled={busy} onChange={event=>{
         const next={...changes}

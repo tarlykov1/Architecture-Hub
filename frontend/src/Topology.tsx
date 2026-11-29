@@ -285,7 +285,7 @@ export default function Topology({systems,items,segments,interfaces,flows,saveIn
     <small>Без известных потоков: {matching.filter(i=>!visibleFlows.some(f=>f.source_id===i.id||f.target_id===i.id)).length}. Отсутствие потока в реестре не доказывает отсутствие зависимости.</small>
   </div>
   </Disclosure>
- return <section className="topologyWorkspace">
+ return <section className="topologyWorkspace" data-workspace-draft={Boolean(segmentDraft||flowDraft||nicDraft)}>
   <div className="workspaceActionBar" role="group" aria-label="Управление топологией">
    <select value={system} onChange={e=>setSystem(e.target.value)} aria-label="Система"><option value="">Все системы</option>{systems.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>
 {(canEditNetworks||canEditFlows)&&<button type="button" aria-pressed={editing} className={editing?'primary':''} onClick={()=>{setEditing(!editing);setFlowDraft(null);setSegmentDraft(null);setNicDraft(null)}} aria-label={editing?'Завершить редактирование':'Редактировать топологию'}>{editing?(compact?'Завершить':'Завершить редактирование'):(compact?'Редактировать':'Редактировать топологию')}</button>}{editing&&<>{canEditFlows&&<button type="button" onClick={()=>editFlowDraft()}>+ Создать поток</button>}{canEditNetworks&&<button type="button" onClick={()=>editSegment()}>+ Создать сеть</button>}</>}

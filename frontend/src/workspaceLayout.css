@@ -69,7 +69,8 @@ body {font-family:var(--hub-font-family)}
 }
 
 /* One horizontal inset for the working surface beneath each section header. */
-.shell .main > :is(.infraPanel,.networkRegistry,.systemsWorkspace,.topologyWorkspace),
+.shell .main > :is(.infraPanel,.networkRegistry,.systemsWorkspace),
+:where(.shell .main) > .topologyWorkspace,
 .shell .sectionScene > .knowledgeWorkspace {
   padding-inline:var(--hub-gutter);
 }

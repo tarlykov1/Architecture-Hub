@@ -1,3 +1,4 @@
+import {writeWorkspaceUrl} from './workspaceHistory'
 import React, {useEffect, useMemo, useRef, useState} from 'react'
 import {Disclosure} from './WorkspaceUI'
 import {flowPortError,ipAddressError} from './fieldValidation'
@@ -126,7 +127,7 @@ export default function Topology({systems,items,segments,interfaces,flows,saveIn
    const url=new URL(window.location.href)
    if(itemId)url.searchParams.set('component',itemId);else url.searchParams.delete('component')
    if(flowIdNext)url.searchParams.set('flow',flowIdNext);else url.searchParams.delete('flow')
-   window.history.pushState({topologyInspector:true},'',url)
+   writeWorkspaceUrl(url,false,{topologyInspector:true})
  }
  function closeInspector(){
    setBundle(null)
@@ -134,7 +135,7 @@ export default function Topology({systems,items,segments,interfaces,flows,saveIn
    setSelected('');setFlowId('');setFocusMode('overview')
    const url=new URL(window.location.href)
    url.searchParams.delete('component');url.searchParams.delete('flow')
-   window.history.replaceState(null,'',url)
+   writeWorkspaceUrl(url,true)
  }
  useEffect(()=>{
    const restore=()=>{setBundle(null);const url=new URL(window.location.href);const item=url.searchParams.get('component')||'';const flow=url.searchParams.get('flow')||'';setSelected(item);setFlowId(flow);setInspectorTab('overview');setFocusMode(item||flow?'dependencies':'overview');setInspectorTrail(trail=>trail.slice(0,-1))}

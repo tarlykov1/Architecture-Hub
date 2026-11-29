@@ -1,3 +1,4 @@
+import {acceptWorkspaceTraversal,writeWorkspaceUrl} from './workspaceHistory'
 import { RegistrySelection } from './RegistrySelection'
 declare const __BUILD_REVISION__: string
 declare const __BUILD_TIME__: string
@@ -619,16 +620,10 @@ function App() {
   },[viewSystem,layer,diagramEditMode])
 
   const [selected, setSelected] = useState(()=>parseWorkspaceRoute(window.location).passportId)
-  const displayedUrl=React.useRef(window.location.href)
   useEffect(()=>{
     const onPopState=(event:PopStateEvent)=>{
       const route=parseWorkspaceRoute(window.location)
-      if(!leaveWorkspace()){
-        event.stopImmediatePropagation()
-        window.history.pushState(null,'',displayedUrl.current)
-        return
-      }
-      displayedUrl.current=window.location.href
+      if(!acceptWorkspaceTraversal(event,leaveWorkspace))return
       setAreaIds(new URLSearchParams(location.search).getAll('area'))
       setLayer(route.layer)
       const tab=new URLSearchParams(location.search).get('tab')
@@ -671,14 +666,13 @@ function App() {
         if(id)nextUrl.searchParams.set(key,id)
       }
     }
-    displayedUrl.current=nextUrl.href
     const next=nextUrl.pathname+nextUrl.search
     if(window.location.pathname+window.location.search===next)return
     const currentRoute=parseWorkspaceRoute(window.location)
     if(layer==='systems'&&currentRoute.passportId&&currentRoute.passportId===nextUrl.searchParams.get('passport')){
-      window.history.replaceState(null,'',next)
+      writeWorkspaceUrl(next,true)
     }else{
-      window.history.pushState(null,'',next)
+      writeWorkspaceUrl(next)
     }
   },[layer,viewSystem,inspectorOpen,selected,inspectorExpanded,homeFocusSystemId,selectedFlow,flowView,componentView,homeEntry,areaIds,equipmentOpen,systemsShowTechnologyInventory])
   const [infraName,setInfraName] = useState('')

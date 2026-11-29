@@ -55,3 +55,38 @@ for (const width of [390,1440]) {
     await expect(networkCard).toHaveCount(0)
   })
 }
+
+test('cancelling Back preserves the draft and the original forward history',async({page})=>{
+  await page.addInitScript(()=>sessionStorage.setItem('architecture-hub:access-token:session','browser-ci-development-token'))
+  await page.goto('/systems')
+  const nav=page.getByRole('navigation',{name:'Разделы архитектуры'})
+  await nav.getByRole('button',{name:'Сети',exact:true}).click()
+  await expect(page).toHaveURL(/\/networks$/)
+  await nav.getByRole('button',{name:'Потоки',exact:true}).click()
+  await expect(page).toHaveURL(/\/flows$/)
+  await page.goBack()
+  await page.getByRole('button',{name:'Создать сеть'}).click()
+  const editor=page.getByRole('dialog',{name:'Редактор сети'})
+  const field=editor.getByRole('textbox',{name:'Название'})
+  await field.fill('Несохранённая сеть')
+
+  const cancel=page.waitForEvent('dialog').then(async prompt=>{
+    expect(prompt.type()).toBe('confirm')
+    await prompt.dismiss()
+  })
+  await Promise.all([cancel,page.goBack()])
+  await expect(page).toHaveURL(/\/networks$/)
+  await expect(field).toHaveValue('Несохранённая сеть')
+
+  const accept=page.waitForEvent('dialog').then(prompt=>prompt.accept())
+  await Promise.all([accept,page.goBack()])
+  await expect(page).toHaveURL(/\/systems$/)
+  await expect(editor).toHaveCount(0)
+  await page.goForward()
+  await expect(page).toHaveURL(/\/networks$/)
+  await expect(page.getByRole('heading',{name:'Сети',exact:true})).toBeVisible()
+  await expect(editor).toHaveCount(0)
+  await page.goForward()
+  await expect(page).toHaveURL(/\/flows$/)
+  await expect(page.getByRole('heading',{name:'Потоки',exact:true})).toBeVisible()
+})

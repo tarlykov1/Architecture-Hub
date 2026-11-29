@@ -28,7 +28,6 @@ test('AH-QA-14: search is independent in Flows, Business, Systems and Components
   await search.fill(flowName)
   await expect(page.getByRole('region',{name:'Реестр технических потоков'})).toContainText(flowName)
 
-  await nav.getByLabel('Другие разделы').click()
   await nav.getByRole('button',{name:'Бизнес-процессы',exact:true}).click()
   await expect(search).toHaveValue('')
   await expect(page.getByText(processName,{exact:true})).toBeVisible()

@@ -1407,6 +1407,16 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
       setSecurityTab(action==='security');setNetworkPathOpen(true)
     }
   }
+  const globalHeaderRef=React.useRef<HTMLElement>(null)
+  useEffect(()=>{
+    const header=globalHeaderRef.current
+    if(!header)return
+    const update=()=>header.parentElement?.style.setProperty('--hub-header-height',header.offsetHeight+'px')
+    update()
+    const observer=new ResizeObserver(update)
+    observer.observe(header)
+    return ()=>observer.disconnect()
+  },[])
   const flowTools=<div className="flowToolsActions workspaceActionBar" role="group" aria-label="Действия с данными и маршрутом">
     <button onClick={()=>flowAction('attributes')}>Атрибуты</button>
     <button onClick={()=>flowAction('data')}>Данные</button>
@@ -1414,27 +1424,19 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     <button onClick={()=>flowAction('security')}>СЗИ</button></>}
   </div>
   return <div className={`shell shellNoCatalog${inspectorOpen&&!inspectorExpanded?" shellInspectorOpen":""}${diagramEditing?" shellDiagramEditing":""}`}>
-    <header className="globalHeader" aria-label="Главная панель Architecture Hub">
-      <div className="globalBrand" aria-label="Architecture Hub"><span aria-hidden="true" className="globalBrandMark"/><strong>ArchHub</strong></div>
-      <nav className="layerTabs" aria-label="Разделы архитектуры">
-        <details className="mobileSectionMenu">
-          <summary aria-label="Выбрать раздел">{({home:'Потоки и связи',decisions:'Техрешения',systems:'Системы',infrastructure:'Компоненты',flows:'Потоки',business:'Бизнес-процессы',networks:'Сети',topology:'Сети',incidents:'Инциденты',knowledge:'База знаний'} as Record<string,string>)[navSection]}</summary>
-          <div className="mobileSectionOptions">
-            {([['home','Потоки и связи'],['systems','Системы'],['decisions','Техрешения'],['business','Бизнес-процессы'],['networks','Реестр сетей'],['topology','Топология сетей'],['incidents','Инциденты'],['knowledge','Wiki.js · База знаний']] as const).filter(([id])=>canSee(id)).map(([id,label])=><button key={id} type="button" className={navSection===id?'current':''} onClick={e=>{openSection(id);e.currentTarget.closest('details')?.removeAttribute('open')}}>{label}</button>)}
-            <BuildVersion inMenu />
-          </div>
-        </details>
-        <button className={navSection==='home'?'current':''} onClick={()=>openSection('home')}>Потоки и связи</button>
-        {canSee('systems')&&<button className={navSection==='systems'?'current':''} onClick={()=>openSection('systems')}>Системы</button>}
-        {(canSee('networks')||canSee('topology'))&&<button className={layer==='networks'||layer==='topology'?'current':''} onClick={()=>openSection(canSee('networks')?'networks':'topology')}>Сети</button>}
-        <details className="layerActions secondaryNavigation">
-          <summary aria-label="Другие разделы">{({business:'Бизнес-процессы',decisions:'Техрешения',incidents:'Инциденты',knowledge:'База знаний'} as Record<string,string>)[layer]||'Ещё'} ▾</summary>
-          <div className="layerActionMenu">
-            {([['decisions','Техрешения'],['business','Бизнес-процессы'],['incidents','Инциденты'],['knowledge','База знаний']] as const).filter(([id])=>canSee(id)).map(([id,label])=><button type="button" key={id} className={layer===id?'current':''} onClick={e=>{openSection(id);e.currentTarget.closest('details')?.removeAttribute('open')}}>{label}</button>)}
-          </div>
-        </details>
-        {(canWrite('systems')||canWrite('infrastructure')||canWrite('networks')||canWrite('flows')||canWrite('import'))&&<div className="navEnd"><details className="layerActions">
-          <summary title="Создание и импорт объектов" aria-label="Создать или импортировать">＋ <span className="navActionText">Создать</span></summary>
+    <header ref={globalHeaderRef} className="globalHeader workspaceHeader" aria-label="Главная панель Architecture Hub">
+      <div className="globalBrand" aria-label="Architecture Hub"><span aria-hidden="true" className="globalBrandMark"/><strong>ArchHub</strong><BuildVersion compact /></div>
+      <nav className="visibleSections" aria-label="Разделы архитектуры">
+        {([['home','Потоки и связи'],['business','Бизнес-процессы'],['systems','Системы'],[canSee('networks')?'networks':'topology','Сети'],
+          ['decisions','Техрешения'],['incidents','Инциденты'],['knowledge','База знаний']] as const)
+          .filter(([id])=>canSee(id)).map(([id,label])=>{
+            const active=id===navSection||(label==='Сети'&&(layer==='networks'||layer==='topology'))
+            return <button key={id} type="button" aria-current={active?'page':undefined} className={active?'current':''}
+              onClick={()=>openSection(id)}>{label}</button>
+          })}
+      </nav>
+        {(canWrite('systems')||canWrite('infrastructure')||canWrite('networks')||canWrite('flows')||canWrite('import'))&&<div className="globalCommands"><details className="layerActions">
+          <summary title="Создание и импорт объектов" aria-label="Создать или импортировать">Создать ▾</summary>
           <div className="layerActionMenu">
             {canWrite('systems')&&<button onClick={()=>{setPassportEditId('');setComponentInspectId('');setRegistryOpen(null);setCreateObjectOpen(true)}}>Система</button>}
             {canWrite('infrastructure')&&<button onClick={()=>{setInfraSystemId(objects.some(o=>o.id===viewSystem)?viewSystem:'');setInfraParent('');setError('');setEditorOpen(true)}}>Компонент</button>}
@@ -1444,7 +1446,6 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
             <button disabled={!selected||kisExporting} onClick={()=>selected&&exportKis(selected)}>{kisExporting?'Экспорт…':'Экспорт КИС в Excel'}</button>
           </div>
         </details></div>}
-      </nav>
       <div className="topActions">
         {openAccess&&(!authProfile||authProfile.auth_kind==='open_access') ? <><span className="accountTopAction openAccessHint">Доступ без пароля</span><button type="button" className="accountTopAction approvalSignInButton" aria-label="Войти для согласования" onClick={()=>{setAuthMode('password');setAuthOpen(true)}}><span className="approvalSignInFull">Войти для согласования</span><span className="approvalSignInShort">Согласование</span></button></>
           : tokenReady ? <button type="button" title="Завершить личный сеанс в этой вкладке" onClick={()=>{
@@ -1995,10 +1996,10 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   </div>
 }
 
-function BuildVersion({inMenu=false}:{inMenu?:boolean}) {
+function BuildVersion({compact=false}:{compact?:boolean}) {
  const revision=__BUILD_REVISION__
  const short=revision==='unknown'?'local':revision.slice(0,8)
- return <div className="buildVersion" aria-label={inMenu?"Версия в меню":"Версия сборки"} title={`Frontend: ${revision} · Собрано: ${__BUILD_TIME__}`}>
+ return <div className={compact?"buildVersion compactBuildVersion":"buildVersion"} aria-label="Версия сборки" title={`Frontend: ${revision} · Собрано: ${__BUILD_TIME__}`}>
   Сборка <code>{short}</code>
  </div>
 }

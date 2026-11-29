@@ -7,10 +7,7 @@ test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true
 
 async function navigate(page: import('@playwright/test').Page, section: string) {
   const nav = page.getByRole('navigation', { name: 'Разделы архитектуры' })
-  const selector = nav.getByLabel('Выбрать раздел')
-  await expect(selector).toBeVisible()
-  await selector.click()
-  await nav.locator('.mobileSectionOptions').getByRole('button', { name: section, exact: true }).click()
+  await nav.getByRole('button', { name: section, exact: true }).click()
 }
 
 test('mobile system passport does not intercept section navigation', async ({ page }) => {
@@ -25,7 +22,7 @@ test('mobile system passport does not intercept section navigation', async ({ pa
   await expect(inspector).toBeVisible()
 
   const header = page.getByRole('banner', { name: 'Главная панель Architecture Hub' })
-  const navSelector = header.getByLabel('Выбрать раздел')
+  const navSelector = header.getByRole('button',{name:'Системы',exact:true})
   await expect(navSelector).toBeVisible()
   const headerBounds = await header.boundingBox()
   const inspectorBounds = await inspector.boundingBox()

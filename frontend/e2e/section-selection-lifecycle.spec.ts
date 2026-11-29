@@ -22,10 +22,7 @@ for (const width of [390,1440]) {
     const processCard=page.getByRole('complementary',{name:'Карточка: '+name,exact:true})
     const nav=page.getByRole('navigation',{name:'Разделы архитектуры'})
     async function navigate(section:'Системы'|'Бизнес-процессы'|'Сети') {
-      if(width===390) await nav.getByLabel('Выбрать раздел',{exact:true}).click()
-      else if(section==='Бизнес-процессы') await nav.getByLabel('Другие разделы',{exact:true}).click()
-      const name=width===390&&section==='Сети'?'Реестр сетей':section
-      await nav.getByRole('button',{name,exact:true}).click()
+      await nav.getByRole('button',{name:section,exact:true}).click()
     }
     await expect(processCard).toBeVisible()
     await navigate('Системы')

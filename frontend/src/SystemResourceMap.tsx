@@ -20,7 +20,7 @@ function componentLane(kind:string){
 }
 
 export default function SystemResourceMap({system,items,request,onOpen,readAssets,canEditAssets,canEditComponents,onCreate,onSaved,onOpenAsset}:Props){
-  const [editor,setEditor]=useState<'menu'|'placement'|'equipment'|null>(null)
+  const [editor,setEditor]=useState<'placement'|'equipment'|null>(null)
   const [assetId,setAssetId]=useState('')
   const [notice,setNotice]=useState('')
   const panel=useRef<HTMLElement>(null)
@@ -84,18 +84,19 @@ export default function SystemResourceMap({system,items,request,onOpen,readAsset
   })
   return <section aria-label="Ресурсная карта ИС">
     <header className="resourceMapHead"><h3>{system.name}</h3>
-      {(canEditComponents||canEditAssets)&&<button className="primary" type="button" onClick={()=>{setEditor('menu');setNotice('')}}>Изменить состав</button>}
+      {(canEditComponents||canEditAssets)&&<div className="resourceCompositionActions workspaceActionBar" role="group" aria-label="Действия ресурсной карты">
+        {canEditComponents&&<>
+          <button type="button" className="primary" onClick={()=>{setNotice('');onCreate()}}>Добавить компонент</button>
+          <button type="button" onClick={()=>{setNotice('');setEditor('placement')}}>Разместить компоненты на ВМ</button>
+        </>}
+        {canEditAssets&&<button type="button" onClick={()=>openEquipment('')}>Связать оборудование</button>}
+      </div>}
     </header>
     {notice&&<p role="status">{notice}</p>}
     {editor&&<div className="architectureDrawerBackdrop" onMouseDown={event=>{if(event.target===event.currentTarget)close()}}>
       <section className="architectureDrawer resourceCompositionDrawer" role="dialog" aria-modal="true" aria-label="Состав ресурсной карты" ref={panel}>
         <header className="dialogHead"><div><small className="panelKind">Ресурсная карта · {system.name}</small><h2>Состав ресурсной карты</h2></div>
           <button type="button" aria-label="Закрыть редактор состава" onClick={close}>Закрыть ×</button></header>
-        {editor==='menu'&&<div className="resourceCompositionActions">
-          {canEditComponents&&<><button onClick={()=>{setEditor(null);onCreate()}}>Добавить компонент</button>
-          <button onClick={()=>setEditor('placement')}>Разместить компоненты на ВМ</button></>}
-          {canEditAssets&&<button onClick={()=>openEquipment('')}>Связать оборудование</button>}
-        </div>}
         {editor==='placement'&&<PlacementEditor items={items} systemId={system.id} request={request} onCancel={close} onSaved={moves=>{
           onSaved(moves);setNotice('Размещение сохранено');setEditor(null)
         }}/>}

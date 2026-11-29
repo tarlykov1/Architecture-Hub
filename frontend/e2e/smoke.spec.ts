@@ -12,20 +12,9 @@ test.beforeEach(async({page},info)=>{
 
 
 async function navigateTo(page: Page, section: 'Реестр сетей'|'Инциденты'|'Топология сетей') {
-  const mobile=page.locator('nav.layerTabs details.mobileSectionMenu')
-  if(page.viewportSize()!.width<650){
-    await mobile.locator('summary').click()
-    await mobile.getByRole('button',{name:section,exact:true}).click()
-    return
-  }
-  if(section!=='Инциденты'){
-    await page.getByRole('navigation',{name:'Разделы архитектуры'}).getByRole('button',{name:'Сети',exact:true}).click()
-    if(section==='Топология сетей')await page.getByRole('navigation',{name:'Представления сетей'}).getByRole('button',{name:'Топология'}).click()
-    return
-  }
-  const menu=page.locator('nav.layerTabs details.secondaryNavigation')
-  await menu.locator('summary').click()
-  await menu.getByRole('button',{name:section,exact:true}).click()
+  const nav=page.getByRole('navigation',{name:'Разделы архитектуры'})
+  await nav.getByRole('button',{name:section==='Инциденты'?section:'Сети',exact:true}).click()
+  if(section==='Топология сетей')await page.getByRole('navigation',{name:'Представления сетей'}).getByRole('button',{name:'Топология'}).click()
 }
 
 
@@ -44,9 +33,7 @@ async function openSystemComponents(page: Page, name: string) {
 
 test('Wiki.js entry remains discoverable without configured connector',async({page})=>{
   await page.goto('/')
-  const menu=page.getByRole('navigation',{name:'Разделы архитектуры'}).locator('details.secondaryNavigation')
-  await menu.locator('summary').click()
-  await menu.getByRole('button',{name:'База знаний',exact:true}).click()
+  await page.getByRole('navigation',{name:'Разделы архитектуры'}).getByRole('button',{name:'База знаний',exact:true}).click()
   const knowledge=page.getByRole('region',{name:'База знаний Wiki.js'})
   await expect(knowledge).toBeVisible()
   await expect(knowledge.getByRole('heading',{name:'База знаний'})).toBeVisible()
@@ -69,11 +56,11 @@ test('workspace navigation is integrated into the single global header',async({p
   await expect(page.getByRole('navigation',{name:'Представления сетей'}).getByRole('button',{name:'Реестр'})).toHaveAttribute('aria-pressed','true')
 })
 
-test('system creation has a single action in the create menu',async({page})=>{
+test('system creation is available directly from its section',async({page})=>{
   await page.goto('/')
   await expect(page.getByRole('button',{name:'+ Добавить объект'})).toHaveCount(0)
-  await page.locator('nav.layerTabs .navEnd summary').click()
-  await page.locator('nav.layerTabs .navEnd').getByRole('button',{name:'Система',exact:true}).click()
+  await page.getByRole('navigation',{name:'Разделы архитектуры'}).getByRole('button',{name:'Системы',exact:true}).click()
+  await page.getByRole('button',{name:'Создать ИС',exact:true}).click()
   const editor=page.getByRole('dialog',{name:'Создать объект архитектуры'})
   await expect(editor).toBeVisible()
   const name='E2E new system '+Date.now()
@@ -165,7 +152,7 @@ test('selected system downloads a KIS Excel file', async ({ page }) => {
   expect(created.status()).toBe(201)
   await page.goto('/')
   await openSystemInRegistry(page,name)
-  await page.locator('nav.layerTabs .navEnd details.layerActions summary').click()
+  await page.locator('.globalCommands details.layerActions summary').click()
   const exportButton=page.getByRole('button',{name:'Экспорт КИС в Excel'})
   await expect(exportButton).toBeEnabled()
   const [download]=await Promise.all([page.waitForEvent('download'),exportButton.click()])
@@ -679,7 +666,7 @@ test('access dialog masks the password, contains focus and returns focus on Esca
 
 test('opening an editor dismisses the create menu and does not stack dialogs',async({page})=>{
   await page.goto('/')
-  const menu=page.locator('nav.layerTabs .navEnd details.layerActions')
+  const menu=page.locator('.globalCommands details.layerActions')
   await menu.locator('summary').click()
   await menu.getByRole('button',{name:'Система',exact:true}).click()
   const dialog=page.getByRole('dialog',{name:'Создать объект архитектуры'})
@@ -697,7 +684,7 @@ test('opening an editor dismisses the create menu and does not stack dialogs',as
 
 test('action menus close after choosing an action, outside click and Escape',async({page})=>{
   await page.goto('/')
-  const menu=page.locator('nav.layerTabs .navEnd details.layerActions')
+  const menu=page.locator('.globalCommands details.layerActions')
   const trigger=menu.locator('summary')
   await trigger.click()
   await menu.getByRole('button',{name:'Система',exact:true}).click()
@@ -732,13 +719,7 @@ for(const width of [390,768,1440]) {
     for(const name of ['Системы','Компоненты','Потоки и связи']) {
       const nav=page.getByRole('navigation',{name:'Разделы архитектуры'})
       if(name==='Компоненты'){await openWorkspace(page,'Компоненты');await assertNoOverflow();continue}
-      if(width<650){
-        const mobile=nav.locator('details.mobileSectionMenu')
-        await mobile.locator('summary').click()
-        await mobile.getByRole('button',{name,exact:true}).click()
-      }else{
-        await nav.getByRole('button',{name,exact:true}).click()
-      }
+      await nav.getByRole('button',{name,exact:true}).click()
       await assertNoOverflow()
     }
     for(const section of ['Реестр сетей','Топология сетей','Инциденты'] as const) {
@@ -1202,7 +1183,7 @@ test('anonymous demo displays only synthetic architecture and never requests pro
 
 test('frontend exposes its visible build revision and public build metadata',async({page})=>{
  await page.goto('/')
- const badge=page.getByLabel('Версия сборки')
+ const badge=page.getByLabel('Версия сборки').filter({visible:true})
  await expect(badge).toBeVisible()
  await expect(badge).toContainText('Сборка')
  const response=await page.request.get('/build-info.json')

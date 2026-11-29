@@ -17,12 +17,12 @@ test('QA-WORK ED-01: explicit IS context, cancel, switch and persisted component
  const first=await createSystem('ED01-A')
  const second=await createSystem('ED01-B')
  await page.goto('/')
- const navigation=page.getByRole('navigation',{name:'Разделы архитектуры'})
+ const header=page.getByRole('banner',{name:'Главная панель Architecture Hub'})
  await openWorkspace(page,'Компоненты')
  await page.getByRole('combobox',{name:'Система компонентов'}).selectOption(first)
  // The top-level create action is a details menu, not a second component editor.
- await navigation.getByText('Создать',{exact:true}).click()
- await navigation.getByRole('button',{name:'Компонент',exact:true}).click()
+ await header.getByLabel('Создать или импортировать',{exact:true}).click()
+ await header.getByRole('button',{name:'Компонент',exact:true}).click()
  const dialog=page.getByRole('dialog').filter({hasText:'Новый компонент'})
  const parent=dialog.getByRole('combobox',{name:'Родительская информационная система'})
  await expect(parent).toHaveValue(first)
@@ -32,8 +32,8 @@ test('QA-WORK ED-01: explicit IS context, cancel, switch and persisted component
  await expect(dialog).toHaveCount(0)
 
  // Reopening from the scoped component registry restores the selected IS, not an old draft.
- await navigation.getByText('Создать',{exact:true}).click()
- await navigation.getByRole('button',{name:'Компонент',exact:true}).click()
+ await header.getByLabel('Создать или импортировать',{exact:true}).click()
+ await header.getByRole('button',{name:'Компонент',exact:true}).click()
  const reopened=page.getByRole('dialog').filter({hasText:'Новый компонент'})
  await expect(reopened.getByRole('combobox',{name:'Родительская информационная система'})).toHaveValue(first)
  await reopened.getByRole('combobox',{name:'Родительская информационная система'}).selectOption(second)

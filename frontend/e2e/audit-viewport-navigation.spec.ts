@@ -8,15 +8,9 @@ for(const width of [390,768,1440,1920]){
   await page.goto('/')
   const errors:string[]=[]
   page.on('pageerror',error=>errors.push(error.message))
-  if(width<=650){
-   // Small-screen navigation is a select-like details summary, not a visible nav rail.
-   const chooser=page.getByRole('button',{name:'Выбрать раздел'}).or(page.locator('summary[aria-label="Выбрать раздел"]'))
-   await expect(chooser.first()).toBeVisible()
-   await chooser.first().click()
-   await expect(page.locator('.mobileSectionOptions').getByRole('button',{name:'Системы'})).toBeVisible()
-   await chooser.first().click()
-  }else{
-   await expect(page.getByRole('navigation',{name:'Разделы архитектуры'})).toBeVisible()
+  const navigation=page.getByRole('navigation',{name:'Разделы архитектуры'})
+  for(const section of ['Потоки и связи','Системы','Сети','Техрешения','Бизнес-процессы','Инциденты','База знаний']){
+   await expect(navigation.getByRole('button',{name:section,exact:true})).toBeInViewport({ratio:1})
   }
   const overview=page.getByRole('region',{name:'Главная карта архитектуры'})
   await expect(overview).toBeVisible()

@@ -458,3 +458,40 @@ body :is(.editorBackdrop,.architectureDrawerBackdrop,.topologyNicBackdrop,.board
   .shell .relationSectionHeader,.shell .flowViewNavigation { padding-block:3px }
   .shell .flowViewNavigation { padding-inline:10px }
 }
+
+/* The header grows with the permitted destinations and available width. */
+.shell.shellNoCatalog { grid-template-rows:auto minmax(0,1fr) }
+.shell .globalHeader.workspaceHeader {
+  display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-start;
+  width:100%; min-width:0; height:auto; min-height:48px; padding:4px 10px; gap:4px 10px; overflow:visible
+}
+.visibleSections {display:flex; flex:1 1 470px; align-items:center; flex-wrap:wrap; gap:2px; min-width:0}
+.visibleSections > button, .globalCommands summary {
+  display:inline-flex; align-items:center; min-height:32px; border:1px solid transparent; border-radius:6px;
+  padding:4px 8px; font:inherit; font-size:13px; text-align:left; white-space:normal; line-height:1.2;
+  background:white; color:var(--hub-ink); cursor:pointer
+}
+.visibleSections > button.current {color:var(--hub-accent); background:var(--hub-accent-soft); border-color:#beb8ec}
+.visibleSections > button:hover,.globalCommands summary:hover {background:var(--hub-canvas)}
+.globalCommands summary {border-color:var(--hub-line)}
+.globalCommands details {position:relative}
+.globalCommands .layerActionMenu {
+  position:absolute; z-index:125; right:0; top:100%; min-width:200px; max-width:90vw; display:grid;
+  padding:5px; background:white; border:1px solid var(--hub-line); border-radius:7px; box-shadow:var(--hub-shadow)
+}
+.globalCommands .layerActionMenu button {text-align:left; border:0; padding:7px 10px}
+.globalBrand .compactBuildVersion {display:none}
+.shell .workspaceHeader .topActions {margin-left:0; gap:5px; flex-wrap:wrap}
+@media(max-width:900px){
+  .shell .workspaceHeader .visibleSections {order:4; flex:0 0 100%}
+  .shell .workspaceHeader .globalBrand {margin-right:auto}
+}
+@media(max-width:700px){
+  .shell .globalHeader.workspaceHeader {padding:3px 6px; gap:2px 6px}
+  .shell .workspaceHeader .globalBrand {flex:0 1 auto; max-width:none; gap:5px}
+  .shell .workspaceHeader .compactBuildVersion {position:static; display:block; background:none; border:0; padding:0; box-shadow:none; font-size:9px}
+  .shell .workspaceHeader .visibleSections > button {font-size:12px; min-height:28px; padding:3px 6px}
+  .shell .hubSectionBar > :is(.hubViewTabs,.systemsWorkspaceActions), .shell .flowViewNavigation, .shell .viewSwitch {
+    flex-wrap:wrap; overflow-x:visible; max-width:100%
+  }
+}

@@ -635,13 +635,13 @@ function App() {
       setHomeFocusSystemId(route.layer==='home'?new URLSearchParams(window.location.search).get('focus')||'':'')
       if(route.layer==='infrastructure'){setComponentView(readComponentView());setDiagramEditMode(false)}
       setViewSystem(readWorkspaceSystem())
-      setLinkedFlowCard(initialCard());setSelectedFlow(route.flowId||initialCard())
+      const card=initialCard()
+      setLinkedFlowCard(card);setSelectedFlow(route.flowId||card)
       if(route.layer==='flows'){
         setFlowEditMode(false);setFlowView(readFlowView())
       }
-      if(route.flowId){setFlowView('diagram');setFlowEditMode(false);setFlowDetailPreference('components');setFlowFocusOnly(true);setFlowComponentFocus('')
-        setWorkspaceFiltersBySection(previous=>({...previous,flows:{query:'',kind:previous.flows?.kind||'all',verification:'all'}}))
-      }
+      if(route.flowId){setFlowView('diagram');setFlowEditMode(false);setFlowDetailPreference('components');setFlowFocusOnly(true);setFlowComponentFocus('')}
+      if(route.flowId||card)setWorkspaceFiltersBySection(previous=>({...previous,flows:{query:'',kind:previous.flows?.kind||'all',verification:'all'}}))
       setSelected(route.passportId)
       setInspectorOpen(Boolean(route.passportId))
       setInspectorExpanded(route.passportExpanded)
@@ -766,7 +766,7 @@ function App() {
       setTokenReady(false);setAuthProfile(null)
       setUserManagerOpen(false);setChangePasswordOpen(false)
       setInspectorOpen(false);setInspectorExpanded(false)
-      resetWorkspacePanels();setLayer('home');setViewSystem('')
+      resetWorkspacePanels();setHomeEntry('business');setLayer('home');setViewSystem('')
       setObjects([]);setRelations([]);setDiagrams([]);setInfra([]);setFlows([])
       setSegments([]);setNics([]);setCategories([]);setProcesses([]);setBusinessLinks([])
       setError('');setNotice('Сеанс завершился или доступ был изменён. Войдите повторно.')

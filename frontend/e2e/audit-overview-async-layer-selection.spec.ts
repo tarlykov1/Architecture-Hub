@@ -38,9 +38,8 @@ test('QA-WORK: async area catalog exposes user-selected membership and process p
   await passport.getByRole('button',{name:'Закрыть паспорт БП'}).click()
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-pressed','false')
-  await map.getByRole('button',{name:'Бизнес-связи',exact:true}).click()
-  await map.getByText('Фильтры и слои',{exact:true}).click()
-  await map.getByLabel('Фокус на ИС').selectOption(sys)
+  await page.getByRole('button',{name:'Бизнес-связи',exact:true}).click()
+  await page.getByLabel('Фокус на ИС').selectOption(sys)
   await expect(map.locator('.react-flow__node').filter({hasText:partnerName})).toBeVisible()
   await expect(context.getByRole('button',{name:'QA-WORK-LATE-PROCESS-'+suffix})).toBeVisible()
   // Explicit deselection must not be reverted by the async initial-selection effect.

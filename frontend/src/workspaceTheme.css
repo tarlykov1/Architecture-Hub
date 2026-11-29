@@ -531,3 +531,30 @@ body :is(.editorBackdrop,.architectureDrawerBackdrop,.topologyNicBackdrop,.board
 @media(min-width:370px) and (max-width:700px){
   .shell .hubSectionBar:has(nav[aria-label="Представления сетей"]) > nav {order:0;flex:0 1 auto;width:auto}
 }
+
+/* Allow related controls to share a row until their contents need to wrap. */
+.shell .systemRegisterControls {display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;padding:4px 12px;border-bottom:1px solid var(--hub-line)}
+.shell .systemRegisterControls :is(.workspaceFiltersCompact,.systemSecurityFilterBar) {flex:1 1 auto;min-width:0;padding:3px 0;margin:0;border:0}
+.shell .systemRegisterControls .workspaceFiltersCompact input {min-width:100px;flex:1 1 125px}
+.shell .hubSectionBar > :is(.workspaceFiltersCompact,.networkRegistryFilters) {
+  display:flex;flex:1 1 auto;flex-wrap:wrap;align-items:center;justify-content:flex-start;
+  min-width:0;gap:4px 6px;margin:0;padding:0;border:0
+}
+.shell .hubSectionBar > :is(.workspaceFiltersCompact,.networkRegistryFilters) input {flex:1 1 125px;min-width:100px;max-width:250px}
+.shell .hubSectionBar > .networkRegistryFilters span {white-space:nowrap}
+.shell .decisionRegister > header {flex-wrap:wrap;justify-content:flex-start;gap:6px 12px}
+.shell .decisionRegister > header > .decisionFilters {flex:1 1 auto;padding:0;min-width:0;gap:4px 6px}
+.shell .knowledgeWorkspaceHead {justify-content:flex-start;gap:6px 14px}
+.shell .knowledgeWorkspaceHead .knowledgeSearch {flex-wrap:wrap;margin:0}
+.shell .incidentWorkspace .incidentHeader {align-items:center;justify-content:flex-start;gap:6px 12px}
+.shell .incidentWorkspace .incidentHeader .incidentActions {margin-left:0}
+.shell .incidentHeader > .incidentFilters {flex:1 1 auto;min-width:0;margin:0;padding:0}
+@media(max-width:700px){
+  .shell .systemRegisterControls {padding:3px 8px;gap:2px}
+  .shell .hubSectionBar > .networkRegistryFilters {flex-basis:100%}
+  .shell .hubSectionBar > .networkRegistryFilters :is(input,select,button) {min-width:0;min-height:32px;height:32px;margin:0}
+  .shell .hubSectionBar > .networkRegistryFilters input {flex:1 1 90px}
+  .shell .incidentHeader > .incidentFilters {grid-template-columns:minmax(95px,1fr) minmax(95px,auto) auto;gap:4px}
+  .shell .incidentHeader > .incidentFilters input {grid-column:auto}
+  .shell .incidentHeader > .incidentFilters :is(input,select) {width:100%}
+}

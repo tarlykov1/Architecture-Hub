@@ -37,7 +37,9 @@ function payload(row:Scenario){
   }
 }
 
-export function FlowSequence({onOpenFlow,exchanges,systems,visible,request,processes=[],canEdit=false}:{
+export function FlowSequence({toolbarControls,searchResults,onOpenFlow,exchanges,systems,visible,request,processes=[],canEdit=false}:{
+  toolbarControls?:React.ReactNode
+  searchResults?:React.ReactNode
   onOpenFlow:(id:string)=>void
   exchanges:SystemExchange[]
   systems:{id:string;name:string}[]
@@ -186,7 +188,8 @@ export function FlowSequence({onOpenFlow,exchanges,systems,visible,request,proce
     finally{setBusy(false)}
   }
   return <section className="flowSequence" aria-label="Диаграмма последовательности">
-    <div className="sequenceTools">
+    <div className="relationToolbar sequenceTools" role="group" aria-label="Инструменты потоков и связей">
+      {toolbarControls}
       {request&&<label className="sequenceScenarioSelect">Сценарий
         <select aria-label="Сценарий обмена" value={selectedScenario?.id||''} disabled={busy||loading}
           onChange={event=>changeSelection(event.target.value)}>
@@ -194,9 +197,7 @@ export function FlowSequence({onOpenFlow,exchanges,systems,visible,request,proce
           {scenarios.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}
         </select>
       </label>}
-      <span>{current
-        ?'Общий сценарий · версия '+current.revision+(current.process_id?' · БП: '+(processes.find(p=>p.id===current.process_id)?.name||'Неизвестен'):'')
-        :settings.order.length?'Порядок шагов задан в этом браузере':'Потоки по названию · порядок шагов не задан'}</span>
+
       {(!current||canManage)&&<button type="button" aria-pressed={editing} disabled={busy}
         onClick={()=>setEditing(value=>!value)}>{editing?'Готово':'Настроить шаги'}</button>}
       {canManage&&!current&&rows.length>0&&<button type="button" onClick={()=>setCreating(value=>!value)}>
@@ -211,6 +212,10 @@ export function FlowSequence({onOpenFlow,exchanges,systems,visible,request,proce
       </div>}
       {storageError&&<span role="status">Настройки доступны до закрытия страницы.</span>}
     </div>
+    <span>{current
+        ?'Общий сценарий · версия '+current.revision+(current.process_id?' · БП: '+(processes.find(p=>p.id===current.process_id)?.name||'Неизвестен'):'')
+        :settings.order.length?'Порядок шагов задан в этом браузере':'Потоки по названию · порядок шагов не задан'}</span>
+    {searchResults}
     {creating&&!current&&<form className="sequenceCreate" onSubmit={event=>{event.preventDefault();void createScenario()}}>
       <label>Название сценария<input aria-label="Название нового сценария" required maxLength={200} value={newName} onChange={e=>setNewName(e.target.value)}/></label>
       <label>Связанный БП<select aria-label="Бизнес-процесс сценария" value={newProcess} onChange={e=>setNewProcess(e.target.value)}>

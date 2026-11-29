@@ -55,7 +55,6 @@ export default function Incidents({request,systems,components,networks,flows,con
         <button type="button" aria-label="Обновить" title="Обновить список инцидентов" onClick={load}><RefreshCw size={16} aria-hidden="true"/></button>
         {onClose&&<button onClick={onClose}>Закрыть</button>}
       </div>
-    </header>
     <div className="incidentFilters workspaceActionBar" role="group" aria-label="Фильтры инцидентов">
       <input type="search" aria-label="Поиск инцидентов" placeholder="Найти инцидент" value={search} onChange={e=>setSearch(e.target.value)}/>
       <select value={filter} aria-label="Статус инцидента" onChange={e=>setFilter(e.target.value)}>
@@ -64,6 +63,7 @@ export default function Incidents({request,systems,components,networks,flows,con
       </select>
       <button disabled={!search&&filter==='all'} onClick={()=>{setSearch('');setFilter('all')}}>Сбросить</button>
     </div>
+    </header>
     <div className="incidentTable">{selected.map(item=>
       <button className={'incidentRow '+(current?.id===item.id?'incidentActive':'')} key={item.id} onClick={()=>open(item)}>
         <span className="incidentSummary"><strong>{item.title}</strong><small>{item.links.map(l=>name(l.entity_type,l.entity_id)).join(' · ')||'Нет привязанных объектов'}</small></span>

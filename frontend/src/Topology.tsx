@@ -1,3 +1,4 @@
+import {writeWorkspaceUrl} from './workspaceHistory'
 import React, {useEffect, useMemo, useRef, useState} from 'react'
 import {Disclosure} from './WorkspaceUI'
 import {flowPortError,ipAddressError} from './fieldValidation'
@@ -126,7 +127,7 @@ export default function Topology({systems,items,segments,interfaces,flows,saveIn
    const url=new URL(window.location.href)
    if(itemId)url.searchParams.set('component',itemId);else url.searchParams.delete('component')
    if(flowIdNext)url.searchParams.set('flow',flowIdNext);else url.searchParams.delete('flow')
-   window.history.pushState({topologyInspector:true},'',url)
+   writeWorkspaceUrl(url,false,{topologyInspector:true})
  }
  function closeInspector(){
    setBundle(null)
@@ -134,7 +135,7 @@ export default function Topology({systems,items,segments,interfaces,flows,saveIn
    setSelected('');setFlowId('');setFocusMode('overview')
    const url=new URL(window.location.href)
    url.searchParams.delete('component');url.searchParams.delete('flow')
-   window.history.replaceState(null,'',url)
+   writeWorkspaceUrl(url,true)
  }
  useEffect(()=>{
    const restore=()=>{setBundle(null);const url=new URL(window.location.href);const item=url.searchParams.get('component')||'';const flow=url.searchParams.get('flow')||'';setSelected(item);setFlowId(flow);setInspectorTab('overview');setFocusMode(item||flow?'dependencies':'overview');setInspectorTrail(trail=>trail.slice(0,-1))}
@@ -285,7 +286,7 @@ export default function Topology({systems,items,segments,interfaces,flows,saveIn
     <small>Без известных потоков: {matching.filter(i=>!visibleFlows.some(f=>f.source_id===i.id||f.target_id===i.id)).length}. Отсутствие потока в реестре не доказывает отсутствие зависимости.</small>
   </div>
   </Disclosure>
- return <section className="topologyWorkspace">
+ return <section className="topologyWorkspace" data-workspace-draft={Boolean(segmentDraft||flowDraft||nicDraft)}>
   <div className="workspaceActionBar" role="group" aria-label="Управление топологией">
    <select value={system} onChange={e=>setSystem(e.target.value)} aria-label="Система"><option value="">Все системы</option>{systems.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>
 {(canEditNetworks||canEditFlows)&&<button type="button" aria-pressed={editing} className={editing?'primary':''} onClick={()=>{setEditing(!editing);setFlowDraft(null);setSegmentDraft(null);setNicDraft(null)}} aria-label={editing?'Завершить редактирование':'Редактировать топологию'}>{editing?(compact?'Завершить':'Завершить редактирование'):(compact?'Редактировать':'Редактировать топологию')}</button>}{editing&&<>{canEditFlows&&<button type="button" onClick={()=>editFlowDraft()}>+ Создать поток</button>}{canEditNetworks&&<button type="button" onClick={()=>editSegment()}>+ Создать сеть</button>}</>}

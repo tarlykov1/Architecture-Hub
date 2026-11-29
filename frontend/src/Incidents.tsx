@@ -21,30 +21,33 @@ export default function Incidents({request,systems,components,networks,flows,con
   const load=useCallback(()=>{request<Incident[]>('/api/incidents').then(result=>{setItems(result);setError('')}).catch(e=>setError(String(e)))},[request])
   useEffect(()=>{load()},[load])
   function open(item:Incident){setCurrent(item);setForm({title:item.title,description:item.description,status:item.status,severity:item.severity,owner:item.owner,assignee:item.assignee,resolution:item.resolution,links:item.links});setEditing(false);setAffected([]);setError('');request<{potentially_affected:{name:string;entity_id:string}[]}>(`/api/incidents/${item.id}/impact`).then(r=>setAffected(r.potentially_affected)).catch(()=>setAffected([]))}
-  function close(){const original=current?{title:current.title,description:current.description,status:current.status,severity:current.severity,owner:current.owner,assignee:current.assignee,resolution:current.resolution,links:current.links}:fresh();const dirty=editing&&JSON.stringify(form)!==JSON.stringify(original);if(dirty&&!window.confirm('Отменить несохранённые изменения?'))return;setCurrent(null);setEditing(false);setError('')}
+  const original=current?{
+    title:current.title,description:current.description,status:current.status,severity:current.severity,
+    owner:current.owner,assignee:current.assignee,resolution:current.resolution,links:current.links
+  }:{...fresh(),links:context?[context]:[]}
+  const dirty=editing&&JSON.stringify(form)!==JSON.stringify(original)
+  const close=useCallback(()=>{
+    if(dirty&&!window.confirm('Отменить несохранённые изменения?'))return
+    setCurrent(null);setEditing(false);setError('')
+  },[dirty])
   useEffect(()=>{
     if(!current&&!editing)return
     const onEscape=(event:KeyboardEvent)=>{
       if(event.key!=='Escape')return
       event.preventDefault()
       event.stopImmediatePropagation()
-      const original=current?{
-        title:current.title,description:current.description,status:current.status,severity:current.severity,
-        owner:current.owner,assignee:current.assignee,resolution:current.resolution,links:current.links
-      }:fresh()
-      if(editing&&JSON.stringify(form)!==JSON.stringify(original)&&!window.confirm('Отменить несохранённые изменения?'))return
-      setCurrent(null);setEditing(false);setError('')
+      close()
     }
     document.addEventListener('keydown',onEscape,true)
     return()=>document.removeEventListener('keydown',onEscape,true)
-  },[current,editing,form])
+  },[current,editing,close])
   function create(){if(readOnly)return;setCurrent(null);setForm({...fresh(),links:context?[context]:[]});setEditing(true);setAffected([]);setError('')}
   async function save(e:React.FormEvent){e.preventDefault();if(readOnly)return;setBusy(true);setError('');try{const saved=await request<Incident>(current?`/api/incidents/${current.id}`:'/api/incidents',{method:current?'PUT':'POST',body:JSON.stringify(form)});await request<Incident[]>('/api/incidents').then(setItems);open(saved)}catch(e){setError(String(e))}finally{setBusy(false)}}
   function name(type:string,id:string){return ({system:systems,component:components,network:networks,flow:flows} as Record<string,Entity[]>)[type]?.find(e=>e.id===id)?.name||id.slice(0,8)}
   const all=[...systems.map(s=>({...s,entity_type:'system'})),...components.map(s=>({...s,entity_type:'component'})),...networks.map(s=>({...s,entity_type:'network'})),...flows.map(s=>({...s,entity_type:'flow'}))]
   const scoped=items.filter(x=>!context||x.links.some(l=>l.entity_type===context.entity_type&&l.entity_id===context.entity_id))
   const selected=scoped.filter(x=>(filter==='all'||x.status===filter)&&[x.title,x.description,x.owner,x.assignee].join(' ').toLowerCase().includes(search.toLowerCase()))
-  return <section className="incidentWorkspace">
+  return <section className="incidentWorkspace" data-workspace-draft={dirty}>
     <header className="hubSectionBar incidentHeader">
       <h2>{context?'Инциденты объекта':'Инциденты'}</h2>
       <div className="incidentActions workspaceActionBar">

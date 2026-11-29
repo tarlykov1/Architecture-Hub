@@ -106,7 +106,7 @@ export default function FlowDataCatalog({request,flows,systems,components,proces
     if(attrFormOpen&&attrDraft.code.trim()&&!window.confirm('Закрыть справочник без сохранения атрибута?'))return
     onClose()
   }
-  return <div className="architectureDrawerBackdrop" onMouseDown={e=>{if(e.target===e.currentTarget)close()}}>
+  return <div className="architectureDrawerBackdrop" data-workspace-draft={Boolean(attrFormOpen&&attrDraft.code.trim())} onMouseDown={e=>{if(e.target===e.currentTarget)close()}}>
     <aside className="architectureDrawer flowDataDrawer" role="dialog" aria-modal="true" aria-label="Атрибуты потоков данных">
       <div className="flowDataHeading"><div><small className="panelKind">{selected?'Поток · '+selected.name:'Потоки'}</small><h2>Атрибуты потоков</h2></div><button type="button" onClick={close} aria-label="Закрыть справочник">Закрыть ×</button></div>
       <p className="hint">Справочник хранит определения полей, но не значения персональных данных. Один атрибут может участвовать в разных потоках и бизнес-процессах.</p>

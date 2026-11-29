@@ -124,7 +124,7 @@ export function BusinessProcessPassport({processId,processes,systems,components,
  const siblings=processes.filter(p=>p.id!==processId&&p.category_id===record?.category_id)
  const names=new Map(components.map(c=>[c.id,c.name]))
  const selected=record?.steps.find(s=>s.id===activeStep)
- return <div className="editorBackdrop businessPassportBackdrop" onClick={close}>
+ return <div className="editorBackdrop businessPassportBackdrop" data-workspace-draft={dirty} onClick={close}>
   <section className="businessPassport" role="dialog" aria-modal="true" aria-label="Паспорт бизнес-процесса"
     onClick={e=>e.stopPropagation()}>
    <header className="businessPassportHeader">

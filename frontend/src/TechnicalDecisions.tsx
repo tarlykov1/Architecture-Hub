@@ -427,7 +427,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,systemN
         </div>}
       </div>
     </div>}
-    <aside className="decisionSide" aria-label="Карточка технического решения">
+    <aside className="decisionSide" data-workspace-draft={hasUnsavedForm} aria-label="Карточка технического решения">
       <header><div><small className="panelKind">Техническое решение</small><h3>{row.title}</h3></div><button disabled={busy} aria-label="Закрыть решение" onClick={exitEditor}>Закрыть ×</button></header>
       <small>Версия {row.revision} · Автор: {row.author_name||row.author}</small>
       <nav aria-label="Сведения о решении">{(['items','changes','review'] as const).map(t=><button key={t} aria-pressed={tab===t} onClick={()=>{

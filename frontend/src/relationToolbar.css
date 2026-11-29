@@ -25,12 +25,6 @@
   flex:1 1 9rem; min-width:7rem; max-width:16rem; width:12rem;
   padding:4px 8px; border:1px solid var(--hub-line); border-radius:6px;
 }
-.shell .relationToolbar .overviewAreaChips {
-  display:flex;align-items:center; flex:0 1 auto;
-  min-width:0; max-width:25vw; overflow:auto;gap:4px;order:0;
-}
-.shell .relationToolbar .overviewAreaChips:empty {display:none}
-.shell .relationToolbar .overviewAreaChips strong {white-space:nowrap}
 .shell .relationToolbar .workspaceDisclosure {margin:0;padding:0;min-width:0;max-width:100%;border:0}
 .shell .relationToolbar .workspaceDisclosure>summary {
   display:list-item;line-height:20px;padding:5px 8px;white-space:normal;
@@ -42,7 +36,6 @@
 .shell .relationToolbar .sequenceScenarioSelect select {min-width:0;max-width:15rem}
 @media(max-width:700px){
   .shell .relationToolbar {padding:4px 8px;gap:4px}
-  .shell .relationToolbar .overviewAreaChips {max-width:100%;flex-wrap:wrap;overflow:visible}
   .shell .relationToolbar .sequenceScenarioSelect {max-width:100%}
   .shell .relationToolbar .sequenceScenarioSelect select {max-width:100%;flex:1}
 }

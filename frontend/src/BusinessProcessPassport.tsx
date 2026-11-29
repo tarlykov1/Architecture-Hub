@@ -32,8 +32,9 @@ function values(p:Passport){
  }))}
 }
 export function BusinessProcessPassport({processId,processes,systems,components,flows,
-  request,canEdit,onClose,onSaved}:{
+  request,canEdit,onClose,onSaved,linkedSystemIds,onOpenSystem,onEditLinks}:{
  processId:string;processes:Process[];systems:System[];components:Component[];flows:Flow[]
+ linkedSystemIds:string[];onOpenSystem?:(id:string)=>void;onEditLinks?:()=>void
  request:Api;canEdit:boolean;onClose:()=>void;onSaved?:(passport:Passport)=>void
 }){
  const [record,setRecord]=useState<Passport|null>(null)
@@ -134,6 +135,16 @@ export function BusinessProcessPassport({processId,processes,systems,components,
       <button type="button" aria-label="Закрыть паспорт БП" onClick={close}>Закрыть ×</button>
     </div>
    </header>
+   <section className="businessPassportLinks" aria-label="Бизнес-связи процесса">
+    <strong>Бизнес-связи процесса</strong>
+    {linkedSystemIds.map(id=>{
+      const name=systems.find(system=>system.id===id)?.name
+      if(!name)return null
+      return onOpenSystem?<button type="button" key={id} onClick={()=>onOpenSystem(id)}>{name}</button>:<span key={id}>{name}</span>
+    })}
+    {!systems.some(system=>linkedSystemIds.includes(system.id))&&<span>Нет связанных систем</span>}
+    {onEditLinks&&<button type="button" onClick={onEditLinks}>Добавить связь с ИС</button>}
+   </section>
    {loading?<p role="status">Загрузка паспорта…</p>:data&&record?<>
     <div className="businessPassportWorkspace">
      <div className="businessPassportMain">

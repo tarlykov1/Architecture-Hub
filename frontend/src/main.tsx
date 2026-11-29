@@ -1,3 +1,4 @@
+import {BusinessAreaFilter,processInBusinessAreas} from './BusinessAreaFilter'
 import {acceptWorkspaceTraversal,writeWorkspaceUrl} from './workspaceHistory'
 import { RegistrySelection } from './RegistrySelection'
 declare const __BUILD_REVISION__: string
@@ -164,6 +165,10 @@ function readFlowView() {
   const mode=readOverviewMode(location.search)
   return mode==='flows'||mode==='sequence'?mode:'cards'
 }
+function readBusinessView() {
+  const view=new URLSearchParams(location.search).get('view')
+  return view==='map'||view==='matrix'?view:'registry'
+}
 function App() {
   useWorkspaceKeyboard()
   const [componentGroupMode,setComponentGroupMode]=useState<'auto'|'environment'|'zone'|'components'>('auto')
@@ -198,7 +203,7 @@ function App() {
   const [processDetailId,setProcessDetailId]=useState('')
   const [businessPassportId,setBusinessPassportId] = useState('')
   const [businessPassports,setBusinessPassports] = useState<Passport[]>([])
-  const [businessView,setBusinessView] = useState<'registry'|'matrix'>('registry')
+  const [businessView,setBusinessView] = useState(readBusinessView)
   const [businessEditId,setBusinessEditId] = useState('')
   const [businessCategoryId,setBusinessCategoryId] = useState('')
   const [businessNewCategory,setBusinessNewCategory] = useState('')
@@ -633,6 +638,7 @@ function App() {
       if(!acceptWorkspaceTraversal(event,leaveWorkspace))return
       setAreaIds(new URLSearchParams(location.search).getAll('area'))
       setLayer(route.layer)
+      if(route.layer==='business')setBusinessView(readBusinessView())
       const tab=new URLSearchParams(location.search).get('tab')
       setEquipmentOpen(route.layer==='systems'&&tab==='equipment');setSystemsShowTechnologyInventory(route.layer==='systems'&&tab==='technologies')
       if(route.layer==='home')setHomeEntry(readOverviewMode(location.search))
@@ -661,7 +667,8 @@ function App() {
     if(layer==='flows'&&flowView==='cards'&&linkedFlowCard&&linkedFlowCard===selectedFlow)nextUrl.searchParams.set('card',linkedFlowCard)
     if(layer==='flows'&&(flowView==='flows'||flowView==='sequence'))nextUrl.searchParams.set('map',flowView)
     if(layer==='systems'&&(equipmentOpen||systemsShowTechnologyInventory))nextUrl.searchParams.set('tab',equipmentOpen?'equipment':'technologies')
-    if(layer==='flows'||layer==='home')for(const id of areaIds)nextUrl.searchParams.append('area',id)
+    if(layer==='business'&&businessView!=='registry')nextUrl.searchParams.set('view',businessView)
+    if(layer==='flows'||layer==='home'||layer==='business')for(const id of areaIds)nextUrl.searchParams.append('area',id)
     if(layer==='home'&&viewSystem)nextUrl.searchParams.set('system',viewSystem)
     if(layer==='home'&&(homeEntry==='business'||homeEntry==='logical'))nextUrl.searchParams.set('map',homeEntry)
     if(layer==='home'&&homeFocusSystemId)nextUrl.searchParams.set('focus',homeFocusSystemId)
@@ -684,7 +691,7 @@ function App() {
     }else{
       writeWorkspaceUrl(next)
     }
-  },[layer,viewSystem,inspectorOpen,selected,inspectorExpanded,homeFocusSystemId,selectedFlow,linkedFlowCard,flowView,componentView,homeEntry,areaIds,equipmentOpen,systemsShowTechnologyInventory])
+  },[layer,viewSystem,inspectorOpen,selected,inspectorExpanded,homeFocusSystemId,selectedFlow,linkedFlowCard,flowView,componentView,homeEntry,areaIds,businessView,equipmentOpen,systemsShowTechnologyInventory])
   const [infraName,setInfraName] = useState('')
   // The create form has its own explicit IS context; `selected` also points to passports.
   const [infraSystemId,setInfraSystemId] = useState('')
@@ -975,7 +982,7 @@ function App() {
   }
   function openBusinessEditor(process?:BusinessProcess){
     setBusinessEditId(process?.id||'')
-    setBusinessCategoryId(process?.category_id||categories[0]?.id||'')
+    setBusinessCategoryId(process?.category_id||categories.find(category=>areaIds.includes('business:'+category.id))?.id||categories[0]?.id||'')
     setBusinessNewCategory('')
     setBusinessName(process?.name||'')
     setBusinessDescription(process?.description||'')
@@ -1194,7 +1201,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     </summary>
     <section className="qualityAudit"><p className="hint">Проверяются описание, среда, зона безопасности, сетевой интерфейс и потоки. Отсутствие интерфейса или потока может быть допустимым.</p><details><summary>Компоненты с замечаниями ({incompleteComponents.length})</summary>{incompleteComponents.map(({item,issues})=><div className="qualityAuditRow" key={item.id}><button type="button" onClick={()=>{setComponentInspectId(item.id);setComponentInspectTab('passport')}}>{item.name}</button><small>{issues.join(' · ')}</small></div>)}</details></section>
   </details>
-  const hasAreaScope=areaIds.length>0&&(layer==='flows'||(layer==='home'&&homeEntry==='business'))
+  const hasAreaScope=areaIds.length>0&&(layer==='flows'||(layer==='home'&&homeEntry==='business')||(layer==='business'&&businessView==='map'))
   const scopedFlowRegistry=layer==='flows'&&hasAreaScope
   useEffect(()=>{
     if(!hasAreaScope){setRegistryRegions(null);return}
@@ -1398,7 +1405,9 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     (networkTypeFilter==='all'||segment.kind===networkTypeFilter)&&
     [segment.name,segment.description].join(' ').toLowerCase().includes(networkFilter.toLowerCase())
   ).sort((a,b)=>a.kind.localeCompare(b.kind)||a.name.localeCompare(b.name))
-  const processRows=categories.flatMap(category=>orderedBusinessProcesses(processes.filter(process=>
+  const linkedProcesses=processes.filter(process=>businessLinks.some(link=>link.process_id===process.id&&link.system_id===selected))
+  const scopedBusinessProcesses=processes.filter(process=>processInBusinessAreas(process,areaIds))
+  const processRows=categories.flatMap(category=>orderedBusinessProcesses(scopedBusinessProcesses.filter(process=>
     process.category_id===category.id&&[process.name,process.description,category.name].join(' ').toLowerCase().includes(workspaceQuery.toLowerCase())
   ),businessPassports).map(row=>({...row,category})))
   const componentScopeControls=<div className={componentView==='resources'?'viewHead resourceScopeHead':'viewHead'}>{componentView==='resources'&&<label htmlFor="component-system-filter">Карта ИС</label>}<select id="component-system-filter" aria-label="Система компонентов" value={viewSystem} onChange={e=>{setViewSystem(e.target.value);setFocusedComponent('');setExpandedComponentGroup('')}}>{(componentView!=='resources'||!viewSystem)&&<option value="">{componentView==='resources'?'Выберите ИС':'Все системы'}</option>}{(componentView==='resources'?resourceSystems:objects).map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select>{componentView==='resources'&&componentQualityDetails}{componentView!=='resources'&&<div className="viewSwitch" role="group" aria-label="Представление компонентов">{([['diagram','Схема'],['registry','Реестр'],['cards','Карточки'],['composition','Размещение']] as const).map(([id,label])=><button key={id} aria-pressed={componentView===id} onClick={()=>{if(componentView!==id&&leaveWorkspace())setComponentView(id)}}>{label}</button>)}</div>}{componentView==='diagram'&&<>{drill&&<label className="componentGroupSelector">Группировка <select aria-label="Группировка компонентов" value={componentGroupMode} onChange={e=>{setComponentGroupMode(e.target.value as 'auto'|'environment'|'zone'|'components');setExpandedComponentGroup('');setFocusedComponent('');setImpactMode(false);setDiagramEditMode(false)}}><option value="auto">Автоматически</option><option value="environment">По контурам</option><option value="zone">По сетевым зонам</option><option value="components">Все компоненты</option></select></label>}{canWrite('board')&&<button type="button" className={diagramEditMode?"primary":""} aria-pressed={diagramEditMode} onClick={()=>{if(diagramEditMode&&boardHasPendingChanges&&!window.confirm('На схеме есть неподтверждённые ВМ, сети или связи. Выйти без записи в реестр? Черновик сохранится в этом браузере и восстановится при возвращении к редактору.'))return;setComponentGroupMode('components');setExpandedComponentGroup('');setFocusedComponent('');setDiagramEditMode(v=>!v)}}>{diagramEditMode?"Завершить редактирование":"Редактировать схему"}</button>}{drill&&<><label className="externalToggle"><input type="checkbox" checked={showExternalDependencies} onChange={e=>{setShowExternalDependencies(e.target.checked);setFocusedComponent('');setImpactMode(false)}}/> Смежные ИС</label><select value={viewMode} onChange={e=>setViewMode(e.target.value as 'architecture'|'security')}><option value="architecture">Архитектура ВМ</option><option value="security">Сети и защита</option></select></>}</>}</div>
@@ -1451,6 +1460,16 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
         </select>
   const relationEditAction=layer==='flows'&&canWrite('flows')&&<button type="button" disabled={mapNavigationLocked} className={flowEditMode?'primary':''} aria-pressed={flowEditMode}
           onClick={()=>openFlowWorkspace(viewSystem,!flowEditMode)}>{flowEditMode?'Вернуться в реестр':'Редактор потоков'}</button>
+  const architectureMap=<ArchitectureHome scopeControls={relationScope} editAction={relationEditAction} flowSystemId={viewSystem} onFlowSystemChange={setViewSystem} selectedAreaIds={areaIds} setSelectedAreaIds={setAreaIds} onOpenFlow={openFlowCard} onNavigationLockChange={setMapNavigationLocked} mode={layer==='business'?'business':flowMapActive?flowView:homeEntry} logical={{
+        relations, positions, controls: <><select aria-label="Схема" value={diagramId} onChange={e => selectDiagram(e.target.value)}>
+          {!diagrams.length && <option value="">Основная карта</option>}
+          {diagrams.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+        </select>
+        {canWrite('diagrams')&&<button title="Создать схему" aria-label="Создать схему" onClick={addDiagram}>＋</button>}
+        {dirty&&canWrite('diagrams')&&<button className="primary" onClick={saveDiagram}>Сохранить изменения</button>}</>,
+        editing: diagramEditMode, toggleEdit: ()=>setDiagramEditMode(value=>!value), onConnect,
+        move: (id,position,startingPositions)=>{setPositions(previous=>({...previous,...startingPositions,[id]:position}));setDirty(true)}
+      }} systems={objects} components={infra} flows={flows} processes={processes} categories={categories} links={businessLinks} networks={segments} interfaces={nics} focusSystemId={flowMapActive?viewSystem:homeFocusSystemId} request={tokenReady?request:undefined} onOpenProcess={canSee('business')?id=>{setInspectorOpen(false);setBusinessPassportId(id)}:undefined} canEditLayers={canWrite('diagrams')} canEditFlows={canWrite('flows')} onOpenSystem={id=>{setSelected(id);setInspectorOpen(true);setPanelTab('overview')}} inspectorOpen={inspectorOpen} onCloseSystem={()=>{setInspectorOpen(false);setInspectorExpanded(false);setSelected('');setHomeFocusSystemId('')}} onOpenComponents={id=>{if(!leaveWorkspace())return;setSelected(id);setViewSystem(id);setComponentView('diagram');setLayer('infrastructure');setInspectorOpen(false)}} onOpenComponent={id=>{setComponentInspectId(id);setComponentInspectTab('passport')}} onOpenNetworks={()=>openSection('networks')}/>
   return <div className={`shell shellNoCatalog${inspectorOpen&&!inspectorExpanded?" shellInspectorOpen":""}${diagramEditing?" shellDiagramEditing":""}`}>
     <header ref={globalHeaderRef} className="globalHeader workspaceHeader" aria-label="Главная панель Architecture Hub">
       <div className="globalBrand" aria-label="Architecture Hub"><span aria-hidden="true" className="globalBrandMark"/><strong>ArchHub</strong></div>
@@ -1512,7 +1531,12 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
             .filter(([id])=>id!=='flows'||canSee('flows')).map(([id,label])=>
               <button key={id} type="button" disabled={mapNavigationLocked} aria-pressed={relationType===id} onClick={()=>selectRelationType(id)}>{label}</button>)}
         </div>}
-        actions={layer==='flows'&&canWrite('flows')&&<button className="primary" onClick={()=>editFlow()}>Создать поток</button>}
+        actions={relationType==='business'&&canSee('business')?<button type="button" disabled={mapNavigationLocked} onClick={()=>{
+          if(!leaveWorkspace())return
+          setBusinessView('registry');setLayer('business')
+        }}>{areaIds.length?'Процессы выбранных областей':'Реестр процессов'}</button>:
+          layer==='flows'&&canWrite('flows')&&<button className="primary" onClick={()=>editFlow()}>Создать поток</button>}
+
       />}
       {layer==='flows'&&<nav className="hubViewTabs flowViewNavigation" aria-label="Представления потоков">
           <button disabled={mapNavigationLocked} aria-pressed={flowView==='cards'} onClick={()=>{if(flowView!=='cards')openFlowWorkspace(viewSystem,false)}}>Реестр потоков</button>
@@ -1536,16 +1560,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
         {wikiStatus==='connected'?<div className="knowledgeWorkspaceStatus" role="status"><strong>Интеграция подключена</strong><p>Выберите информационную систему, чтобы искать статьи и привязывать документацию к её паспорту.</p></div>:<div className="knowledgeWorkspaceStatus" role="status"><strong>{wikiStatus==='checking'?'Проверяем подключение…':wikiStatus==='unconfigured'?'Wiki.js ещё не подключена к Architecture Hub':'Подключение Wiki.js не удалось проверить'}</strong><p>Документацию системы можно открыть из списка ниже.</p></div>}
         <div className="knowledgeWorkspaceSystems"><div className="knowledgeWorkspaceList">{objects.filter(o=>!search||o.name.toLowerCase().includes(search.toLowerCase())).map(o=><button key={o.id} type="button" onClick={()=>{setSelected(o.id);setInspectorOpen(true);setPanelTab('knowledge')}}><span>{o.name}</span><small>Открыть документацию</small></button>)}</div>{!objects.length&&<p>После входа здесь появятся информационные системы.</p>}</div>
         </div>
-      </section>:layer==='home'||flowMapActive ? <ArchitectureHome scopeControls={relationScope} editAction={relationEditAction} flowSystemId={viewSystem} onFlowSystemChange={setViewSystem} selectedAreaIds={areaIds} setSelectedAreaIds={setAreaIds} onOpenFlow={openFlowCard} onNavigationLockChange={setMapNavigationLocked} mode={flowMapActive?flowView:homeEntry} logical={{
-        relations, positions, controls: <><select aria-label="Схема" value={diagramId} onChange={e => selectDiagram(e.target.value)}>
-          {!diagrams.length && <option value="">Основная карта</option>}
-          {diagrams.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
-        </select>
-        {canWrite('diagrams')&&<button title="Создать схему" aria-label="Создать схему" onClick={addDiagram}>＋</button>}
-        {dirty&&canWrite('diagrams')&&<button className="primary" onClick={saveDiagram}>Сохранить изменения</button>}</>,
-        editing: diagramEditMode, toggleEdit: ()=>setDiagramEditMode(value=>!value), onConnect,
-        move: (id,position,startingPositions)=>{setPositions(previous=>({...previous,...startingPositions,[id]:position}));setDirty(true)}
-      }} systems={objects} components={infra} flows={flows} processes={processes} categories={categories} links={businessLinks} networks={segments} interfaces={nics} focusSystemId={flowMapActive?viewSystem:homeFocusSystemId} request={tokenReady?request:undefined} onOpenProcess={canSee('business')?id=>{setInspectorOpen(false);setBusinessPassportId(id)}:undefined} canEditLayers={canWrite('diagrams')} canEditFlows={canWrite('flows')} onOpenSystem={id=>{setSelected(id);setInspectorOpen(true);setPanelTab('overview')}} inspectorOpen={inspectorOpen} onCloseSystem={()=>{setInspectorOpen(false);setInspectorExpanded(false);setSelected('');setHomeFocusSystemId('')}} onOpenComponents={id=>{if(!leaveWorkspace())return;setSelected(id);setViewSystem(id);setComponentView('diagram');setLayer('infrastructure');setInspectorOpen(false)}} onOpenComponent={id=>{setComponentInspectId(id);setComponentInspectTab('passport')}} onOpenNetworks={()=>openSection('networks')}/> : layer==='incidents' ? <Incidents readOnly={!canWrite('incidents')} request={request} systems={objects} components={infra} networks={segments} flows={flows}/> : layer==='networks' ? <section className="infraPanel networkRegistry">
+      </section>:layer==='home'||flowMapActive ? architectureMap : layer==='incidents' ? <Incidents readOnly={!canWrite('incidents')} request={request} systems={objects} components={infra} networks={segments} flows={flows}/> : layer==='networks' ? <section className="infraPanel networkRegistry">
 
  <div className="registrySplit"><div className="networkTableWrap"><table className="workspaceTable networkTable"><thead><tr><th>Название</th><th>Тип</th><th>Достоверность</th><th>Интерфейсы</th></tr></thead><tbody>
  {filteredNetworks.map(network=><tr key={network.id} className={networkDetailId===network.id?'inspectedRow':''} onClick={()=>setNetworkDetailId(network.id)}>
@@ -1572,17 +1587,20 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     }} saveSegment={async (value,id)=>{await request(id?'/api/networks/'+id:'/api/networks',{method:id?'PUT':'POST',body:JSON.stringify(value)});setSegments(await request<Segment[]>('/api/networks'))}} saveFlow={async (value,id)=>{ await request(id?'/api/flows/'+id:'/api/flows',{method:id?'PUT':'POST',body:JSON.stringify(value)}); setFlows(await request<Flow[]>('/api/flows')) }}/> : layer==='business' ? <>
       <SectionHeader title="Бизнес-процессы"
         views={<div className="businessRegistryToolbar hubViewTabs" role="group" aria-label="Представление бизнес-архитектуры">
-        <button type="button" aria-pressed={businessView==='registry'} onClick={()=>{if(businessView!=='registry'&&leaveWorkspace())setBusinessView('registry')}}>Реестр процессов</button>
-        <button type="button" aria-pressed={businessView==='matrix'} onClick={()=>{if(businessView!=='matrix'&&leaveWorkspace())setBusinessView('matrix')}}>Матрица зависимостей</button>
-
-      </div>}
+        {([['registry',areaIds.length?'Процессы выбранных областей':'Реестр процессов'],['map','Бизнес-связи'],['matrix','Матрица зависимостей']] as const).map(([view,label])=>
+          <button key={view} type="button" disabled={mapNavigationLocked} aria-pressed={businessView===view}
+            onClick={()=>{if(businessView!==view&&leaveWorkspace()){setViewSystem('');setBusinessView(view)}}}>{label}</button>)}
+        </div>}
         actions={canWrite('business')&&<button className="primary" onClick={()=>openBusinessEditor()}>Создать процесс</button>}
         controls={businessView==='registry'&&workspaceFilters}
       />
+      {businessView==='map'?architectureMap:<>
+      <BusinessAreaFilter areas={categories.map(category=>({id:'business:'+category.id,name:category.name}))}
+        selected={areaIds} onChange={setAreaIds}/>
       <section className="infraPanel businessWorkspace">
       <div className="registrySplit">
         {businessView==='matrix'?<BusinessProcessMatrix
-        processes={processes} passports={businessPassports}
+        processes={scopedBusinessProcesses} passports={businessPassports}
         systems={objects.filter(o=>o.kind==='system')} flows={flows}
         links={businessLinks} onOpen={setProcessDetailId}
       />:<div className="registryScroll"><table className="workspaceTable systemsTable"><thead><tr><th>Процесс</th><th>Бизнес-область</th><th>Связанные системы</th></tr></thead><tbody>
@@ -1590,13 +1608,17 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
           <td style={{paddingLeft:12+Math.min(depth,6)*14}}><button type="button" className="entityName" aria-pressed={processDetailId===process.id}>{process.name}</button></td><td>{category.name}</td>
           <td>{businessLinks.filter(l=>l.process_id===process.id).map(l=>objects.find(o=>o.id===l.system_id)?.name).filter(Boolean).join(', ')||'—'}</td>
         </tr>)}</tbody></table>{!processRows.length&&<p role="status">Бизнес-процессы не найдены.</p>}</div>}
-        {currentProcess&&(businessView==='matrix'||processRows.some(row=>row.process.id===currentProcess.id))&&<RegistrySelection kind="Бизнес-процесс" title={currentProcess.name} onClose={()=>setProcessDetailId('')}>
+        {currentProcess&&((businessView==='matrix'?scopedBusinessProcesses.some(process=>process.id===currentProcess.id):processRows.some(row=>row.process.id===currentProcess.id)))&&<RegistrySelection kind="Бизнес-процесс" title={currentProcess.name} onClose={()=>setProcessDetailId('')}>
           <div className="workspaceActionBar">{canWrite('business')&&<button onClick={()=>openBusinessEditor(currentProcess)}>Редактировать</button>}
-          <button onClick={()=>setBusinessPassportId(currentProcess.id)}>Паспорт и шаги</button></div>
+          <button onClick={()=>setBusinessPassportId(currentProcess.id)}>Паспорт и шаги</button>
+          <button type="button" onClick={()=>{
+            if(!leaveWorkspace())return
+            setAreaIds(['business:'+currentProcess.category_id]);setViewSystem('');setBusinessView('map')
+          }}>На карте бизнес-связей</button></div>
           <p>{currentProcess.description}</p><h4>Связанные системы</h4>
           {businessLinks.filter(l=>l.process_id===currentProcess.id).map(l=><button key={l.id} onClick={()=>{if(!leaveWorkspace())return;setEquipmentOpen(false);setSystemsShowTechnologyInventory(false);setSelected(l.system_id);setInspectorOpen(true);setPanelTab('overview');setLayer('systems')}}>{objects.find(o=>o.id===l.system_id)?.name||'Система'}</button>)}
         </RegistrySelection>}</div>
-      </section></> : layer==='systems' ? <section className="systemsWorkspace" data-filters-open={systemFiltersOpen} data-full-table={fullSystemTable} aria-label="Реестр информационных систем">
+      </section></>}</> : layer==='systems' ? <section className="systemsWorkspace" data-filters-open={systemFiltersOpen} data-full-table={fullSystemTable} aria-label="Реестр информационных систем">
         {!equipmentOpen&&!systemsShowTechnologyInventory&&<div className="systemRegisterControls">{workspaceFilters}
         <div id="systems-security-filters" className="systemSecurityFilterBar" role="group" aria-label="Фильтры защиты информации">
           <strong>Обработка ПДн: {objects.filter(o=>readSystemSecurity(o.attributes).personal_data==='yes').length} ИС</strong>
@@ -1862,6 +1884,12 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
           </>}
         </div>}
         {panelTab==='overview'&&<><button type="button" onClick={()=>editPassport(detail)}>Редактировать паспорт КИС</button><SystemSecuritySummary profile={readSystemSecurity(detail.attributes)}/><h3>Назначение</h3><p>{detail.description||'Описание не указано'}</p><h3>Статус</h3><p>{detail.status}</p>
+          {canSee('business')&&linkedProcesses.length>0&&
+            <section aria-label="Связанные бизнес-процессы">
+              <h3>Связанные бизнес-процессы</h3>
+              {linkedProcesses.map(process=>
+                <button type="button" key={process.id} onClick={()=>setBusinessPassportId(process.id)}>{process.name}</button>)}
+            </section>}
           <div className="statPills"><span>{detailItems.length} компонентов</span><span>{flows.filter(f=>detailItems.some(i=>i.id===f.source_id||i.id===f.target_id)).length} потоков</span></div>
           {layer==='infrastructure'&&viewSystem===detail.id?<div className="currentContext" role="status">Архитектура этой ИС уже открыта</div>:<button className="primary" onClick={()=>{if(!leaveWorkspace())return;setViewSystem(detail.id);setComponentView('diagram');setLayer('infrastructure');setInspectorOpen(false)}}>{layer==='infrastructure'?'Показать компоненты этой ИС →':'Перейти к архитектуре ИС →'}</button>}</>}
         {panelTab==='components'&&<>{detailItems.map(i=><article className="inspectorItem" key={i.id}><strong>{i.name}</strong><small>{i.kind} · {String(i.details.environment||'—')} · {String(i.details.security_zone||'Зона не указана')}</small></article>)}
@@ -1927,6 +1955,16 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     {businessPassportId&&<BusinessProcessPassport key={businessPassportId} processId={businessPassportId}
       processes={processes} systems={objects} components={infra} flows={flows}
       request={request} canEdit={canWrite('business')}
+      linkedSystemIds={businessLinks.filter(link=>link.process_id===businessPassportId).map(link=>link.system_id)}
+      onOpenSystem={canSee('systems')?id=>{
+        if(!leaveWorkspace())return
+        setEquipmentOpen(false);setSystemsShowTechnologyInventory(false);setViewSystem('')
+        setSelected(id);setInspectorOpen(true);setLayer('systems')
+      }:undefined}
+      onEditLinks={canWrite('business')?()=>{
+        const process=processes.find(item=>item.id===businessPassportId)
+        if(process&&leaveWorkspace())openBusinessEditor(process)
+      }:undefined}
       onClose={()=>setBusinessPassportId('')}
       onSaved={saved=>setBusinessPassports(previous=>{
         const next=previous.filter(p=>p.process_id!==saved.process_id)

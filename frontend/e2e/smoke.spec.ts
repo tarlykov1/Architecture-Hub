@@ -1183,7 +1183,7 @@ test('anonymous demo displays only synthetic architecture and never requests pro
 
 test('frontend exposes its visible build revision and public build metadata',async({page})=>{
  await page.goto('/')
- const badge=page.getByLabel('Версия сборки').filter({visible:true})
+ const badge=page.getByLabel('Версия сборки',{exact:true})
  await expect(badge).toBeVisible()
  await expect(badge).toContainText('Сборка')
  const response=await page.request.get('/build-info.json')

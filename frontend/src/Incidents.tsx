@@ -2,6 +2,7 @@ import React, {useCallback,useEffect,useState} from 'react'
 import {createPortal} from 'react-dom'
 import {RefreshCw} from 'lucide-react'
 import './incidents.css'
+import {SectionHeader} from './SectionHeader'
 export type Incident = {id:string;title:string;description:string;status:string;severity:string;owner:string;assignee:string;resolution:string;links:{entity_type:string;entity_id:string}[];created_at:string;updated_at:string}
 type Entity = {id:string;name:string;kind?:string}
 type Props={request:<T>(url:string,init?:RequestInit)=>Promise<T>;systems:Entity[];components:(Entity&{system_id:string})[];networks:Entity[];flows:(Entity&{source_id:string;target_id:string})[];context?:{entity_type:string;entity_id:string}|null;onClose?:()=>void;readOnly?:boolean}
@@ -48,22 +49,21 @@ export default function Incidents({request,systems,components,networks,flows,con
   const scoped=items.filter(x=>!context||x.links.some(l=>l.entity_type===context.entity_type&&l.entity_id===context.entity_id))
   const selected=scoped.filter(x=>(filter==='all'||x.status===filter)&&[x.title,x.description,x.owner,x.assignee].join(' ').toLowerCase().includes(search.toLowerCase()))
   return <section className="incidentWorkspace" data-workspace-draft={dirty}>
-    <header className="hubSectionBar incidentHeader">
-      <h2>{context?'Инциденты объекта':'Инциденты'}</h2>
-      <div className="incidentActions workspaceActionBar">
+    <SectionHeader className="incidentHeader" title={context?'Инциденты объекта':'Инциденты'}
+      actions={<div className="incidentActions workspaceActionBar">
         {!readOnly&&<button className="primary" onClick={create}>Создать инцидент</button>}
         <button type="button" aria-label="Обновить" title="Обновить список инцидентов" onClick={load}><RefreshCw size={16} aria-hidden="true"/></button>
         {onClose&&<button onClick={onClose}>Закрыть</button>}
-      </div>
-    <div className="incidentFilters workspaceActionBar" role="group" aria-label="Фильтры инцидентов">
+      </div>}
+      controls={<div className="incidentFilters workspaceActionBar" role="group" aria-label="Фильтры инцидентов">
       <input type="search" aria-label="Поиск инцидентов" placeholder="Найти инцидент" value={search} onChange={e=>setSearch(e.target.value)}/>
       <select value={filter} aria-label="Статус инцидента" onChange={e=>setFilter(e.target.value)}>
         <option value="all">Все статусы · {scoped.length}</option>
         {Object.entries(statuses).map(([key,label])=><option key={key} value={key}>{label} · {scoped.filter(item=>item.status===key).length}</option>)}
       </select>
       <button disabled={!search&&filter==='all'} onClick={()=>{setSearch('');setFilter('all')}}>Сбросить</button>
-    </div>
-    </header>
+    </div>}
+    />
     <div className="incidentTable">{selected.map(item=>
       <button className={'incidentRow '+(current?.id===item.id?'incidentActive':'')} key={item.id} onClick={()=>open(item)}>
         <span className="incidentSummary"><strong>{item.title}</strong><small>{item.links.map(l=>name(l.entity_type,l.entity_id)).join(' · ')||'Нет привязанных объектов'}</small></span>

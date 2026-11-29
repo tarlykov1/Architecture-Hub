@@ -1,4 +1,5 @@
-import { defineConfig } from 'vite'
+import { defineConfig, normalizePath } from 'vite'
+import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import { execFileSync } from 'node:child_process'
 
@@ -7,8 +8,25 @@ const revision = (process.env.BUILD_REVISION || (() => {
   catch { return 'unknown' }
 })()).trim()
 const builtAt = new Date().toISOString()
+const sourceDir = normalizePath(fileURLToPath(new URL('./src/', import.meta.url)))
+const sharedLayout = sourceDir + 'workspaceLayout.css'
 
 export default defineConfig({
+  css: {
+    postcss: {
+      plugins: [{
+        postcssPlugin: 'archhub-shared-fonts',
+        Declaration(declaration) {
+          const property = declaration.prop.toLowerCase()
+          if (property !== 'font-family' && property !== 'font') return
+          const file = normalizePath(declaration.source?.input.file ?? '')
+          if (!file.startsWith(sourceDir) || file === sharedLayout) return
+          if (declaration.value === 'inherit' || /^var\(--hub-[\w-]+\)$/.test(declaration.value)) return
+          throw declaration.error('Use inherit or a shared typography token from workspaceLayout.css.')
+        },
+      }],
+    },
+  },
   plugins: [
     react(),
     {

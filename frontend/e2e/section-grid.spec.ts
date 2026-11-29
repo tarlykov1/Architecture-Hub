@@ -69,6 +69,21 @@ for (const width of [390, 1440]) {
           }
         }
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+1)
+        const actions = header.locator('.sectionActions .actionButton')
+        if (await actions.count()) {
+          const action = actions.last()
+          const actionBox = (await action.boundingBox())!
+          const headerBox = (await header.boundingBox())!
+          expect(actionBox.width).toBe(32)
+          expect(actionBox.height).toBe(32)
+          expect(headerBox.x+headerBox.width-actionBox.x-actionBox.width).toBeLessThanOrEqual(17)
+          const tooltip = action.locator('.actionTooltip')
+          await expect(tooltip).toBeHidden()
+          await action.hover()
+          await expect(tooltip).toBeVisible()
+          await expect(tooltip).toHaveText((await action.getAttribute('aria-label'))!)
+          await page.mouse.move(0,0)
+        }
         const badge = page.getByLabel('Версия сборки', {exact:true})
         await expect(badge).toHaveCount(1)
         await expect(badge).toBeVisible()

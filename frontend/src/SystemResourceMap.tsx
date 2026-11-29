@@ -1,3 +1,4 @@
+import {ActionButton} from './ActionButton'
 import {useEffect,useRef,useState,type ReactNode} from 'react'
 import {Background,Controls,MarkerType,Position,ReactFlow,type Edge,type Node} from '@xyflow/react'
 import {architectureIcon} from './DiagramVisual'
@@ -87,17 +88,17 @@ export default function SystemResourceMap({scopeControls,system,items,request,on
     <header className="resourceMapHead"><h3>{system.name}</h3>
       {(canEditComponents||canEditAssets)&&<div className="resourceCompositionActions workspaceActionBar" role="group" aria-label="Действия ресурсной карты">
         {canEditComponents&&<>
-          <button type="button" className="primary" onClick={()=>{setNotice('');onCreate()}}>Добавить компонент</button>
-          <button type="button" onClick={()=>{setNotice('');setEditor('placement')}}>Разместить компоненты на ВМ</button>
+          <ActionButton action="add" label="Добавить компонент" className="primary" onClick={()=>{setNotice('');onCreate()}}/>
+          <ActionButton action="edit" label="Разместить компоненты на ВМ" onClick={()=>{setNotice('');setEditor('placement')}}/>
         </>}
-        {canEditAssets&&<button type="button" onClick={()=>openEquipment('')}>Связать оборудование</button>}
+        {canEditAssets&&<ActionButton action="link" label="Связать оборудование" onClick={()=>openEquipment('')}/>}
       </div>}
     </header></div>
     {notice&&<p role="status">{notice}</p>}
     {editor&&<div className="architectureDrawerBackdrop" onMouseDown={event=>{if(event.target===event.currentTarget)close()}}>
       <section className="architectureDrawer resourceCompositionDrawer" role="dialog" aria-modal="true" aria-label="Состав ресурсной карты" ref={panel}>
         <header className="dialogHead"><div><small className="panelKind">Ресурсная карта · {system.name}</small><h2>Состав ресурсной карты</h2></div>
-          <button type="button" aria-label="Закрыть редактор состава" onClick={close}>Закрыть ×</button></header>
+          <ActionButton action="close" label="Закрыть редактор состава" onClick={close}/></header>
         {editor==='placement'&&<PlacementEditor items={items} systemId={system.id} request={request} onCancel={close} onSaved={moves=>{
           onSaved(moves);setNotice('Размещение сохранено');setEditor(null)
         }}/>}

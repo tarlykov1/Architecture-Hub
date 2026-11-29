@@ -26,22 +26,29 @@ body {font-family:var(--hub-font-family)}
   display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;
 }
 
-/* The title, view switches, actions and filters flow in document order. */
+/* Keep section commands on the right at every width. */
 .shell .sectionHeader {
-  display:flex;flex:0 0 auto;flex-wrap:wrap;align-items:center;justify-content:flex-start;
+  display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;flex:none;align-items:center;
   gap:var(--hub-gap-small) var(--hub-gap);padding:var(--hub-gap) var(--hub-gutter);
   min-width:0;margin:0;color:var(--hub-ink);background:var(--hub-surface);
   border:0;border-bottom:1px solid var(--hub-line);
 }
 .shell .sectionHeader > .sectionTitle {
-  flex:0 1 auto;margin:0;padding:0;color:var(--hub-ink);
+  grid-column:1;align-self:start;margin:0;padding:var(--hub-gap-small) 0;color:var(--hub-ink);
   font:650 var(--hub-title-size)/var(--hub-title-height) var(--hub-font-family);
   letter-spacing:normal;overflow-wrap:anywhere;
 }
 .shell .sectionHeader :is(.sectionViews,.sectionActions,.sectionToolbar) {
   display:flex;align-items:center;flex-wrap:wrap;min-width:0;max-width:100%;gap:var(--hub-gap-small);
 }
-.shell .sectionHeader .sectionToolbar {flex:1 1 auto}
+.shell .sectionHeader > .sectionViews {grid-column:2}
+.shell .sectionHeader > .sectionToolbar {grid-column:3}
+.shell .sectionHeader > .sectionActions {
+  grid-column:4;
+  grid-row:1;
+  justify-content:flex-end;
+  justify-self:end;
+}
 .shell .sectionHeader :is(.hubViewTabs,.systemsWorkspaceActions,.businessRegistryToolbar,.decisionFilterTabs,.incidentActions) {
   display:flex;align-items:center;flex-wrap:wrap;gap:var(--hub-gap-small);
   padding:0;margin:0;max-width:100%;border:0;
@@ -98,13 +105,16 @@ body {font-family:var(--hub-font-family)}
 .shell .main > .relationToolbar,.shell .main .homeMap > .relationToolbar,.shell .main > .flowViewNavigation {padding-inline:var(--hub-gutter)}
 
 @media(max-width:700px){
-  .shell .sectionHeader {padding-block:var(--hub-gap-small)}
+  .shell .sectionHeader {
+    grid-template-columns:minmax(0,1fr) auto;
+    align-items:start;
+    padding-block:var(--hub-gap-small);
+  }
+  .shell .sectionHeader > .sectionActions {grid-column:2}
+  .shell .sectionHeader > :is(.sectionViews,.sectionToolbar) {grid-column:1/-1}
   .shell .sectionHeader .sectionToolbar :is(input:not([type=checkbox]),select) {min-width:0;max-width:100%}
   .shell .sectionHeader .sectionToolbar input[type=search] {flex:1 1 8rem}
 }
-
-/* Align the title to the first control line even when a long action group wraps. */
-.shell .sectionHeader > .sectionTitle {align-self:flex-start;padding-block:var(--hub-gap-small)}
 
 /* Dialogs may be mounted in a portal outside the main workspace. */
 :is(.editorDialog,.architectureDrawer,.accountDialog,.businessPassport,.decisionSide,.registrySelection,.boardDock)
@@ -114,15 +124,6 @@ body {font-family:var(--hub-font-family)}
 :is(.editorDialog,.architectureDrawer,.accountDialog,.businessPassport,.decisionSide) form
   :is(input:not([type=checkbox]):not([type=radio]),select,textarea) {
   min-height:var(--hub-control-height);border-radius:var(--hub-control-radius);
-}
-
-@media(max-width:700px) {
-  .shell .sectionHeader:has(> .sectionViews) {
-    display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;
-  }
-  .sectionHeader:has(> .sectionViews) > .sectionActions {grid-column:2;grid-row:1;justify-content:flex-end}
-  .sectionHeader:has(> .sectionViews) > .sectionViews,
-  .sectionHeader:has(> .sectionViews) > .sectionToolbar {grid-column:1/-1}
 }
 
 .businessAreaFilter,
@@ -156,4 +157,61 @@ body {font-family:var(--hub-font-family)}
   color:var(--hub-accent);
   border-color:#beb8ec;
   background:var(--hub-accent-soft);
+}
+
+.actionBar {
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+  gap:var(--hub-gap-small);
+  margin-inline-start:auto;
+  flex:none;
+}
+.shell .registrySelection header > .actionBar {flex:none}
+.shell .inspectorToolbar .sideLabel {flex:1 1 min-content}
+.shell .resourceMapControls > .resourceMapHead {flex:1;justify-content:space-between}
+.resourceCompositionActions {margin-inline-start:auto}
+
+:is(.shell,body) .actionButton.actionButton {
+  position:relative;
+  display:inline-flex;
+  flex:0 0 auto;
+  align-items:center;
+  justify-content:center;
+  width:var(--hub-control-height);
+  height:var(--hub-control-height);
+  min-width:var(--hub-control-height);
+  min-height:var(--hub-control-height);
+  padding:0;
+  border-radius:var(--hub-control-radius);
+  cursor:pointer;
+}
+summary.actionButton::marker {content:''}
+summary.actionButton::-webkit-details-marker {display:none}
+.actionButton > svg {flex:none}
+.actionTooltip {
+  position:absolute;
+  z-index:6;
+  inset-block-start:calc(100% + var(--hub-gap-small));
+  inset-inline-end:0;
+  width:max-content;
+  max-width:min(17rem,75vw);
+  padding:4px 8px;
+  border-radius:var(--hub-control-radius);
+  background:var(--hub-ink);
+  color:white;
+  font:400 var(--hub-caption-size)/var(--hub-line-height) var(--hub-font-family);
+  white-space:normal;
+  text-align:start;
+  visibility:hidden;
+  pointer-events:none;
+}
+.actionButton:is(:hover,:focus-visible) > .actionTooltip {visibility:visible}
+.layerActions[open] > .actionButton > .actionTooltip {visibility:hidden}
+
+.shell .componentFlowHeader h3 {flex:1 1 auto}
+.architectureRegistryHeader .registryHeaderActions {margin-inline-start:auto}
+.actionButton:focus-visible {
+  outline:2px solid var(--hub-accent);
+  outline-offset:2px;
 }

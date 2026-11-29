@@ -1,3 +1,4 @@
+import {ActionButton} from './ActionButton'
 import {useEffect, useState} from 'react'
 import {ArrowLeft, FileText, Plus, Undo2, Redo2, MousePointer2, GitBranch, Monitor, Maximize2} from 'lucide-react'
 import {Background, ConnectionMode, Controls, MarkerType, ReactFlow, type Connection} from '@xyflow/react'
@@ -85,7 +86,7 @@ export default function TechnicalDecisions({request, profile, systems, items, fl
           {myService && <button type="button" aria-pressed={showQueue} onClick={()=>setFilter('mine')}>Моё согласование · {myQueue.length}</button>}
           {[['','Все'],...Object.entries(states)].map(([key,label])=><button type="button" key={key} aria-pressed={filter===key} onClick={()=>setFilter(key)}>{label}</button>)}
         </div>}
-      actions={!schema&&canCreate&&<button className="primary" onClick={()=>{close();setCreating(true)}}><Plus size={15}/>Создать решение</button>}
+      actions={!schema&&canCreate&&<ActionButton action="add" label="Создать решение" className="primary" onClick={()=>{close();setCreating(true)}}/>}
       controls={!schema&&<div className="decisionFilters">
         <input type="search" aria-label="Поиск решений" placeholder="Найти решение" value={query} onChange={e=>setQuery(e.target.value)}/>
         <button disabled={!filter&&!query} onClick={()=>{setFilter('');setQuery('')}}>Сбросить</button>
@@ -100,7 +101,7 @@ export default function TechnicalDecisions({request, profile, systems, items, fl
         </tr>)}</tbody></table>{!visible.length&&!error&&<p>{showQueue&&!query.trim()?'Нет решений, ожидающих ответа вашей службы.':rows.length?'Решения по этому запросу не найдены.':'Технических решений пока нет.'}</p>}</div>}
     </div>}
     {creating&&<form className="decisionSide" onSubmit={e=>{e.preventDefault();void create()}}>
-      <header><h3>Новое решение</h3><button type="button" aria-label="Закрыть создание" disabled={saving} onClick={()=>setCreating(false)}>Закрыть ×</button></header>
+      <header><h3>Новое решение</h3><ActionButton action="close" label="Закрыть создание" disabled={saving} onClick={()=>setCreating(false)}/></header>
       <label>Название<input required maxLength={250} value={title} onChange={e=>setTitle(e.target.value)} autoFocus/></label>
       <label>Информационная система<select aria-label="Информационная система" required value={system} onChange={e=>setSystem(e.target.value)}><option value="">Выберите систему</option>{systems.filter(s=>s.kind==='system').map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
       <button className="primary" disabled={saving||!title.trim()||!system}>Создать черновик</button>
@@ -174,7 +175,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,systemN
     document.addEventListener('mousedown',hide);document.addEventListener('keydown',escape)
     return()=>{document.removeEventListener('mousedown',hide);document.removeEventListener('keydown',escape)}
   },[menu])
-  if(!row)return <aside className="decisionSide"><header><h3>Решение</h3><button aria-label="Закрыть решение" onClick={close}>Закрыть ×</button></header>{error?<p role="alert">{error} <button onClick={()=>retry(v=>v+1)}>Повторить</button></p>:<p role="status">Загрузка…</p>}</aside>
+  if(!row)return <aside className="decisionSide"><header><h3>Решение</h3><ActionButton action="close" label="Закрыть решение" onClick={close}/></header>{error?<p role="alert">{error} <button onClick={()=>retry(v=>v+1)}>Повторить</button></p>:<p role="status">Загрузка…</p>}</aside>
   const loaded=row
   const revision={expected_revision:row.revision}
   const author=!!profile?.id && row.author==='user:'+profile.id

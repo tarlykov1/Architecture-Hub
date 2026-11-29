@@ -33,6 +33,10 @@ test('register a switch in an office and find it on the system resource map',asy
   await page.getByLabel('Система компонентов').selectOption(system)
   const resources=page.getByRole('region',{name:'Ресурсная карта ИС'})
   await expect(resources.getByText(name+'-SW',{exact:true})).toHaveCount(0)
+  const actions=resources.getByRole('group',{name:'Действия ресурсной карты'})
+  for(const label of ['Добавить компонент','Разместить компоненты на ВМ','Связать оборудование']){
+    await expect(actions.getByRole('button',{name:label,exact:true})).toBeInViewport({ratio:1})
+  }
   const composition=page.getByRole('dialog',{name:'Состав ресурсной карты'})
   await resources.getByRole('button',{name:'Связать оборудование',exact:true}).click()
   await composition.getByRole('combobox',{name:'Оборудование',exact:true}).selectOption({label:name+'-SW'})

@@ -25,3 +25,17 @@
 .resourceLinkChoices {display:grid;gap:6px;min-width:0}
 .resourceLinkChoices label {display:flex;align-items:center;gap:6px}
 .resourceLinkChoices input[type=checkbox] {width:auto}
+.shell .resourceScopeHead {
+  display:grid; grid-template-columns:auto minmax(100px,310px) minmax(0,1fr); align-items:start; gap:6px 8px
+}
+.resourceScopeHead > label { align-self:start; padding-top:8px }
+.shell .resourceScopeHead > select { width:100%; max-width:none; min-width:0 }
+.componentQualityDetails > summary small { display:block; margin-top:2px; color:var(--hub-muted); font-weight:400 }
+.shell .resourceScopeHead > .componentQualityDetails { justify-self:end; margin:0; max-width:100%; box-sizing:border-box }
+@media(max-width:700px){
+  .shell .resourceScopeHead { grid-template-columns:minmax(105px,0.85fr) minmax(0,1.15fr); gap:2px 6px }
+  .resourceScopeHead > label { grid-column:1; grid-row:1; padding:0; font-size:12px }
+  .resourceScopeHead > select { grid-column:1; grid-row:2 }
+  .resourceScopeHead > .componentQualityDetails { grid-column:2; grid-row:1 / span 2; align-self:center; font-size:12px }
+  .resourceScopeHead > .componentQualityDetails[open] { grid-column:1 / -1; grid-row:3; justify-self:stretch }
+}

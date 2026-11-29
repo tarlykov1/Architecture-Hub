@@ -480,7 +480,7 @@ body :is(.editorBackdrop,.architectureDrawerBackdrop,.topologyNicBackdrop,.board
   padding:5px; background:white; border:1px solid var(--hub-line); border-radius:7px; box-shadow:var(--hub-shadow)
 }
 .globalCommands .layerActionMenu button {text-align:left; border:0; padding:7px 10px}
-.globalBrand .compactBuildVersion {display:none}
+.globalBrand .compactBuildVersion {position:static;display:block;padding:0;border:0;background:none;box-shadow:none;font-size:10px}
 .shell .workspaceHeader .topActions {margin-left:0; gap:5px; flex-wrap:wrap}
 @media(max-width:900px){
   .shell .workspaceHeader .visibleSections {order:4; flex:0 0 100%}
@@ -494,4 +494,40 @@ body :is(.editorBackdrop,.architectureDrawerBackdrop,.topologyNicBackdrop,.board
   .shell .hubSectionBar > :is(.hubViewTabs,.systemsWorkspaceActions), .shell .flowViewNavigation, .shell .viewSwitch {
     flex-wrap:wrap; overflow-x:visible; max-width:100%
   }
+}
+@media(max-width:700px){
+  .shell.shellNoCatalog.shellInspectorOpen .details:not(.detailsExpanded),
+  .shell.shellNoCatalog .details.detailsExpanded,
+  .shell .topologyWorkspace:has(.topologyInspector)>.topologyInspectorShell {
+    top:var(--hub-header-height); bottom:0;
+    height:calc(100dvh - var(--hub-header-height)); max-height:calc(100dvh - var(--hub-header-height))
+  }
+  .shell .inspectorScrim {top:var(--hub-header-height)}
+}
+@media(max-width:700px){
+  .shell .globalHeader.workspaceHeader {
+    display:grid; grid-template-columns:auto minmax(0,1fr) auto;
+    grid-template-areas:"brand commands account" "sections sections sections"; gap:2px 4px
+  }
+  .shell .workspaceHeader .globalBrand {
+    grid-area:brand; display:grid; justify-items:center; align-content:center; margin:0; gap:0
+  }
+  .shell .workspaceHeader .globalCommands {grid-area:commands; justify-self:end}
+  .shell .workspaceHeader .topActions {grid-area:account; max-width:55vw; min-width:0}
+  .shell .workspaceHeader .visibleSections {grid-area:sections}
+}
+@media(max-width:700px){
+  .shell .hubSectionBar {padding-block:4px;gap:2px 6px}
+  .shell .hubSectionBar > :is(.hubViewTabs,.systemsWorkspaceActions) {padding-block:0}
+  .shell .hubSectionBar > button, .shell .hubSectionBar .hubViewTabs button,
+  .shell .flowViewNavigation > button {min-height:32px;padding-block:3px}
+  .shell .relationSectionHeader, .shell .flowViewNavigation {padding-block:2px}
+  .shell .flowWorkspaceTools :is(button,select),
+  .shell .networkRegistryFilters :is(button,input,select) {min-height:36px;height:36px;padding-block:3px}
+  .shell .homeMap .homeLayerToolbar {padding-block:2px;gap:3px}
+  .shell .homeMap .homeLayerToolbar > .overviewAreaChips:empty {display:none}
+  .shell .workspaceHeader .globalBrand {display:flex;align-items:center}
+}
+@media(min-width:370px) and (max-width:700px){
+  .shell .hubSectionBar:has(nav[aria-label="Представления сетей"]) > nav {order:0;flex:0 1 auto;width:auto}
 }

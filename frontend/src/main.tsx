@@ -674,7 +674,7 @@ function App() {
     const next=nextUrl.pathname+nextUrl.search
     if(window.location.pathname+window.location.search===next)return
     const currentRoute=parseWorkspaceRoute(window.location)
-    if(location.pathname==='/'&&currentRoute.layer===layer){
+    if((location.pathname==='/'&&currentRoute.layer===layer)||(layer==='infrastructure'&&componentView==='resources'&&currentRoute.layer===layer&&!currentRoute.systemId&&new URLSearchParams(location.search).get('view')==='resources')){
       writeWorkspaceUrl(next,true)
     }else if(layer==='systems'&&currentRoute.passportId&&currentRoute.passportId===nextUrl.searchParams.get('passport')){
       writeWorkspaceUrl(next,true)
@@ -1056,10 +1056,18 @@ function App() {
   useEffect(()=>{setDiagramEditMode(false);setViewsMenuOpen(false)},[layer])
   useEffect(()=>{setViewsMenuOpen(false)},[viewSystem])
 
+  const resourceSystems=objects.filter(object=>object.kind==='system')
+  const firstResourceSystem=resourceSystems[0]?.id
+  useEffect(()=>{
+    if(layer==='infrastructure'&&componentView==='resources'&&!viewSystem&&firstResourceSystem){
+      setViewSystem(firstResourceSystem)
+    }
+  },[layer,componentView,viewSystem,firstResourceSystem])
+
   const detail = objects.find(o => o.id === selected)
   function openResourceMap(systemId:string){
     if(!leaveWorkspace())return
-    setViewSystem(systemId)
+    setViewSystem(systemId||firstResourceSystem||'')
     setDiagramEditMode(false)
     setComponentView('resources')
     setInspectorOpen(false)
@@ -1177,6 +1185,12 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     return {item:i,issues}
   })
   const incompleteComponents=componentQuality.filter(x=>x.issues.length>0)
+  const componentQualityDetails=<details className="workspaceDisclosure componentQualityDetails">
+    <summary><span>Качество данных · {incompleteComponents.length} с замечаниями</span>
+      <small>Полнота реестра: {componentQuality.length-incompleteComponents.length} из {componentQuality.length} без замечаний</small>
+    </summary>
+    <section className="qualityAudit"><p className="hint">Проверяются описание, среда, зона безопасности, сетевой интерфейс и потоки. Отсутствие интерфейса или потока может быть допустимым.</p><details><summary>Компоненты с замечаниями ({incompleteComponents.length})</summary>{incompleteComponents.map(({item,issues})=><div className="qualityAuditRow" key={item.id}><button type="button" onClick={()=>{setComponentInspectId(item.id);setComponentInspectTab('passport')}}>{item.name}</button><small>{issues.join(' · ')}</small></div>)}</details></section>
+  </details>
   const hasAreaScope=areaIds.length>0&&(layer==='flows'||(layer==='home'&&homeEntry==='business'))
   const scopedFlowRegistry=layer==='flows'&&hasAreaScope
   useEffect(()=>{
@@ -1425,7 +1439,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   </div>
   return <div className={`shell shellNoCatalog${inspectorOpen&&!inspectorExpanded?" shellInspectorOpen":""}${diagramEditing?" shellDiagramEditing":""}`}>
     <header ref={globalHeaderRef} className="globalHeader workspaceHeader" aria-label="Главная панель Architecture Hub">
-      <div className="globalBrand" aria-label="Architecture Hub"><span aria-hidden="true" className="globalBrandMark"/><strong>ArchHub</strong><BuildVersion compact /></div>
+      <div className="globalBrand" aria-label="Architecture Hub"><span aria-hidden="true" className="globalBrandMark"/><strong>ArchHub</strong><BuildVersion /></div>
       <nav className="visibleSections" aria-label="Разделы архитектуры">
         {([['home','Потоки и связи'],['business','Бизнес-процессы'],['systems','Системы'],[canSee('networks')?'networks':'topology','Сети'],
           ['decisions','Техрешения'],['incidents','Инциденты'],['knowledge','База знаний']] as const)
@@ -1596,7 +1610,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
       </section> : <section className="infraPanel">
         {drill && layer!=='infrastructure' && <button onClick={()=>openSection('systems')}>← К общей карте</button>}
         {layer==='infrastructure' ? <>
-          <div className="viewHead">{componentView==='resources'&&<label htmlFor="component-system-filter">Карта ИС</label>}<select id="component-system-filter" aria-label="Система компонентов" value={viewSystem} onChange={e=>{setViewSystem(e.target.value);setFocusedComponent('');setExpandedComponentGroup('')}}><option value="">{componentView==='resources'?'Выберите ИС':'Все системы'}</option>{objects.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select>{componentView!=='resources'&&<div className="viewSwitch" role="group" aria-label="Представление компонентов">{([['diagram','Схема'],['registry','Реестр'],['cards','Карточки'],['composition','Размещение']] as const).map(([id,label])=><button key={id} aria-pressed={componentView===id} onClick={()=>{if(componentView!==id&&leaveWorkspace())setComponentView(id)}}>{label}</button>)}</div>}{componentView==='diagram'&&<>{drill&&<label className="componentGroupSelector">Группировка <select aria-label="Группировка компонентов" value={componentGroupMode} onChange={e=>{setComponentGroupMode(e.target.value as 'auto'|'environment'|'zone'|'components');setExpandedComponentGroup('');setFocusedComponent('');setImpactMode(false);setDiagramEditMode(false)}}><option value="auto">Автоматически</option><option value="environment">По контурам</option><option value="zone">По сетевым зонам</option><option value="components">Все компоненты</option></select></label>}{canWrite('board')&&<button type="button" className={diagramEditMode?"primary":""} aria-pressed={diagramEditMode} onClick={()=>{if(diagramEditMode&&boardHasPendingChanges&&!window.confirm('На схеме есть неподтверждённые ВМ, сети или связи. Выйти без записи в реестр? Черновик сохранится в этом браузере и восстановится при возвращении к редактору.'))return;setComponentGroupMode('components');setExpandedComponentGroup('');setFocusedComponent('');setDiagramEditMode(v=>!v)}}>{diagramEditMode?"Завершить редактирование":"Редактировать схему"}</button>}{drill&&<><label className="externalToggle"><input type="checkbox" checked={showExternalDependencies} onChange={e=>{setShowExternalDependencies(e.target.checked);setFocusedComponent('');setImpactMode(false)}}/> Смежные ИС</label><select value={viewMode} onChange={e=>setViewMode(e.target.value as 'architecture'|'security')}><option value="architecture">Архитектура ВМ</option><option value="security">Сети и защита</option></select></>}</>}</div>
+          <div className={componentView==='resources'?'viewHead resourceScopeHead':'viewHead'}>{componentView==='resources'&&<label htmlFor="component-system-filter">Карта ИС</label>}<select id="component-system-filter" aria-label="Система компонентов" value={viewSystem} onChange={e=>{setViewSystem(e.target.value);setFocusedComponent('');setExpandedComponentGroup('')}}>{(componentView!=='resources'||!viewSystem)&&<option value="">{componentView==='resources'?'Выберите ИС':'Все системы'}</option>}{(componentView==='resources'?resourceSystems:objects).map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select>{componentView==='resources'&&componentQualityDetails}{componentView!=='resources'&&<div className="viewSwitch" role="group" aria-label="Представление компонентов">{([['diagram','Схема'],['registry','Реестр'],['cards','Карточки'],['composition','Размещение']] as const).map(([id,label])=><button key={id} aria-pressed={componentView===id} onClick={()=>{if(componentView!==id&&leaveWorkspace())setComponentView(id)}}>{label}</button>)}</div>}{componentView==='diagram'&&<>{drill&&<label className="componentGroupSelector">Группировка <select aria-label="Группировка компонентов" value={componentGroupMode} onChange={e=>{setComponentGroupMode(e.target.value as 'auto'|'environment'|'zone'|'components');setExpandedComponentGroup('');setFocusedComponent('');setImpactMode(false);setDiagramEditMode(false)}}><option value="auto">Автоматически</option><option value="environment">По контурам</option><option value="zone">По сетевым зонам</option><option value="components">Все компоненты</option></select></label>}{canWrite('board')&&<button type="button" className={diagramEditMode?"primary":""} aria-pressed={diagramEditMode} onClick={()=>{if(diagramEditMode&&boardHasPendingChanges&&!window.confirm('На схеме есть неподтверждённые ВМ, сети или связи. Выйти без записи в реестр? Черновик сохранится в этом браузере и восстановится при возвращении к редактору.'))return;setComponentGroupMode('components');setExpandedComponentGroup('');setFocusedComponent('');setDiagramEditMode(v=>!v)}}>{diagramEditMode?"Завершить редактирование":"Редактировать схему"}</button>}{drill&&<><label className="externalToggle"><input type="checkbox" checked={showExternalDependencies} onChange={e=>{setShowExternalDependencies(e.target.checked);setFocusedComponent('');setImpactMode(false)}}/> Смежные ИС</label><select value={viewMode} onChange={e=>setViewMode(e.target.value as 'architecture'|'security')}><option value="architecture">Архитектура ВМ</option><option value="security">Сети и защита</option></select></>}</>}</div>
           {!diagramEditing&&componentView!=='resources'&&workspaceFilters}
           {componentView==='resources'&&(drill?<SystemResourceMap key={drill.id} system={drill} items={localComponents} request={request}
             readAssets={canSee('networks')} canEditAssets={canWrite('networks')} canEditComponents={canWrite('infrastructure')}
@@ -1608,7 +1622,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
               setInventoryAssetId(id);setEquipmentOpen(true);setSystemsShowTechnologyInventory(false);setLayer('systems')
             }}
             onSaved={moves=>setInfra(all=>all.map(item=>moves.has(item.id)?{...item,parent_id:moves.get(item.id)??null}:item))}
-            onOpen={id=>{setComponentInspectId(id);setComponentInspectTab('passport')}}/>:<p>Выберите ИС для просмотра ресурсной карты.</p>)}
+            onOpen={id=>{setComponentInspectId(id);setComponentInspectTab('passport')}}/>:<p>{resourceSystems.length?'Выберите ИС для просмотра ресурсной карты.':'Нет доступных информационных систем.'}</p>)}
           {componentView==='composition'&&(drill?<SystemComposition flows={flows} items={localComponents} onOpen={id=>{setComponentInspectId(id);setComponentInspectTab('passport')}}/>:<p>Выберите ИС для просмотра размещения компонентов.</p>)}
           {componentView==='diagram'&&!drill&&!diagramEditMode&&<div className="componentScopePrompt">Выберите ИС для просмотра её компонентов.</div>}
           {componentView==='diagram'&&!drill&&diagramEditMode&&<section className="diagramEditorEntry" role="region" aria-label="Выбор информационной системы для редактора">
@@ -1635,7 +1649,8 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
           </>}
 
           {componentView==='registry'&&<section className="architectureRegistry" aria-label="Архитектурный реестр"><div className="architectureRegistryHeader"><div><h3>Архитектурный реестр</h3><small>Компонентов: {registryItems.length}</small></div><div className="registryHeaderActions workspaceActionBar">{canWrite('infrastructure')&&<button type="button" className="primary" onClick={()=>{setInfraSystemId(viewSystem);setInfraParent('');setError('');setEditorOpen(true)}}>+ Компонент</button>}<details className="registryColumnPicker"><summary>Столбцы</summary><div role="group" aria-label="Видимые столбцы реестра"><p>Компонент, тип, ИС и паспорт показываются всегда.</p>{optionalRegistryColumns.map(([id,label])=><label key={id}><input type="checkbox" checked={registryColumnVisible(id)} onChange={e=>setRegistryColumns(current=>e.target.checked?[...current,id]:current.filter(value=>value!==id))}/>{label}</label>)}<button type="button" onClick={()=>setRegistryColumns(['parent','environment','zone','interfaces','flows'])}>По умолчанию</button></div></details><button type="button" onClick={exportRegistryCsv} disabled={!registryItems.length}>Экспорт CSV ({registryItems.length})</button></div></div><div className="architectureRegistryControls"><label>Сортировать <select value={registrySort} onChange={e=>setRegistrySort(e.target.value as 'name'|'kind'|'system')}><option value="name">По названию</option><option value="kind">По типу</option><option value="system">По системе</option></select></label>{registrySelected.length>0&&<><label>Массовое изменение <select aria-label="Массовое изменение" value={registryBulkField} onChange={e=>setRegistryBulkField(e.target.value)}><option value="owner">Владелец</option><option value="responsible">Ответственный</option><option value="sla">SLA</option><option value="environment">Контур</option><option value="security_zone">Зона безопасности</option></select></label><label>Значение <input value={registryBulkValue} onChange={e=>setRegistryBulkValue(e.target.value)} placeholder="Новое значение"/></label><button type="button" disabled={registryBulkBusy||!registrySelected.length} onClick={()=>void applyRegistryBulk()}>{registryBulkBusy?'Сохранение…':'Изменить выбранные ('+registrySelected.length+')'}</button></>}</div><div className="architectureRegistryTableWrap"><table><thead><tr><th><input type="checkbox" aria-label="Выбрать все отображаемые" checked={registryItems.length>0&&registryItems.every(i=>registrySelected.includes(i.id))} onChange={e=>setRegistrySelected(e.target.checked?registryItems.map(i=>i.id):[])}/></th><th>Компонент</th><th>Тип</th><th>ИС</th>{registryColumnVisible('parent')&&<th>Родитель</th>}{registryColumnVisible('environment')&&<th>Контур</th>}{registryColumnVisible('owner')&&<th>Владелец</th>}{registryColumnVisible('responsible')&&<th>Ответственный</th>}{registryColumnVisible('sla')&&<th>SLA</th>}{registryColumnVisible('zone')&&<th>Зона</th>}{registryColumnVisible('interfaces')&&<th>Интерфейсы</th>}{registryColumnVisible('flows')&&<th>Потоки</th>}<th>Паспорт</th></tr></thead><tbody>{registryItems.map(i=><tr key={i.id}><td><input type="checkbox" aria-label={'Выбрать '+i.name} checked={registrySelected.includes(i.id)} onChange={e=>setRegistrySelected(prev=>e.target.checked?[...prev.filter(id=>id!==i.id),i.id]:prev.filter(id=>id!==i.id))}/></td><td><button className="entityName" onClick={()=>{setComponentInspectId(i.id);setComponentInspectTab('passport')}}>{i.name}</button></td><td>{i.kind}</td><td>{objects.find(o=>o.id===i.system_id)?.name||'—'}</td>{registryColumnVisible('parent')&&<td>{infra.find(x=>x.id===i.parent_id)?.name||'—'}</td>}{registryColumnVisible('environment')&&<td>{String(i.details.environment||'—')}</td>}{registryColumnVisible('owner')&&<td>{String(i.details.owner||'—')}</td>}{registryColumnVisible('responsible')&&<td>{String(i.details.responsible||'—')}</td>}{registryColumnVisible('sla')&&<td>{String(i.details.sla||'—')}</td>}{registryColumnVisible('zone')&&<td>{String(i.details.security_zone||'—')}</td>}{registryColumnVisible('interfaces')&&<td>{nics.filter(n=>n.item_id===i.id).length}</td>}{registryColumnVisible('flows')&&<td>{flows.filter(f=>f.source_id===i.id||f.target_id===i.id).length}</td>}<td><button type="button" onClick={()=>{setComponentInspectId(i.id);setComponentInspectTab('passport')}}>Открыть</button></td></tr>)}</tbody></table></div></section>}
-          {!diagramEditMode&&<Disclosure label={"Качество данных · "+incompleteComponents.length+" с замечаниями"}><section className="qualityAudit"><strong>Полнота реестра: {componentQuality.length-incompleteComponents.length} из {componentQuality.length} без замечаний</strong><p className="hint">Проверяются описание, среда, зона безопасности, сетевой интерфейс и потоки. Отсутствие интерфейса или потока может быть допустимым.</p><details><summary>Компоненты с замечаниями ({incompleteComponents.length})</summary>{incompleteComponents.map(({item,issues})=><div className="qualityAuditRow" key={item.id}><button type="button" onClick={()=>{setComponentInspectId(item.id);setComponentInspectTab('passport')}}>{item.name}</button><small>{issues.join(' · ')}</small></div>)}</details></section></Disclosure>}
+
+          {!diagramEditMode&&componentView!=='resources'&&componentQualityDetails}
           {componentView==='cards'&&<div className="infraGrid">{infra.filter(filterInfra).map(i=><article className="infraCard" key={i.id}>
             <span className="tag">{i.kind}</span><h3>{i.name}</h3><button type="button" onClick={()=>{setComponentInspectId(i.id);setComponentInspectTab("passport")}}>Карточка компонента</button>
             <p>{objects.find(o=>o.id===i.system_id)?.name}</p>
@@ -1996,10 +2011,10 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   </div>
 }
 
-function BuildVersion({compact=false}:{compact?:boolean}) {
+function BuildVersion() {
  const revision=__BUILD_REVISION__
  const short=revision==='unknown'?'local':revision.slice(0,8)
- return <div className={compact?"buildVersion compactBuildVersion":"buildVersion"} aria-label="Версия сборки" title={`Frontend: ${revision} · Собрано: ${__BUILD_TIME__}`}>
+ return <div className="buildVersion compactBuildVersion" aria-label="Версия сборки" title={`Frontend: ${revision} · Собрано: ${__BUILD_TIME__}`}>
   Сборка <code>{short}</code>
  </div>
 }
@@ -2014,6 +2029,6 @@ async function startApp(){
       if(openAccess)saveAccessToken('')
     }
   }catch{/* Old or unavailable backend: keep password login. */}
-  createRoot(document.getElementById('root')!).render(<React.StrictMode><App /><BuildVersion /></React.StrictMode>)
+  createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>)
 }
 void startApp()

@@ -17,7 +17,7 @@ for (const width of [390,1440]) {
     await create('networks',{name:name+'-VRF',kind:'vrf'})
 
     await page.goto('/business')
-    const processRow=page.getByRole('button',{name,exact:true})
+    const processRow=page.getByRole('row').getByRole('button',{name,exact:true})
     await processRow.click()
     const processCard=page.getByRole('complementary',{name:'Карточка: '+name,exact:true})
     const nav=page.getByRole('navigation',{name:'Разделы архитектуры'})

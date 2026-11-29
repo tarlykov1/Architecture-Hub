@@ -9,11 +9,11 @@ type Nic={id:string;item_id:string;name:string;ip_address:string;zone_id:string|
 type Usage={flow_id:string;flow_name:string;asset_id:string|null;segment_id:string|null;position:number;verification:string}
 type Hop={asset_id:string|null;segment_id:string|null;position:number;notes:string;verification:string;name?:string;kind?:string}
 type FlowPath={flow_id:string;declared_only:boolean;hops:Hop[]}
-type Props={security?:boolean;inventory?:boolean;systems?:{id:string;name:string}[];canEditAssets?:boolean;request:Request;flows:Flow[];components:Component[];interfaces:Nic[];segments:Segment[];initialFlowId:string;onClose:()=>void}
+type Props={initialAssetId?:string;security?:boolean;inventory?:boolean;systems?:{id:string;name:string}[];canEditAssets?:boolean;request:Request;flows:Flow[];components:Component[];interfaces:Nic[];segments:Segment[];initialFlowId:string;onClose:()=>void}
 const emptyAsset={equipment:emptyEquipment,name:'',kind:'firewall',description:'',address:'',verification:'draft'}
 const status:{[key:string]:string}={draft:'Черновик',assumed:'Предположение',verified:'Подтверждено'}
 
-export default function NetworkPathCatalog({request,flows,components,interfaces,segments,initialFlowId,onClose,inventory=false,security=false,systems=[],canEditAssets=true}:Props){
+export default function NetworkPathCatalog({initialAssetId='',request,flows,components,interfaces,segments,initialFlowId,onClose,inventory=false,security=false,systems=[],canEditAssets=true}:Props){
   const [tab,setTab]=useState<'path'|'assets'|'security'>(inventory?'assets':security?'security':'path')
   const [flowId,setFlowId]=useState(initialFlowId||flows[0]?.id||'')
   const [assets,setAssets]=useState<Asset[]>([])
@@ -32,7 +32,7 @@ export default function NetworkPathCatalog({request,flows,components,interfaces,
   const [newPlace,setNewPlace]=useState(false)
   const [place,setPlace]=useState(emptyPlace)
   const [placeFilter,setPlaceFilter]=useState('')
-  const [selectedAsset,setSelectedAsset]=useState('')
+  const [selectedAsset,setSelectedAsset]=useState(initialAssetId)
   const [assetQuery,setAssetQuery]=useState('')
   const flow=flows.find(f=>f.id===flowId)
   const source=components.find(c=>c.id===flow?.source_id)

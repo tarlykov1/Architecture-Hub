@@ -58,14 +58,7 @@ test.beforeEach(async ({ page }) => {
 })
 
 async function checkBuildVersion(page: import('@playwright/test').Page) {
-  if (await page.evaluate(()=>matchMedia('(max-width:650px)').matches)) {
-    const menu=page.getByLabel('Выбрать раздел')
-    await menu.click()
-    await expect(page.getByLabel('Версия в меню')).toBeVisible()
-    await menu.click()
-  } else {
-    await expect(page.getByLabel('Версия сборки')).toBeVisible()
-  }
+  await expect(page.getByLabel('Версия сборки').filter({visible:true})).toBeVisible()
 }
 
 test('test server: navigation, viewport and deployed build revision', async ({ page, request }, testInfo) => {
@@ -113,24 +106,7 @@ async function switchSection(page: import('@playwright/test').Page, section: str
     return
   }
   const nav = page.getByRole('navigation', { name: 'Разделы архитектуры' })
-  const mobile = nav.locator('details.mobileSectionMenu > summary')
-  const desktop = nav.getByRole('button', { name: section, exact: true })
-  // CSS can switch to mobile navigation after React's initial hydration.
-  // A one-shot isVisible() raced that transition and incorrectly selected
-  // the hidden desktop buttons on Chromium/iPhone.
-  await expect.poll(
-    async () => await mobile.isVisible() || await desktop.isVisible(),
-    { message: 'A navigation control must be visible before changing sections' },
-  ).toBe(true)
-  if (await mobile.isVisible()) {
-    await mobile.click()
-    const choice=nav.locator('.mobileSectionOptions').getByRole('button', { name: section, exact: true })
-    await expect(choice).toBeVisible()
-    await choice.click()
-  } else {
-    await expect(desktop, 'The '+section+' navigation must be accessible on the current viewport').toBeVisible()
-    await desktop.click()
-  }
+  await nav.getByRole('button',{name:section,exact:true}).click()
 }
 
 test('test server: system passport and navigation remain clickable', async ({ page, request }, testInfo) => {

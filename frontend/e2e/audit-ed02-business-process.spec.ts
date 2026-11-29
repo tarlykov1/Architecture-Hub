@@ -15,7 +15,6 @@ test('QA-WORK ED-02: process stays in business model after edit, link and reload
  const system=(await systemResponse.json()).id as string
  await page.goto('/')
  const nav=page.getByRole('navigation',{name:'Разделы архитектуры'})
- await nav.getByText('Ещё', {exact:false}).first().click()
  await nav.getByRole('button',{name:'Бизнес-процессы',exact:true}).click()
  await page.getByRole('button',{name:'Создать процесс'}).click()
  const drawer=page.getByRole('dialog',{name:'Редактор бизнес-процесса'})

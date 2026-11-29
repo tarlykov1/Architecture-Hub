@@ -100,3 +100,49 @@ def test_equipment_move_preserves_shared_location_and_legacy_updates():
         assert client.delete('/api/infra/'+vm).status_code == 409
         assert client.delete(url).status_code == 204
         assert client.delete('/api/infra/'+vm).status_code == 204
+
+
+def test_system_links_scope_conflict_and_legacy_profile():
+    with TestClient(app, headers=ADMIN) as client:
+        name = uuid4().hex
+        systems = [create(client, '/api/objects', {'kind':'system','name':name+str(i)}) for i in range(2)]
+        first, second, foreign = [create(client, '/api/infra', {'kind':'vm','name':name+str(i),'system_id':systems[owner]})
+                                  for i, owner in enumerate([0, 0, 1])]
+        asset = create(client, '/api/network-assets', {'kind':'switch','name':name})
+        def save(system, old, new, headers=ADMIN):
+            return client.put(f'/api/network-assets/{asset}/system-links/{system}', headers=headers,
+                              json={'previous_component_ids':old,'component_ids':new})
+        assert save(systems[0], [], [first], VIEWER).status_code == 403
+        assert save(systems[0], [], [first]).json()['equipment']['component_ids'] == [first]
+        assert save(systems[1], [], [foreign]).status_code == 200
+        assert save(systems[0], [first], [foreign]).status_code == 422
+        updated = save(systems[0], [first], [second])
+        assert updated.status_code == 200, updated.text
+        assert set(updated.json()['equipment']['component_ids']) == {second, foreign}
+        assert save(systems[0], [first], []).status_code == 409
+        assert save(systems[0], [second], []).json()['equipment']['component_ids'] == [foreign]
+        assert save(uuid4(), [], []).status_code == 404
+
+
+def test_competing_system_link_updates_preserve_inventory():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    with TestClient(app, headers=ADMIN) as client:
+        name = uuid4().hex
+        system = create(client, '/api/objects', {'kind':'system','name':name})
+        vms = [create(client, '/api/infra', {'kind':'vm','name':name+str(i),'system_id':system}) for i in range(2)]
+        asset = create(client, '/api/network-assets', {'kind':'server','name':name,
+                                                       'equipment':{'inventory_number':'A17','serial_number':'S18'}})
+        barrier = Barrier(2)
+        def replace(vm):
+            barrier.wait(timeout=5)
+            return client.put(f'/api/network-assets/{asset}/system-links/{system}',
+                              json={'previous_component_ids':[],'component_ids':[vm]})
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            responses = list(workers.map(replace, vms))
+        assert sorted(response.status_code for response in responses) == [200, 409]
+        result = next(response.json() for response in responses if response.status_code == 200)
+        assert result['equipment']['inventory_number'] == 'A17'
+        assert result['equipment']['serial_number'] == 'S18'
+        assert len(result['equipment']['component_ids']) == 1

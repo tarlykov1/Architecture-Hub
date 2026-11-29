@@ -152,7 +152,7 @@ test('AH-QA-005/006: opening a flow fits both endpoints and a guest can discard 
 test('Unified overview changes relation semantics without duplicating the flow graph',async({page})=>{
  await page.goto('/')
  const map=page.getByRole('region',{name:'Главная карта архитектуры'})
- const mode=map.getByRole('group',{name:'Тип связей на архитектурной карте'})
+ const mode=page.getByRole('group',{name:'Тип связей на архитектурной карте'})
  await expect(mode.getByRole('button',{name:'Бизнес-связи'})).toHaveAttribute('aria-pressed','true')
  await expect(map.locator('.react-flow')).toHaveCount(1)
  await mode.getByRole('button',{name:'Бизнес-связи'}).click()
@@ -161,7 +161,7 @@ test('Unified overview changes relation semantics without duplicating the flow g
  await expect(map.getByText(/не направление передачи данных/)).toBeVisible()
  await expect(mode.getByRole('button',{name:'Сети и зоны'})).toHaveCount(0)
  await mode.getByRole('button',{name:'Потоки данных'}).click()
- await navigate(page,'Потоки')
+ await page.getByRole('button',{name:'Реестр потоков',exact:true}).click()
  await expect(page.getByRole('region',{name:'Реестр технических потоков'})).toBeVisible()
  await expect(page.locator('[data-active-graph="flows"]')).toHaveCount(0)
  await page.getByRole('navigation',{name:'Представления потоков'}).getByRole('button',{name:'Карта',exact:true}).click()

@@ -40,11 +40,10 @@ type LogicalMap = {
  move: (id:string, point:{x:number;y:number}, startingPositions?:LogicalMap['positions'])=>void
  onConnect: (connection:Connection)=>void
 }
-export default function ArchitectureHome({embeddedFlows=false,flowSystemId,onFlowSystemChange,selectedAreaIds,setSelectedAreaIds,onOpenFlowWorkspace,mode,onModeChange,logical,systems,components,flows,processes,categories,links,onOpenProcess,onOpenSystem,onCloseSystem,inspectorOpen,onOpenComponents,onOpenComponent,focusSystemId='',request,canEditLayers=false,canEditFlows=false}:{embeddedFlows?:boolean;flowSystemId:string;onFlowSystemChange:(id:string)=>void;selectedAreaIds:string[];setSelectedAreaIds:React.Dispatch<React.SetStateAction<string[]>>;onOpenFlowWorkspace:(systemId:string,edit:boolean)=>void;mode:OverviewMode;onModeChange:(mode:OverviewMode)=>void;logical:LogicalMap;systems:System[];components:Component[];flows:Flow[];processes:Process[];categories:Category[];links:Link[];networks:Network[];interfaces:Interface[];onOpenProcess?:(id:string)=>void;onOpenSystem:(id:string)=>void;onCloseSystem:()=>void;inspectorOpen:boolean;onOpenComponents:(id:string)=>void;onOpenComponent:(id:string)=>void;onOpenNetworks:()=>void;focusSystemId?:string;request?:<T>(url:string,init?:RequestInit)=>Promise<T>;canEditLayers?:boolean;canEditFlows?:boolean}){
+export default function ArchitectureHome({flowSystemId,onFlowSystemChange,selectedAreaIds,setSelectedAreaIds,onNavigationLockChange,onOpenFlow,mode,logical,systems,components,flows,processes,categories,links,onOpenProcess,onOpenSystem,onCloseSystem,inspectorOpen,onOpenComponents,onOpenComponent,focusSystemId='',request,canEditLayers=false,canEditFlows=false}:{flowSystemId:string;onFlowSystemChange:(id:string)=>void;selectedAreaIds:string[];setSelectedAreaIds:React.Dispatch<React.SetStateAction<string[]>>;onNavigationLockChange:(locked:boolean)=>void;onOpenFlow:(id:string)=>void;mode:OverviewMode;logical:LogicalMap;systems:System[];components:Component[];flows:Flow[];processes:Process[];categories:Category[];links:Link[];networks:Network[];interfaces:Interface[];onOpenProcess?:(id:string)=>void;onOpenSystem:(id:string)=>void;onCloseSystem:()=>void;inspectorOpen:boolean;onOpenComponents:(id:string)=>void;onOpenComponent:(id:string)=>void;onOpenNetworks:()=>void;focusSystemId?:string;request?:<T>(url:string,init?:RequestInit)=>Promise<T>;canEditLayers?:boolean;canEditFlows?:boolean}){
  const [layers,setLayers]=useState({systems:true,components:false,flows:false,business:false})
  const sequence=mode==='sequence'
  const mapMode=sequence?'flows':mode
- const flowPresentation=sequence?'sequence':'map'
  const logicalMode=mapMode==='logical'
  const [fitRequest,setFitRequest]=useState(0)
  const [manualLayout,setManualLayout]=useState(false)
@@ -54,6 +53,10 @@ export default function ArchitectureHome({embeddedFlows=false,flowSystemId,onFlo
  const [savedRegions,setSavedRegions]=useState<Record<string,LayerRegion>>({})
  const [layerDrafts,setLayerDrafts]=useState<Record<string,LayerDraft>>({})
  const [editingLayers,setEditingLayers]=useState(false)
+ useEffect(()=>{
+   onNavigationLockChange(editingLayers||editingSystems)
+   return ()=>onNavigationLockChange(false)
+ },[editingLayers,editingSystems,onNavigationLockChange])
  const [layerBusy,setLayerBusy]=useState(false)
  const [layerError,setLayerError]=useState('')
  const [layerConflict,setLayerConflict]=useState(false)
@@ -110,9 +113,8 @@ export default function ArchitectureHome({embeddedFlows=false,flowSystemId,onFlo
  const [processMenu,setProcessMenu]=useState('')
  const [openFlowPair,setOpenFlowPair]=useState('')
  const [query,setQuery]=useState('')
- const [overviewFocus,setOverviewFocus]=useState('')
- const focus=mapMode==='flows'?flowSystemId:overviewFocus
- const setFocus=mapMode==='flows'?onFlowSystemChange:setOverviewFocus
+ const focus=flowSystemId
+ const setFocus=onFlowSystemChange
  const [selectedSystem,setSelectedSystem]=useState('')
  const validFocusSystemId=systems.some(system=>system.id===focusSystemId)?focusSystemId:''
  useEffect(()=>{
@@ -310,7 +312,7 @@ export default function ArchitectureHome({embeddedFlows=false,flowSystemId,onFlo
    const color=mapMode==='business'?'#79738c':'#69707e'
    const clickableProcess=mapMode==='business'&&!!onOpenProcess
    return {id:mapMode+':'+key,source,target,type:mapMode==='flows'||clickableProcess?'overviewFlow':'smoothstep',label:mapMode==='business'&&!outsideArea&&!clickableProcess?count+' БП':undefined,
-     data:clickableProcess?{flows:[],label:count+' БП · '+(systemNames.get(source)||source)+' ↔ '+(systemNames.get(target)||target),processes:pairProcesses.get(key),hideControl:outsideArea,selected:businessPair===key,open:processMenu===key,toggle:()=>selectBusinessPair(key),close:()=>setProcessMenu(''),openProcess:(id:string)=>{setProcessMenu('');onOpenProcess?.(id)}}:{muted:outsideArea,flows:groupedFlows.get(key)||[],open:openFlowPair===key&&!outsideArea,toggle:()=>setOpenFlowPair(old=>old===key?'':key),close:()=>setOpenFlowPair('')},
+     data:clickableProcess?{flows:[],label:count+' БП · '+(systemNames.get(source)||source)+' ↔ '+(systemNames.get(target)||target),processes:pairProcesses.get(key),hideControl:outsideArea,selected:businessPair===key,open:processMenu===key,toggle:()=>selectBusinessPair(key),close:()=>setProcessMenu(''),openProcess:(id:string)=>{setProcessMenu('');onOpenProcess?.(id)}}:{openFlow:onOpenFlow,muted:outsideArea,flows:groupedFlows.get(key)||[],open:openFlowPair===key&&!outsideArea,toggle:()=>setOpenFlowPair(old=>old===key?'':key),close:()=>setOpenFlowPair('')},
      ...(mapMode==='flows'?{markerEnd:{type:MarkerType.ArrowClosed,width:13,height:13,color}}:{}),
      style:{stroke:related?'var(--hub-accent)':color,strokeWidth:related?2.5:1.4,strokeDasharray:mapMode==='business'?'5 5':undefined,opacity:muted?0.18:1}}
  })
@@ -320,24 +322,13 @@ export default function ArchitectureHome({embeddedFlows=false,flowSystemId,onFlo
    style:{stroke:'#69707e',strokeWidth:1.4}
  })):[]
  const environments=[...new Set(components.map(c=>String(c.details.environment||'').toLowerCase()).filter(Boolean))].sort()
- const systemPicker=<select aria-label={mapMode==='flows'?'Система потоков на карте':'Фокус на ИС'} value={focus} onChange={e=>{setFocus(e.target.value);if(!e.target.value){setSelectedSystem('');onCloseSystem()}}}><option value="">Все системы</option>{systems.map(s=><option key={s.id} value={s.id} disabled={!canSelectSystem(s.id)}>{s.name}</option>)}</select>
+ const systemPicker=<select aria-label="Фокус на ИС" value={focus} onChange={e=>{setFocus(e.target.value);if(!e.target.value){setSelectedSystem('');onCloseSystem()}}}><option value="">Все системы</option>{systems.map(s=><option key={s.id} value={s.id} disabled={!canSelectSystem(s.id)}>{s.name}</option>)}</select>
  return <section className="homeMap" aria-label="Главная карта архитектуры">
   <div className="overviewToolbar">
 
-  {!embeddedFlows&&<div className="homeMapMode" role="group" aria-label="Тип связей на архитектурной карте">
-    {([['business','Бизнес-связи'],['flows','Потоки данных'],['logical','Логические связи']] as const).map(([id,label])=><button key={id} type="button" aria-pressed={mapMode===id} className={mapMode===id?'current':''} disabled={editingLayers||editingSystems} onClick={()=>onModeChange(id)}>{label}</button>)}
-   </div>}
-  {!embeddedFlows&&mapMode==='flows'&&<div className="homeMapMode" role="group" aria-label="Представление потоков данных">
-    <button type="button" onClick={()=>onOpenFlowWorkspace(focus||selectedSystem,false)}>Реестр потоков</button>
-    {([['map','Карта'],['sequence','Последовательность']] as const).map(([id,label])=><button key={id} type="button" disabled={editingLayers} aria-pressed={flowPresentation===id} className={flowPresentation===id?'current':''} onClick={()=>onModeChange(id==='map'?'flows':'sequence')}>{label}</button>)}
-  </div>}
  <div className="homeMapTools"><input aria-label="Поиск на карте" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Найти систему или ВМ…"/><Disclosure label="Фильтры и слои"><select aria-label="Контур карты" value={environment} onChange={e=>setEnvironment(e.target.value)}><option value="all">Все контуры</option>{environments.map(e=><option key={e} value={e}>{e}</option>)}</select>{mapMode!=='flows'&&systemPicker}
   {!sequence&&<details className="homeMapLayersDisclosure"><summary>Слои карты <span aria-hidden="true">▾</span></summary><div className="homeMapLayers" aria-label="Слои карты">{([['systems','Информационные системы']] as const).map(([key,label])=><label key={key}><input type="checkbox" checked={layers[key]} onChange={e=>setLayers(old=>({...old,[key]:e.target.checked}))}/>{label}</label>)}</div></details>}</Disclosure></div>
   </div>
-  {!embeddedFlows&&mapMode==='flows'&&<div className="overviewToolbar flowWorkspaceTools workspaceActionBar" role="group" aria-label="Инструменты потоков">
-    {systemPicker}
-    {canEditFlows&&<button type="button" onClick={()=>onOpenFlowWorkspace(focus||selectedSystem,true)}>Редактор потоков</button>}
-  </div>}
   {logicalMode&&<div className="overviewToolbar" role="group" aria-label="Раскладка логических связей">{logical.controls}
     {Object.keys(logical.positions).length>0&&<label><input type="checkbox" disabled={editingSystems} checked={manualLayout} onChange={event=>setManualLayout(event.target.checked)}/> Ручная раскладка</label>}
     {canEditLayers&&<button type="button" aria-pressed={editingSystems} onClick={logical.toggleEdit}>{editingSystems?'Завершить редактирование':'Редактировать схему'}</button>}
@@ -376,7 +367,7 @@ export default function ArchitectureHome({embeddedFlows=false,flowSystemId,onFlo
     </div>)}
     {filteredSystems.length>12&&<small>Показаны первые 12 систем. Уточните запрос.</small>}
   </div>}
-  {sequence&&<FlowSequence exchanges={exchanges} systems={systems} visible={visibleIds} processes={processes} request={request} canEdit={canEditFlows}/>}
+  {sequence&&<FlowSequence onOpenFlow={onOpenFlow} exchanges={exchanges} systems={systems} visible={visibleIds} processes={processes} request={request} canEdit={canEditFlows}/>}
   {!sequence&&layers.systems&&<div className={editingLayers?'homeLayerEditorStage editing':'homeLayerEditorStage'}>
 
    {editingLayers&&<div className="homeLayerTools" role="toolbar" aria-label="Инструменты слоёв">

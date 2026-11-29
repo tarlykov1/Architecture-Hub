@@ -444,3 +444,17 @@ body :is(.editorBackdrop,.architectureDrawerBackdrop,.topologyNicBackdrop,.board
   .systemsWorkspace[data-full-table=false] .systemRowActions { display:flex; flex-wrap:wrap; gap:4px }
   .systemsWorkspace[data-full-table=false] .systemRowActions button { padding:2px 7px; min-height:32px; font-size:12px }
 }
+
+.shell .flowViewNavigation {
+  display:flex;
+  flex-wrap:nowrap;
+  overflow-x:auto;
+  padding:4px 16px;
+  border-bottom:1px solid var(--hub-line);
+  background:var(--hub-surface);
+}
+.shell .flowViewNavigation > button { flex:none }
+@media(max-width:700px){
+  .shell .relationSectionHeader,.shell .flowViewNavigation { padding-block:3px }
+  .shell .flowViewNavigation { padding-inline:10px }
+}

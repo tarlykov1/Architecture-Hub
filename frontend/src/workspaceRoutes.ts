@@ -24,11 +24,12 @@ const PATH_SECTIONS = Object.fromEntries(
 
 export function parseWorkspaceRoute(location: Pick<Location, 'pathname' | 'search'>): WorkspaceRoute {
   const pathname = location.pathname.replace(/\/+$/, '') || '/'
-  const layer = PATH_SECTIONS[pathname] ?? 'home'
   const params = new URLSearchParams(location.search)
-  // A system filter is meaningful only on the components/flows workspaces.
-  const flowMap = layer === 'home' && ['flows', 'sequence'].includes(params.get('map') || '')
-  const systemId = layer === 'infrastructure' || layer === 'flows' || flowMap
+  const map = params.get('map')
+  let layer = PATH_SECTIONS[pathname] ?? 'home'
+  if(pathname==='/flows'&&!params.has('flow')&&(map==='business'||map==='logical'))layer='home'
+  if(pathname==='/'&&(map==='flows'||map==='sequence'))layer='flows'
+  const systemId = layer === 'infrastructure' || layer === 'flows' || layer === 'home'
     ? (params.get('system') || '')
     : ''
   const passportId = layer === 'systems' ? params.get('passport') || '' : ''
@@ -38,6 +39,7 @@ export function parseWorkspaceRoute(location: Pick<Location, 'pathname' | 'searc
 
 export function workspaceRouteUrl(layer: Section, systemId = '', passportId = '', passportExpanded = false, flowId = ''): string {
   const path = SECTION_PATHS[layer]
+  if(layer==='home')return '/flows?map=business'
   if (layer === 'systems' && passportId) {
     return path + '?passport=' + encodeURIComponent(passportId) + (passportExpanded ? '&expanded=1' : '')
   }

@@ -60,7 +60,7 @@ test('workspace navigation is integrated into the single global header',async({p
   const navigation=header.getByRole('navigation',{name:'Разделы архитектуры'})
   await expect(navigation).toBeVisible()
   await expect(page.locator('main.main nav.layerTabs')).toHaveCount(0)
-  await expect(header.getByRole('button',{name:'Обзор',exact:true})).toBeVisible()
+  await expect(header.getByRole('button',{name:'Потоки и связи',exact:true})).toBeVisible()
   await navigation.getByRole('button',{name:'Системы',exact:true}).click()
   await expect(navigation.getByRole('button',{name:'Системы',exact:true})).toHaveClass(/current/)
   await openWorkspace(page,'Компоненты')
@@ -98,7 +98,7 @@ test('compact navigation exposes secondary tools without duplicate catalog',asyn
 
 test('catalog loads and saved workspace views survive reload', async ({ page }) => {
   await page.goto('/')
-  await expect(page.getByRole('navigation',{name:'Разделы архитектуры'}).getByRole('button',{name:'Обзор'})).toBeVisible()
+  await expect(page.getByRole('navigation',{name:'Разделы архитектуры'}).getByRole('button',{name:'Потоки и связи'})).toBeVisible()
   await page.getByRole('button', { name: 'Системы', exact: true }).click()
   const filter = page.getByRole('textbox', { name: 'Фильтр по названию' })
   await filter.fill('ci-nonexistent-system')
@@ -729,7 +729,7 @@ for(const width of [390,768,1440]) {
     await assertNoOverflow()
     await expect(page.locator('aside.sidebar')).toHaveCount(0)
     await assertNoOverflow()
-    for(const name of ['Системы','Компоненты','Потоки']) {
+    for(const name of ['Системы','Компоненты','Потоки и связи']) {
       const nav=page.getByRole('navigation',{name:'Разделы архитектуры'})
       if(name==='Компоненты'){await openWorkspace(page,'Компоненты');await assertNoOverflow();continue}
       if(width<650){
@@ -955,7 +955,7 @@ test('declare a flow path through existing VRF and security appliance',async({pa
 test('each main section has its own URL and reload preserves the current section',async({page})=>{
   await page.goto('/')
   const nav=page.getByRole('navigation',{name:'Разделы архитектуры'})
-  for(const [title,path] of [['Системы','/systems'],['Компоненты','/components'],['Потоки','/flows'],['Обзор','/']] as const){
+  for(const [title,path] of [['Системы','/systems'],['Компоненты','/components'],['Потоки и связи','/flows?map=business']] as const){
     if(title==='Компоненты')await page.locator('.systemsWorkspaceActions').getByRole('button',{name:title,exact:true}).click()
     else await nav.getByRole('button',{name:title,exact:true}).click()
     await expect(page).toHaveURL(new URL(path,'http://127.0.0.1:5174').href)
@@ -981,14 +981,14 @@ test('direct links preserve system context and browser back-forward navigation',
   await expect(page.getByRole('combobox',{name:'Система компонентов'})).toHaveValue(id)
   await page.reload()
   await expect(page.getByRole('combobox',{name:'Система компонентов'})).toHaveValue(id)
-  await page.getByRole('navigation').getByRole('button',{name:'Потоки',exact:true}).click()
-  await expect(page).toHaveURL(/\/flows$/)
+  await page.getByRole('navigation',{name:'Разделы архитектуры'}).getByRole('button',{name:'Потоки и связи',exact:true}).click()
+  await expect(page).toHaveURL(/\/flows\?map=business$/)
   await page.goBack()
   await expect(page).toHaveURL(new RegExp('/components\\?system='+id+'$'))
   await expect(page.getByRole('combobox',{name:'Система компонентов'})).toHaveValue(id)
   await page.goForward()
-  await expect(page).toHaveURL(/\/flows$/)
-  await expect(page.getByRole('navigation',{name:'Разделы архитектуры'}).getByRole('button',{name:'Потоки',exact:true})).toHaveClass(/current/)
+  await expect(page).toHaveURL(/\/flows\?map=business$/)
+  await expect(page.getByRole('navigation',{name:'Разделы архитектуры'}).getByRole('button',{name:'Потоки и связи',exact:true})).toHaveClass(/current/)
 })
 
 test('all secondary workspaces have directly accessible routes',async({page})=>{

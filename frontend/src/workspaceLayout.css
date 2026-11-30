@@ -215,3 +215,18 @@ summary.actionButton::-webkit-details-marker {display:none}
   outline:2px solid var(--hub-accent);
   outline-offset:2px;
 }
+
+.shell .actionButton.workspaceScrollTop {
+  position:fixed;
+  z-index:20;
+  inset-inline-end:max(12px,env(safe-area-inset-right));
+  inset-block-end:max(42px,calc(env(safe-area-inset-bottom) + 32px));
+  background:var(--hub-surface);
+  color:var(--hub-ink);
+  border:1px solid var(--hub-line);
+  box-shadow:var(--hub-shadow);
+}
+.workspaceScrollTop .actionTooltip {
+  inset-block-start:auto;
+  inset-block-end:calc(100% + var(--hub-gap-small));
+}

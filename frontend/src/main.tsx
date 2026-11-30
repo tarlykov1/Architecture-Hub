@@ -1,4 +1,5 @@
 import {ActionBar, ActionButton, ActionIcon} from './ActionButton'
+import {WorkspaceScrollTop} from './WorkspaceScrollTop'
 import {BusinessAreaFilter,processInBusinessAreas} from './BusinessAreaFilter'
 import {acceptWorkspaceTraversal,writeWorkspaceUrl} from './workspaceHistory'
 import { RegistrySelection } from './RegistrySelection'
@@ -1436,6 +1437,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     }
   }
   const globalHeaderRef=React.useRef<HTMLElement>(null)
+  const workspaceRef=React.useRef<HTMLElement>(null)
   useEffect(()=>{
     const header=globalHeaderRef.current
     if(!header)return
@@ -1516,7 +1518,9 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     {userManagerOpen&&authProfile?.role==='admin'&&<UserManagement request={request} onClose={()=>setUserManagerOpen(false)}/>}
     {changePasswordOpen&&authProfile?.auth_kind==='named_user'&&<ChangePasswordDialog request={request} onClose={()=>setChangePasswordOpen(false)} onChanged={()=>{saveAccessToken('');setTokenReady(false);setChangePasswordOpen(false);setNotice('Пароль изменён. Войдите повторно с новым паролем.');void refresh()}}/>}
     {authOpen&&<div className="editorBackdrop"><section className="editorDialog" role="dialog" aria-modal="true" aria-label="Вход в Architecture Hub"><div className="dialogHead"><h2>{authMode==='password'?'Вход по паролю':'Служебный вход'}</h2><button type="button" aria-label="Закрыть вход" onClick={()=>{setAuthOpen(false);setAuthDraft('');setAuthUsername('');setAuthError('');setAuthMode('password')}}>Закрыть ×</button></div><p>{authMode==='password'?'Введите логин и личный пароль. Для прежнего общего пароля оставьте логин пустым. Пароль не сохраняется в браузере.':'Временный вход по техническому ключу для администраторов и интеграций.'}</p><button type="button" className="authAlternateMode" onClick={()=>{setAuthMode(authMode==='password'?'key':'password');setAuthDraft('');setAuthUsername('');setAuthError('')}}>{authMode==='password'?'Служебный вход по ключу':'← Вернуться ко входу по паролю'}</button><form className="detailForm" onSubmit={async e=>{e.preventDefault();setAuthBusy(true);setAuthError('');try{const token=authMode==='password'?await signInWithPassword(authDraft,authUsername):authDraft.trim();saveAccessToken(token);await refresh();setTokenReady(true);setAuthProfile(await request<AuthProfile>('/api/auth/me'));setAuthOpen(false);setAuthDraft('');setAuthUsername('');setAuthMode('password');setError('')}catch(err){saveAccessToken('');setTokenReady(false);setAuthError((err as Error).message)}finally{setAuthBusy(false)}}}>{authMode==='password'&&<label>Логин (для персонального доступа)<input type="text" autoComplete="username" placeholder="Пусто – вход по прежнему общему паролю" value={authUsername} onChange={e=>setAuthUsername(e.target.value)} disabled={authBusy}/></label>}<label>{authMode==='password'?'Пароль':'Технический ключ'}<input type="password" autoComplete={authMode==='password'?'current-password':'off'} required value={authDraft} onChange={e=>setAuthDraft(e.target.value)} disabled={authBusy}/></label>{authError&&<p role="alert" className="authLoginError">{authError}</p>}<button className="primary" disabled={authBusy||!authDraft.trim()}>{authBusy?'Проверка…':'Войти'}</button></form></section></div>}
-    <main className="main">
+    <main className="main" ref={workspaceRef} tabIndex={-1}>
+      <WorkspaceScrollTop key={[layer,businessView,componentView,flowView,equipmentOpen,systemsShowTechnologyInventory].join(':')}
+        workspace={workspaceRef}/>
       {!tokenReady&&<div className="workspaceAccessNotice" role="status">Демонстрационный режим · Вымышленные данные. Войдите для редактирования.</div>}
       {isReadOnly&&<div className="roleReadOnlyNotice" role="status">{roleLabel(authProfile.role)} · только для просмотра</div>}
       {notice && <div className="notice" role="status">{notice}<button onClick={()=>setNotice('')}>×</button></div>}

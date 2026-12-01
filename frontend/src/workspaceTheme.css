@@ -271,7 +271,7 @@ body {
 .shell :where(.registryHeaderActions,.decisionActions,.incidentActions,.topologyTools,.businessMatrixToolbar,.viewSwitch,.flowToolsActions) button[aria-pressed=true]{background:var(--hub-accent-soft);color:var(--hub-accent);border-color:var(--hub-accent)}
 @media(max-width:650px){
  .shell :where(.registryHeaderActions,.topologyGuide,.businessMatrixToolbar,.decisionTools,.businessPassportSaveActions,.decisionExistingActions,.decisionReviewerActions){flex-wrap:wrap;max-width:100%}
- .shell :where(.viewHead,.registryHeader,.decisionTools,.networkPathHead,.businessMatrixToolbar,.workspaceFiltersCompact,.mobileSectionMenu,.homeLayerTools,.incidentActions,.layerActionMenu,.decisionActions,.drawerFormActions,.componentInspectorTabs) button{min-height:36px}
+ .shell :where(.viewHead,.registryHeader,.decisionTools,.businessMatrixToolbar,.workspaceFiltersCompact,.mobileSectionMenu,.homeLayerTools,.incidentActions,.layerActionMenu,.decisionActions,.drawerFormActions,.componentInspectorTabs) button{min-height:36px}
 }
 
 .shell .workspaceActionBar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
@@ -356,7 +356,7 @@ body :is(.editorBackdrop,.architectureDrawerBackdrop,.topologyNicBackdrop,.board
   margin:0;border-radius:0;box-sizing:border-box;overflow:auto;background:white;overscroll-behavior:contain;
 }
 :is(.architectureDrawer,.editorDialog,.accountDialog,.businessPassport,.registrySelection) :is(input:not([type=checkbox]):not([type=radio]),select,textarea) {max-width:100%;min-width:0}
-:is(.architectureDrawer,.editorDialog,.accountDialog,.businessPassport) :is(.dialogHead,.networkPathHead,.flowDataHeading,.registryHeader,.businessPassportHeader) {gap:8px;flex-wrap:wrap}
+:is(.architectureDrawer,.editorDialog,.accountDialog,.businessPassport) :is(.dialogHead,.registryHeader,.businessPassportHeader) {gap:8px;flex-wrap:wrap}
 .shell .editorBackdrop .architectureDrawer,.shell .businessPassportBackdrop .businessPassport {border-radius:0}
 @media(max-width:700px){
   .registrySplit:has(>.registrySelection) {padding-right:0}

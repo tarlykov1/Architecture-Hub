@@ -499,8 +499,6 @@ button:disabled{cursor:not-allowed;opacity:.55}
 /* Attribute dictionary and consumer-specific flow payloads: an independent workbench drawer. */
 .architectureDrawerBackdrop{position:fixed;inset:0;z-index:230;display:flex;justify-content:flex-end;background:rgba(14,25,43,.47)}
 .architectureDrawerBackdrop .architectureDrawer{box-sizing:border-box;width:min(670px,97vw);height:100dvh;max-height:100dvh;overflow:auto;background:#fff;border-radius:15px 0 0 15px;box-shadow:-18px 0 52px #06162a30;padding:24px}
-.flowDataHeading{display:flex;justify-content:space-between;gap:12px;align-items:center;position:sticky;top:-24px;padding:8px 0 13px;background:#fff;z-index:2;border-bottom:1px solid #e2e8f0}
-.flowDataHeading h2{margin:2px 0 0;font-size:22px}.flowDataHeading small{font-size:10px;color:#64748b;font-weight:700;letter-spacing:.12em}
 .flowDataField,.flowDataLinkForm label,.flowDataFilters label{display:grid;gap:6px;font-size:12px;font-weight:600}
 .flowDataField select,.flowDataFilters select,.flowDataLinkForm input,.flowDataLinkForm select,.flowDataLinkForm textarea,.flowDataCatalogToolbar input{width:100%;box-sizing:border-box;border:1px solid #cbd5e1;border-radius:7px;padding:9px;background:#fff;color:#142235;font:inherit}
 .flowDataRoute{border:1px solid #e2e8f0;border-radius:10px;padding:13px;margin:14px 0;background:#f8fafc;display:grid;gap:5px}
@@ -537,9 +535,6 @@ button:disabled{cursor:not-allowed;opacity:.55}
 /* Declared infrastructure path editor. Keeps the architecture diagram in place. */
 .architectureDrawerBackdrop{position:fixed;inset:0;z-index:240;display:flex;justify-content:flex-end;background:rgba(14,25,43,.5)}
 .architectureDrawerBackdrop .architectureDrawer{box-sizing:border-box;width:min(700px,97vw);max-width:97vw;height:100dvh;max-height:100dvh;overflow-y:auto;padding:24px;background:#fff;border-radius:16px 0 0 16px;box-shadow:-18px 0 56px rgba(6,22,42,.22)}
-.networkPathHead{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid #e2e8f0;background:#fff;position:sticky;top:-24px;padding:8px 0 14px;z-index:2}
-.networkPathHead small{font-size:10px;color:#64748b;letter-spacing:.1em;font-weight:700}
-.networkPathHead h2{margin:4px 0 0;font-size:22px}
 .networkPathTabs{display:flex;gap:8px;margin:16px 0;border-bottom:1px solid #e2e8f0}
 .networkPathTabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent}
 .networkPathTabs button.current{border-bottom-color:#2571c1;color:#165ca0}

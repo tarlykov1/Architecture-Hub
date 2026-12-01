@@ -1,3 +1,4 @@
+import {DrawerHeader} from './DrawerHeader'
 import {ActionButton} from './ActionButton'
 import {useEffect,useRef,useState,type ReactNode} from 'react'
 import {Background,Controls,MarkerType,Position,ReactFlow,type Edge,type Node} from '@xyflow/react'
@@ -97,8 +98,8 @@ export default function SystemResourceMap({scopeControls,system,items,request,on
     {notice&&<p role="status">{notice}</p>}
     {editor&&<div className="architectureDrawerBackdrop" onMouseDown={event=>{if(event.target===event.currentTarget)close()}}>
       <section className="architectureDrawer resourceCompositionDrawer" role="dialog" aria-modal="true" aria-label="Состав ресурсной карты" ref={panel}>
-        <header className="dialogHead"><div><small className="panelKind">Ресурсная карта · {system.name}</small><h2>Состав ресурсной карты</h2></div>
-          <ActionButton action="close" label="Закрыть редактор состава" onClick={close}/></header>
+        <DrawerHeader context={'Ресурсная карта · '+system.name} title="Состав ресурсной карты"
+          onClose={close} closeLabel="Закрыть редактор состава"/>
         {editor==='placement'&&<PlacementEditor items={items} systemId={system.id} request={request} onCancel={close} onSaved={moves=>{
           onSaved(moves);setNotice('Размещение сохранено');setEditor(null)
         }}/>}

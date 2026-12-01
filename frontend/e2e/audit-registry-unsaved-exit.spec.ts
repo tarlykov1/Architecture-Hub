@@ -21,6 +21,14 @@ test('AH-QA-08: Escape, close and backdrop do not silently discard edited flow',
   const card=registry.getByRole('complementary',{name:'Карточка: '+original})
   await card.getByRole('button',{name:'Редактировать'}).click()
   const editor=page.getByRole('dialog',{name:'Редактор потока'})
+  await page.setViewportSize({width:390,height:460})
+  const close=editor.getByRole('button',{name:'Закрыть редактор'})
+  await expect(close).toHaveCSS('width','32px')
+  await editor.evaluate(element=>element.scrollTop=element.scrollHeight)
+  await expect.poll(()=>editor.evaluate(element=>element.scrollTop)).toBeGreaterThan(0)
+  await expect(close).toBeInViewport()
+  await editor.evaluate(element=>element.scrollTop=0)
+  await page.setViewportSize({width:1280,height:720})
   const title=editor.getByRole('textbox',{name:'Название'})
   await expect(title).toHaveValue(original)
   await title.fill(original+' edited')
@@ -32,7 +40,7 @@ test('AH-QA-08: Escape, close and backdrop do not silently discard edited flow',
   expect(prompts).toBe(1)
 
   page.once('dialog',async dialog=>{prompts++;await dialog.dismiss()})
-  await editor.getByRole('button',{name:'Закрыть ×'}).click()
+  await editor.getByRole('button',{name:'Закрыть редактор'}).click()
   await expect(editor).toBeVisible()
   expect(prompts).toBe(2)
 
@@ -46,7 +54,7 @@ test('AH-QA-08: Escape, close and backdrop do not silently discard edited flow',
   // Closing an unchanged form must not prompt.
   await card.getByRole('button',{name:'Редактировать'}).click()
   await expect(editor).toBeVisible()
-  await editor.getByRole('button',{name:'Закрыть ×'}).click()
+  await editor.getByRole('button',{name:'Закрыть редактор'}).click()
   await expect(editor).toHaveCount(0)
 })
 

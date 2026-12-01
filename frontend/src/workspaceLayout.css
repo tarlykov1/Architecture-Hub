@@ -230,3 +230,24 @@ summary.actionButton::-webkit-details-marker {display:none}
   inset-block-start:auto;
   inset-block-end:calc(100% + var(--hub-gap-small));
 }
+
+.drawerHeader {
+  position:sticky;
+  inset-block-start:0;
+  z-index:2;
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:var(--hub-gap);
+  padding-block:var(--hub-gap);
+  border-bottom:1px solid var(--hub-line);
+  background:var(--hub-surface);
+}
+.drawerHeaderTitle {
+  min-width:0;
+  overflow-wrap:anywhere;
+}
+.drawerHeaderTitle h2 {
+  margin:0;
+  font:650 var(--hub-title-size)/var(--hub-title-height) var(--hub-font-family);
+}

@@ -296,7 +296,7 @@ test('closing KIS passport editor keeps the selected system card open',async({pa
   await card.getByRole('button',{name:'Редактировать паспорт КИС'}).click()
   const editor=page.getByRole('dialog',{name:'Редактор паспорта КИС'})
   await expect(editor).toBeVisible()
-  await editor.getByRole('button',{name:'Закрыть ×'}).click()
+  await editor.getByRole('button',{name:'Закрыть'}).click()
   await expect(editor).toHaveCount(0)
   await expect(card).toBeVisible()
   await expect(card.getByRole('heading',{name:system.name})).toBeVisible()

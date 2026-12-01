@@ -1,3 +1,4 @@
+import {DrawerHeader} from './DrawerHeader'
 import React,{useCallback,useEffect,useState} from 'react'
 
 import {assetKinds as kinds, emptyEquipment, emptyPlace, placeName, placeLabels, placeKeys, type Asset, type Place, type Request} from './equipment'
@@ -107,7 +108,8 @@ export default function NetworkPathCatalog({initialAssetId='',request,flows,comp
   const visibleAssets=assets.filter(a=>{const p=places.find(p=>p.id===a.equipment?.location_id);return (!placeFilter||placeFilter===(p?.id||'unassigned'))&&[a.name,kinds[a.kind],a.description,a.equipment?.model,a.equipment?.serial_number,a.equipment?.inventory_number,p&&placeName(p)].join(' ').toLowerCase().includes(assetQuery.toLowerCase())})
   return <div className={inventory?'equipmentWorkspace':'architectureDrawerBackdrop'} data-workspace-draft={Boolean(dirty||assetForm&&assetDraft.name.trim())} onMouseDown={e=>{if(!inventory&&e.target===e.currentTarget)close()}}>
     <section className={inventory?'equipmentRegistry':'architectureDrawer networkPathDrawer'} role={inventory?'region':'dialog'} aria-modal={inventory?undefined:true} aria-label={inventory?'Оборудование':'Технический маршрут потока'}>
-      {!inventory&&<div className="networkPathHead"><div><small className="panelKind">{flows.find(flow=>flow.id===flowId)?.name||'Поток данных'}</small><h2>{tab==='security'?'СЗИ потока':'Маршрут потока'}</h2></div><button type="button" onClick={close} aria-label="Закрыть маршрут">Закрыть ×</button></div>}
+      {!inventory&&<DrawerHeader context={flows.find(flow=>flow.id===flowId)?.name||'Поток данных'}
+        title={tab==='security'?'СЗИ потока':'Маршрут потока'} onClose={close} closeLabel="Закрыть маршрут"/>}
       {!inventory&&<p className="hint">Здесь фиксируется заявленная последовательность сетевых объектов. Она не доказывает фактическую доступность и прохождение трафика.</p>}
       {error&&<p role="alert" className="kisError">{error}</p>}{notice&&<p role="status" className="hint">{notice}</p>}
       {(!inventory||tab==='path')&&<div className="networkPathTabs" role="tablist" aria-label="Инфраструктурные данные">

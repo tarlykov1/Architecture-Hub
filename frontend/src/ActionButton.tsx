@@ -1,8 +1,8 @@
 import type {ButtonHTMLAttributes, ReactNode} from 'react'
-import {ArrowDownLeft, ArrowUpRight, Download, Link2, Maximize2, Minimize2, Pencil, Plus, RefreshCw, Save, Trash2, X} from 'lucide-react'
+import {ArrowDownLeft, ArrowUp, ArrowUpRight, Download, Link2, Maximize2, Minimize2, Pencil, Plus, RefreshCw, Save, Trash2, X} from 'lucide-react'
 
 const icons = {add:Plus, edit:Pencil, save:Save, remove:Trash2, close:X, refresh:RefreshCw,
-  download:Download, link:Link2, expand:Maximize2, collapse:Minimize2, incoming:ArrowDownLeft, outgoing:ArrowUpRight}
+  download:Download, link:Link2, expand:Maximize2, collapse:Minimize2, incoming:ArrowDownLeft, outgoing:ArrowUpRight, top:ArrowUp}
 
 type ActionProps = {
   action:keyof typeof icons

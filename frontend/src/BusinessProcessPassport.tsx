@@ -1,4 +1,5 @@
-import {ActionBar, ActionButton} from './ActionButton'
+import {DrawerHeader} from './DrawerHeader'
+import {ActionButton} from './ActionButton'
 import {useEffect,useState} from 'react'
 import {ArrowDown,ArrowUp,ChevronRight,Download,Save,Trash2} from 'lucide-react'
 import {buildBusinessProcessMarkdown} from './businessProcessDocument'
@@ -129,13 +130,10 @@ export function BusinessProcessPassport({processId,processes,systems,components,
  return <div className="editorBackdrop businessPassportBackdrop" data-workspace-draft={dirty} onClick={close}>
   <section className="businessPassport" role="dialog" aria-modal="true" aria-label="Паспорт бизнес-процесса"
     onClick={e=>e.stopPropagation()}>
-   <header className="businessPassportHeader">
-    <div><small>Паспорт бизнес-процесса</small><h2>{record?.name||processes.find(p=>p.id===processId)?.name||'Бизнес-процесс'}</h2></div>
-    <div className="businessPassportHeaderActions workspaceActionBar">
-      {record&&<span className="businessPassportRevision">Версия {record.revision}</span>}
-      <ActionBar>{onEditLinks&&<ActionButton action="add" label="Добавить связь с ИС" onClick={onEditLinks}/>}<ActionButton action="close" label="Закрыть паспорт БП" onClick={close}/></ActionBar>
-    </div>
-   </header>
+   <DrawerHeader context={record?'Паспорт бизнес-процесса · Версия '+record.revision:'Паспорт бизнес-процесса'}
+     title={record?.name||processes.find(p=>p.id===processId)?.name||'Бизнес-процесс'}
+     onClose={close} closeLabel="Закрыть паспорт БП"
+     actions={onEditLinks&&<ActionButton action="add" label="Добавить связь с ИС" onClick={onEditLinks}/>}/>
    <section className="businessPassportLinks" aria-label="Бизнес-связи процесса">
     <strong>Бизнес-связи процесса</strong>
     {linkedSystemIds.map(id=>{

@@ -1,3 +1,4 @@
+import {DrawerHeader} from './DrawerHeader'
 import {ActionButton} from './ActionButton'
 import {useEffect, useState} from 'react'
 import {ArrowLeft, FileText, Plus, Undo2, Redo2, MousePointer2, GitBranch, Monitor, Maximize2} from 'lucide-react'
@@ -175,7 +176,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,systemN
     document.addEventListener('mousedown',hide);document.addEventListener('keydown',escape)
     return()=>{document.removeEventListener('mousedown',hide);document.removeEventListener('keydown',escape)}
   },[menu])
-  if(!row)return <aside className="decisionSide"><header><h3>Решение</h3><ActionButton action="close" label="Закрыть решение" onClick={close}/></header>{error?<p role="alert">{error} <button onClick={()=>retry(v=>v+1)}>Повторить</button></p>:<p role="status">Загрузка…</p>}</aside>
+  if(!row)return <aside className="decisionSide"><DrawerHeader title="Решение" onClose={close} closeLabel="Закрыть решение"/>{error?<p role="alert">{error} <button onClick={()=>retry(v=>v+1)}>Повторить</button></p>:<p role="status">Загрузка…</p>}</aside>
   const loaded=row
   const revision={expected_revision:row.revision}
   const author=!!profile?.id && row.author==='user:'+profile.id
@@ -434,7 +435,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,systemN
       </div>
     </div>}
     <aside className="decisionSide" data-workspace-draft={hasUnsavedForm} aria-label="Карточка технического решения">
-      <header><div><small className="panelKind">Техническое решение</small><h3>{row.title}</h3></div><button disabled={busy} aria-label="Закрыть решение" onClick={exitEditor}>Закрыть ×</button></header>
+      <DrawerHeader context="Техническое решение" title={row.title} busy={busy} onClose={exitEditor} closeLabel="Закрыть решение"/>
       <small>Версия {row.revision} · Автор: {row.author_name||row.author}</small>
       <nav aria-label="Сведения о решении">{(['items','changes','review'] as const).map(t=><button key={t} aria-pressed={tab===t} onClick={()=>{
           if(hasUnsavedForm&&!window.confirm('Отбросить несохранённые изменения?'))return

@@ -1,4 +1,5 @@
-import {ActionBar, ActionButton} from './ActionButton'
+import {DrawerHeader} from './DrawerHeader'
+import {ActionButton} from './ActionButton'
 import React, {useCallback,useEffect,useState} from 'react'
 import {createPortal} from 'react-dom'
 import './incidents.css'
@@ -75,7 +76,10 @@ export default function Incidents({request,systems,components,networks,flows,con
     {error&&!editing&&<p role="alert" className="kisError">{error}</p>}
     {!error&&!selected.length&&<p className="hint">Нет инцидентов по выбранному фильтру.</p>}
     {(editing||current)&&createPortal(<div className="architectureDrawerBackdrop" onClick={e=>e.stopPropagation()} onMouseDown={e=>{e.stopPropagation();if(e.target===e.currentTarget)close()}}><aside className="incidentDetail architectureDrawer" role="dialog" aria-modal="true" aria-label={editing?'Редактор инцидента':'Просмотр инцидента'}>
-      <div className="registryHeader"><div><small className="panelKind">Инцидент{editing&&current?' · '+current.title:''}</small><h3>{editing?(current?'Изменить инцидент':'Новый инцидент'):current?.title}</h3></div><ActionBar>{current&&!editing&&!readOnly&&<ActionButton action="edit" label="Редактировать" onClick={()=>setEditing(true)}/>}<ActionButton action="close" label={editing?'Отмена':'Закрыть'} onClick={close}/></ActionBar></div>
+      <DrawerHeader context={'Инцидент'+(editing&&current?' · '+current.title:'')}
+        title={editing?(current?'Изменить инцидент':'Новый инцидент'):current?.title}
+        onClose={close} closeLabel={editing?'Отмена':'Закрыть'}
+        actions={current&&!editing&&!readOnly&&<ActionButton action="edit" label="Редактировать" onClick={()=>setEditing(true)}/>}/>
       {editing?<form className="incidentForm" onSubmit={save}>
         <label>Название<input required minLength={2} value={form.title} onChange={e=>setForm({...form,title:e.target.value})}/></label>
         <label>Описание<textarea rows={4} value={form.description} onChange={e=>setForm({...form,description:e.target.value})}/></label>

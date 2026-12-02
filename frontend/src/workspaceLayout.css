@@ -251,3 +251,8 @@ summary.actionButton::-webkit-details-marker {display:none}
   margin:0;
   font:650 var(--hub-title-size)/var(--hub-title-height) var(--hub-font-family);
 }
+
+.businessPassport > .drawerHeader {
+  padding-inline:var(--hub-gutter);
+}
+:is(.businessPassport,.decisionSide) > .drawerHeader {flex:none}

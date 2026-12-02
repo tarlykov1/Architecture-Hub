@@ -35,12 +35,29 @@ async function openBoard(page:Page,system:string){
 }
 
 async function drag(page:Page,start:import('@playwright/test').Locator,end:import('@playwright/test').Locator){
+ await expect(start).toBeVisible()
+ await expect(end).toBeAttached()
+ // React Flow may still be fitting the viewport after a staged edit.
+ // Use the handle coordinates only after the canvas has settled.
+ let previous: string|undefined
+ await expect.poll(async()=>{
+  const geometry=JSON.stringify(await Promise.all([start.boundingBox(),end.boundingBox()]))
+  const stable=geometry===previous&&!geometry.includes('null')
+  previous=geometry
+  return stable
+ }).toBe(true)
  const a=await start.boundingBox(),b=await end.boundingBox()
  expect(a).not.toBeNull();expect(b).not.toBeNull()
  await page.mouse.move(a!.x+a!.width/2,a!.y+a!.height/2)
  await page.mouse.down()
- await page.mouse.move(b!.x+b!.width/2,b!.y+b!.height/2,{steps:16})
- await page.mouse.up()
+ try {
+  await page.mouse.move(b!.x+b!.width/2,b!.y+b!.height/2,{steps:16})
+  const target=await end.boundingBox()
+  expect(target).not.toBeNull()
+  await page.mouse.move(target!.x+target!.width/2,target!.y+target!.height/2)
+ } finally {
+  await page.mouse.up()
+ }
 }
 
 test('eight real ports on each VM, drawing from chosen exit to chosen entry persists',async({page})=>{

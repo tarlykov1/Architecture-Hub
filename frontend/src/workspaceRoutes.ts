@@ -56,6 +56,12 @@ export function readOverviewMode(search: string): OverviewMode {
   return mode === 'flows' || mode === 'sequence' || mode === 'logical' ? mode : 'business'
 }
 
+export type DependencyDirection = 'all' | 'upstream' | 'downstream'
+export function readDependencyDirection(search: string): DependencyDirection {
+  const direction = new URLSearchParams(search).get('dependency')
+  return direction === 'upstream' || direction === 'downstream' ? direction : 'all'
+}
+
 export function withBusinessAreas(url:string, areaIds:string[]):string {
   const target=new URL(url,window.location.origin)
   for(const id of areaIds)target.searchParams.append('area',id)

@@ -20,6 +20,13 @@
   max-width:100%;
   font-size:13px;
 }
+.shell .relationToolbar .dependencyDirectionSwitch {
+  display:flex;
+  flex-wrap:wrap;
+  gap:4px;
+  min-width:0;
+  max-width:100%;
+}
 .shell .relationToolbar > select {width:auto;max-width:12rem}
 .shell .relationToolbar :is(.homeMapTools,.workspaceFiltersCompact)>input {
   flex:1 1 9rem; min-width:7rem; max-width:16rem; width:12rem;

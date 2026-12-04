@@ -2,7 +2,7 @@ import {BusinessAreaFilter,processInBusinessAreas} from './BusinessAreaFilter'
 import React, {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {architectureIcon,DiagramNodeLabel,diagramCardStyle} from './DiagramVisual'
 import {OverviewFlowEdge, type OverviewFlow} from './OverviewFlowEdge'
-import type {OverviewMode} from './workspaceRoutes'
+import type {DependencyDirection,OverviewMode} from './workspaceRoutes'
 import {FlowSequence} from './FlowSequence'
 import type {Connection, Edge} from '@xyflow/react'
 import {logoFromAttributes} from './SystemLogo'
@@ -32,7 +32,21 @@ type Interface={item_id:string;zone_id:string|null;vlan_id:string|null;vrf_id:st
 import {AutoFit,Disclosure} from './WorkspaceUI'
 import {overviewGridColumns,overviewGridPositions,flowCountLabel} from './graphLayout'
 
+const dependencyDirections = [
+ ['all','Все связи'],
+ ['upstream','От чего зависит'],
+ ['downstream','Что зависит от неё'],
+] as const
+
+const dependencyEmptyMessages: Record<DependencyDirection,string> = {
+ all:'Для выбранной ИС нет зарегистрированных логических связей.',
+ upstream:'Для выбранной ИС не указано, от каких систем она зависит.',
+ downstream:'Для выбранной ИС не указано, какие системы от неё зависят.',
+}
+
 type LogicalMap = {
+ direction: DependencyDirection
+ onDirectionChange: (direction:DependencyDirection)=>void
  relations: {id:string; source_id:string; target_id:string; kind:string}[]
  positions: Record<string,{x:number;y:number}>
  controls: React.ReactNode
@@ -142,9 +156,13 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
  const focusProcesses = new Set(links.filter(link=>link.system_id===focus).map(link=>link.process_id))
  const businessNeighbors = new Set(links.filter(link=>focusProcesses.has(link.process_id)).map(link=>link.system_id))
  const logicalFocus=logicalMode&&visibleIds.has(focus)
- const scopedLogicalRelations=logicalFocus
-   ? logical.relations.filter(relation=>relation.source_id===focus||relation.target_id===focus)
-   : logical.relations
+ const dependencyDirection=logicalFocus&&!editingSystems?logical.direction:'all'
+ const scopedLogicalRelations=logical.relations.filter(relation=>{
+   if(!logicalFocus)return true
+   if(dependencyDirection==='all')return relation.source_id===focus||relation.target_id===focus
+   if(relation.kind!=='depends_on')return false
+   return dependencyDirection==='upstream'?relation.source_id===focus:relation.target_id===focus
+ })
  const logicalNeighbors=new Set(scopedLogicalRelations.flatMap(relation=>[relation.source_id,relation.target_id]))
  const mapSystems = logicalFocus
    ? systems.filter(system=>system.id===focus||logicalNeighbors.has(system.id))
@@ -232,7 +250,7 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
  const shownSystems=compactAreas?mapSystems.filter(system=>areaLabels.has(system.id)):mapSystems
  const shownIds=new Set(shownSystems.map(system=>system.id))
  const [fittedScope,setFittedScope]=useState<string|null>(null)
- const fitScope=JSON.stringify([mode,...shownIds,selectedSystem])
+ const fitScope=JSON.stringify([mode,dependencyDirection,...shownIds,selectedSystem])
  const graphRef=useRef<HTMLDivElement>(null)
  const [pane,setPane]=useState({width:0,height:0})
  useLayoutEffect(()=>{
@@ -322,14 +340,20 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
      ...(mapMode==='flows'?{markerEnd:{type:MarkerType.ArrowClosed,width:13,height:13,color}}:{}),
      style:{stroke:related?'var(--hub-accent)':color,strokeWidth:related?2.5:1.4,strokeDasharray:mapMode==='business'?'5 5':undefined,opacity:muted?0.18:1}}
  })
+ const logicalStroke='#69707e'
  const logicalEdges:Edge[]=logicalMode?scopedLogicalRelations.filter(r=>mappedIds.has(r.source_id)&&mappedIds.has(r.target_id)).map(r=>({
    id:r.id,source:r.source_id,target:r.target_id,type:'smoothstep',
    label:({data_flow:'Заявленный обмен (устар.)',integrates_with:'Интеграция',depends_on:'Зависит от'} as Record<string,string>)[r.kind]||r.kind,
-   style:{stroke:'#69707e',strokeWidth:1.4}
+   ...(r.kind==='depends_on'?{markerEnd:{type:MarkerType.ArrowClosed,width:13,height:13,color:logicalStroke}}:{}),
+   style:{stroke:logicalStroke,strokeWidth:1.4}
  })):[]
  const environments=[...new Set(components.map(c=>String(c.details.environment||'').toLowerCase()).filter(Boolean))].sort()
  const toolbarControls=<>
  {scopeControls}
+ {logicalFocus&&!editingSystems&&<div className="dependencyDirectionSwitch" role="group" aria-label="Направление зависимостей">
+   {dependencyDirections.map(([direction,label])=><button key={direction} type="button" aria-pressed={dependencyDirection===direction}
+     onClick={()=>logical.onDirectionChange(direction)}>{label}</button>)}
+ </div>}
  <div className="homeMapTools"><input aria-label="Поиск на карте" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Найти систему или ВМ…"/><Disclosure label="Фильтры и слои"><select aria-label="Контур карты" value={environment} onChange={e=>setEnvironment(e.target.value)}><option value="all">Все контуры</option>{environments.map(e=><option key={e} value={e}>{e}</option>)}</select>
   {!sequence&&<details className="homeMapLayersDisclosure"><summary>Слои карты <span aria-hidden="true">▾</span></summary><div className="homeMapLayers" aria-label="Слои карты">{([['systems','Информационные системы']] as const).map(([key,label])=><label key={key}><input type="checkbox" checked={layers[key]} onChange={e=>setLayers(old=>({...old,[key]:e.target.checked}))}/>{label}</label>)}</div></details>}</Disclosure></div>
   {editAction}
@@ -372,7 +396,7 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
       {contextProcesses.map(p=><button type="button" key={p.id} onClick={()=>onOpenProcess(p.id)}>{p.name}</button>)}
       {!contextProcesses.length&&<span>{contextSystem?'Для этой ИС связи с процессами не указаны.':'В области пока нет процессов.'}</span>}
     </section>}
-  {logicalFocus&&!logicalEdges.length&&<p role="status">Для выбранной ИС нет зарегистрированных логических связей.</p>}
+  {logicalFocus&&!logicalEdges.length&&<p role="status">{dependencyEmptyMessages[dependencyDirection]}</p>}
   {!sequence&&searchResults}
   {sequence&&<FlowSequence toolbarControls={toolbarControls} searchResults={searchResults} onOpenFlow={onOpenFlow} exchanges={exchanges} systems={systems} visible={visibleIds} processes={processes} request={request} canEdit={canEditFlows}/>}
   {!sequence&&layers.systems&&<div className={editingLayers?'homeLayerEditorStage editing':'homeLayerEditorStage'}>
@@ -393,7 +417,7 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
       baseline=undefined
       setManualLayout(true)
     }
-   }} fitView fitViewOptions={{padding:0.15,minZoom:0.3,maxZoom:1}} nodesConnectable={editingSystems} onConnect={logical.onConnect} deleteKeyCode={null} onEdgeClick={(_,edge)=>{if(mapMode==='business')selectBusinessPair(edge.source+'|'+edge.target)}} onNodeClick={(_,node)=>{if(node.id.startsWith('component:')){onOpenComponent(node.id.slice('component:'.length));return}selectSystem(node.id)}} onPaneClick={()=>{setBusinessPair('');setProcessMenu('');setSelectedSystem('');onCloseSystem()}}><AutoFit mobileAnchorId={fittedScope===fitScope||shownIds.size<5?undefined:selectedSystem||shownSystems[0]?.id} trackNodeBounds layoutKey={fitRequest+mapMode+(manualLayout?'-manual':'-grid')+(inspectorOpen?'-open':'-closed')} ignoreNodePrefixes="overlay:,component:" focusIds={compactAreas||logicalFocus?[...shownIds]:selectedSystemInfo?(mapMode==='business'?[...selectedNeighbors]:[selectedSystemInfo.id]):mapSystems.map(s=>s.id)} suspended={editingLayers||editingSystems}/><Background gap={20}/><Controls showInteractive={false} onFitView={()=>{setFittedScope(fitScope);setFitRequest(n=>n+1)}} fitViewOptions={{padding:0.2,maxZoom:1}}/>
+   }} fitView fitViewOptions={{padding:0.15,minZoom:0.3,maxZoom:1}} nodesConnectable={editingSystems} onConnect={logical.onConnect} deleteKeyCode={null} onEdgeClick={(_,edge)=>{if(mapMode==='business')selectBusinessPair(edge.source+'|'+edge.target)}} onNodeClick={(_,node)=>{if(node.id.startsWith('component:')){onOpenComponent(node.id.slice('component:'.length));return}selectSystem(node.id)}} onPaneClick={()=>{setBusinessPair('');setProcessMenu('');setSelectedSystem('');onCloseSystem()}}><AutoFit mobileAnchorId={fittedScope===fitScope||shownIds.size<5?undefined:selectedSystem||shownSystems[0]?.id} trackNodeBounds layoutKey={fitRequest+mapMode+dependencyDirection+(manualLayout?'-manual':'-grid')+(inspectorOpen?'-open':'-closed')} ignoreNodePrefixes="overlay:,component:" focusIds={compactAreas||logicalFocus?[...shownIds]:selectedSystemInfo?(mapMode==='business'?[...selectedNeighbors]:[selectedSystemInfo.id]):mapSystems.map(s=>s.id)} suspended={editingLayers||editingSystems}/><Background gap={20}/><Controls showInteractive={false} onFitView={()=>{setFittedScope(fitScope);setFitRequest(n=>n+1)}} fitViewOptions={{padding:0.2,maxZoom:1}}/>
    </ReactFlow></div>
 
    {editingLayers&&<aside className="homeLayerDock" role="complementary" aria-label="Свойства архитектурной области">

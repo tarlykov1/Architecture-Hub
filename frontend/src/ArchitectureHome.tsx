@@ -141,7 +141,14 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
  const neighborIds=new Set(crossFlows.flatMap(row=>[row.source,row.target]))
  const focusProcesses = new Set(links.filter(link=>link.system_id===focus).map(link=>link.process_id))
  const businessNeighbors = new Set(links.filter(link=>focusProcesses.has(link.process_id)).map(link=>link.system_id))
- const mapSystems = mapMode==='flows' ? systems.filter(s=>visibleIds.has(s.id)||neighborIds.has(s.id))
+ const logicalFocus=logicalMode&&visibleIds.has(focus)
+ const scopedLogicalRelations=logicalFocus
+   ? logical.relations.filter(relation=>relation.source_id===focus||relation.target_id===focus)
+   : logical.relations
+ const logicalNeighbors=new Set(scopedLogicalRelations.flatMap(relation=>[relation.source_id,relation.target_id]))
+ const mapSystems = logicalFocus
+   ? systems.filter(system=>system.id===focus||logicalNeighbors.has(system.id))
+   : mapMode==='flows' ? systems.filter(s=>visibleIds.has(s.id)||neighborIds.has(s.id))
    : mapMode==='business' && visibleIds.has(focus) ? systems.filter(s=>businessNeighbors.has(s.id)||s.id===focus) : filteredSystems
  const mappedIds = new Set(mapSystems.map(s=>s.id))
  const groupedFlows=new Map<string,Flow[]>()
@@ -288,7 +295,7 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
        boxShadow:'0 0 0 1px #888'
      }),
      ...(selected&&{borderColor:'var(--hub-accent)',outline:'2px solid var(--hub-accent)',outlineOffset:3}),
-     opacity:outside&&!selected?0.35:!displayAreas.length&&selectedSystem&&!selectedNeighbors.has(node.id)?0.28:1
+     opacity:outside&&!selected?0.35:!logicalMode&&!displayAreas.length&&selectedSystem&&!selectedNeighbors.has(node.id)?0.28:1
    }}
  })
  const canvasNodes=[...highlightedNodes,...componentNodes]
@@ -315,7 +322,7 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
      ...(mapMode==='flows'?{markerEnd:{type:MarkerType.ArrowClosed,width:13,height:13,color}}:{}),
      style:{stroke:related?'var(--hub-accent)':color,strokeWidth:related?2.5:1.4,strokeDasharray:mapMode==='business'?'5 5':undefined,opacity:muted?0.18:1}}
  })
- const logicalEdges:Edge[]=logicalMode?logical.relations.filter(r=>visibleIds.has(r.source_id)&&visibleIds.has(r.target_id)).map(r=>({
+ const logicalEdges:Edge[]=logicalMode?scopedLogicalRelations.filter(r=>mappedIds.has(r.source_id)&&mappedIds.has(r.target_id)).map(r=>({
    id:r.id,source:r.source_id,target:r.target_id,type:'smoothstep',
    label:({data_flow:'Заявленный обмен (устар.)',integrates_with:'Интеграция',depends_on:'Зависит от'} as Record<string,string>)[r.kind]||r.kind,
    style:{stroke:'#69707e',strokeWidth:1.4}
@@ -365,6 +372,7 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
       {contextProcesses.map(p=><button type="button" key={p.id} onClick={()=>onOpenProcess(p.id)}>{p.name}</button>)}
       {!contextProcesses.length&&<span>{contextSystem?'Для этой ИС связи с процессами не указаны.':'В области пока нет процессов.'}</span>}
     </section>}
+  {logicalFocus&&!logicalEdges.length&&<p role="status">Для выбранной ИС нет зарегистрированных логических связей.</p>}
   {!sequence&&searchResults}
   {sequence&&<FlowSequence toolbarControls={toolbarControls} searchResults={searchResults} onOpenFlow={onOpenFlow} exchanges={exchanges} systems={systems} visible={visibleIds} processes={processes} request={request} canEdit={canEditFlows}/>}
   {!sequence&&layers.systems&&<div className={editingLayers?'homeLayerEditorStage editing':'homeLayerEditorStage'}>
@@ -385,7 +393,7 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
       baseline=undefined
       setManualLayout(true)
     }
-   }} fitView fitViewOptions={{padding:0.15,minZoom:0.3,maxZoom:1}} nodesConnectable={editingSystems} onConnect={logical.onConnect} deleteKeyCode={null} onEdgeClick={(_,edge)=>{if(mapMode==='business')selectBusinessPair(edge.source+'|'+edge.target)}} onNodeClick={(_,node)=>{if(node.id.startsWith('component:')){onOpenComponent(node.id.slice('component:'.length));return}selectSystem(node.id)}} onPaneClick={()=>{setBusinessPair('');setProcessMenu('');setSelectedSystem('');onCloseSystem()}}><AutoFit mobileAnchorId={fittedScope===fitScope||shownIds.size<5?undefined:selectedSystem||shownSystems[0]?.id} trackNodeBounds layoutKey={fitRequest+mapMode+(manualLayout?'-manual':'-grid')+(inspectorOpen?'-open':'-closed')} ignoreNodePrefixes="overlay:,component:" focusIds={compactAreas?[...shownIds]:selectedSystemInfo?(mapMode==='business'?[...selectedNeighbors]:[selectedSystemInfo.id]):mapSystems.map(s=>s.id)} suspended={editingLayers||editingSystems}/><Background gap={20}/><Controls showInteractive={false} onFitView={()=>{setFittedScope(fitScope);setFitRequest(n=>n+1)}} fitViewOptions={{padding:0.2,maxZoom:1}}/>
+   }} fitView fitViewOptions={{padding:0.15,minZoom:0.3,maxZoom:1}} nodesConnectable={editingSystems} onConnect={logical.onConnect} deleteKeyCode={null} onEdgeClick={(_,edge)=>{if(mapMode==='business')selectBusinessPair(edge.source+'|'+edge.target)}} onNodeClick={(_,node)=>{if(node.id.startsWith('component:')){onOpenComponent(node.id.slice('component:'.length));return}selectSystem(node.id)}} onPaneClick={()=>{setBusinessPair('');setProcessMenu('');setSelectedSystem('');onCloseSystem()}}><AutoFit mobileAnchorId={fittedScope===fitScope||shownIds.size<5?undefined:selectedSystem||shownSystems[0]?.id} trackNodeBounds layoutKey={fitRequest+mapMode+(manualLayout?'-manual':'-grid')+(inspectorOpen?'-open':'-closed')} ignoreNodePrefixes="overlay:,component:" focusIds={compactAreas||logicalFocus?[...shownIds]:selectedSystemInfo?(mapMode==='business'?[...selectedNeighbors]:[selectedSystemInfo.id]):mapSystems.map(s=>s.id)} suspended={editingLayers||editingSystems}/><Background gap={20}/><Controls showInteractive={false} onFitView={()=>{setFittedScope(fitScope);setFitRequest(n=>n+1)}} fitViewOptions={{padding:0.2,maxZoom:1}}/>
    </ReactFlow></div>
 
    {editingLayers&&<aside className="homeLayerDock" role="complementary" aria-label="Свойства архитектурной области">

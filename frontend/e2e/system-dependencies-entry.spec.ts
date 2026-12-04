@@ -3,12 +3,14 @@ import {publicDemoResponse} from '../src/publicDemo'
 
 test('system registry and passport open the same focused logical map',async({page})=>{
   await page.addInitScript(()=>sessionStorage.setItem('architecture-hub:access-token:session','browser-ci-development-token'))
-  const systems=['Целевая ИС','Поставщик','Потребитель','Независимая ИС'].map((name,i)=>({
+  const systems=['Целевая ИС','Поставщик','Потребитель','Интеграция','Независимая ИС'].map((name,i)=>({
     id:'system-'+i,name,kind:'system',status:'active',attributes:{},
   }))
   const relations=[
-    {id:'incoming',source_id:'system-1',target_id:'system-0',kind:'depends_on'},
-    {id:'outgoing',source_id:'system-0',target_id:'system-2',kind:'integrates_with'},
+    {id:'downstream',source_id:'system-2',target_id:'system-0',kind:'depends_on'},
+    {id:'upstream',source_id:'system-0',target_id:'system-1',kind:'depends_on'},
+    {id:'integration',source_id:'system-0',target_id:'system-3',kind:'integrates_with'},
+    {id:'legacy',source_id:'system-3',target_id:'system-0',kind:'data_flow'},
     {id:'other',source_id:'system-1',target_id:'system-2',kind:'depends_on'},
   ]
   const responses:Record<string,unknown>={
@@ -24,25 +26,62 @@ test('system registry and passport open the same focused logical map',async({pag
   const graph=page.getByRole('region',{name:'Главная карта архитектуры'})
   const nodes=graph.locator('.react-flow__node')
   const edges=graph.locator('.react-flow__edge')
+  const edge=(id:string)=>edges.and(graph.locator(`[data-id="${id}"]`))
+  const directions=graph.getByRole('group',{name:'Направление зависимостей'})
+  const upstream=directions.getByRole('button',{name:'От чего зависит'})
+  const downstream=directions.getByRole('button',{name:'Что зависит от неё'})
+  const all=directions.getByRole('button',{name:'Все связи'})
   await row.getByRole('button',{name:'Схема зависимостей'}).click()
   await expect(page).toHaveURL(/map=logical/)
   await expect(page.getByLabel('Фокус на ИС')).toHaveValue('system-0')
-  await expect(nodes).toHaveCount(3)
-  await expect(edges).toHaveCount(2)
-  await expect(graph.locator('.react-flow__edge[data-id="other"]')).toHaveCount(0)
-  await page.reload()
-  await expect(nodes).toHaveCount(3)
-  await expect(edges).toHaveCount(2)
-  await page.getByLabel('Фокус на ИС').selectOption('')
+  await expect(all).toHaveAttribute('aria-pressed','true')
   await expect(nodes).toHaveCount(4)
-  await expect(edges).toHaveCount(3)
+  await expect(edges).toHaveCount(4)
+  await expect(edge('other')).toHaveCount(0)
+  for(const id of ['integration','legacy'])await expect(edge(id)).toBeVisible()
+
+  await upstream.click()
+  await expect(page).toHaveURL(/dependency=upstream/)
+  await expect(nodes).toHaveCount(2)
+  await expect(edges).toHaveCount(1)
+  await expect(edge('upstream').locator('.react-flow__edge-path')).toHaveAttribute('marker-end',/^url/)
+  await expect(nodes.filter({hasText:'Поставщик'})).toBeVisible()
+
+  await downstream.click()
+  await expect(page).toHaveURL(/dependency=downstream/)
+  await expect(nodes).toHaveCount(2)
+  await expect(edges).toHaveCount(1)
+  await expect(edge('downstream')).toBeVisible()
+  await expect(nodes.filter({hasText:'Потребитель'})).toBeVisible()
+  await page.goBack()
+  await expect(upstream).toHaveAttribute('aria-pressed','true')
+  await expect(edge('upstream')).toBeVisible()
+  await page.goForward()
+  await expect(downstream).toHaveAttribute('aria-pressed','true')
+  await page.reload()
+  await expect(downstream).toHaveAttribute('aria-pressed','true')
+  await expect(edge('downstream')).toBeVisible()
+
+  await page.getByLabel('Фокус на ИС').selectOption('')
+  await expect(directions).toHaveCount(0)
+  await expect(page).not.toHaveURL(/dependency=/)
+  await expect(nodes).toHaveCount(5)
+  await expect(edges).toHaveCount(5)
 
   await page.goto('/systems')
   await row.getByRole('button',{name:'Целевая ИС'}).click()
   await page.getByRole('complementary',{name:'Карточка архитектурного объекта'})
     .getByRole('button',{name:'Схема зависимостей'}).click()
-  await expect(nodes).toHaveCount(3)
+  await expect(nodes).toHaveCount(4)
+  await expect(all).toHaveAttribute('aria-pressed','true')
+  await page.setViewportSize({width:390,height:844})
   await page.getByLabel('Фокус на ИС').selectOption('system-3')
+  await upstream.click()
+  await expect(graph.getByRole('status')).toHaveText('Для выбранной ИС не указано, от каких систем она зависит.')
+  await expect(nodes).toHaveCount(1)
+  await all.click()
+  await expect(edges).toHaveCount(2)
+  await page.getByLabel('Фокус на ИС').selectOption('system-4')
   await expect(nodes).toHaveCount(1)
   await expect(graph.getByRole('status')).toHaveText('Для выбранной ИС нет зарегистрированных логических связей.')
 })

@@ -21,7 +21,7 @@ import {flowPortError} from './fieldValidation'
 import {dependencyLayout,compactComponentLayout,overviewGridPositions,flowCountLabel} from './graphLayout'
 import {downstreamImpact,impactRoutes} from './dependencyImpact'
 import Incidents from './Incidents'
-import {readOverviewMode} from './workspaceRoutes'
+import {readDependencyDirection,readOverviewMode} from './workspaceRoutes'
 import ArchitectureHome from './ArchitectureHome'
 import {SectionHeader} from './SectionHeader'
 import ArchitectureBoard from './ArchitectureBoard'
@@ -181,6 +181,7 @@ function App() {
   const [registryRegions,setRegistryRegions]=useState<Record<string,string[]>|null>(null)
   const [mapNavigationLocked,setMapNavigationLocked]=useState(false)
   const [homeEntry,setHomeEntry]=useState(()=>readOverviewMode(location.search))
+  const [dependencyDirection,setDependencyDirection]=useState(()=>readDependencyDirection(location.search))
   const [systemsShowTechnologyInventory,setSystemsShowTechnologyInventory]=useState(()=>location.pathname==='/systems'&&new URLSearchParams(location.search).get('tab')==='technologies')
   const [flowEditMode,setFlowEditMode]=useState(false)
   const [flowView,setFlowView]=useState<'diagram'|'cards'|'flows'|'sequence'>(readFlowView)
@@ -645,6 +646,7 @@ function App() {
       const tab=new URLSearchParams(location.search).get('tab')
       setEquipmentOpen(route.layer==='systems'&&tab==='equipment');setSystemsShowTechnologyInventory(route.layer==='systems'&&tab==='technologies')
       if(route.layer==='home')setHomeEntry(readOverviewMode(location.search))
+      setDependencyDirection(readDependencyDirection(location.search))
       setHomeFocusSystemId(route.layer==='home'?new URLSearchParams(window.location.search).get('focus')||'':'')
       if(route.layer==='infrastructure'){setComponentView(readComponentView());setDiagramEditMode(false)}
       setViewSystem(readWorkspaceSystem())
@@ -674,6 +676,7 @@ function App() {
     if(layer==='flows'||layer==='home'||layer==='business')for(const id of areaIds)nextUrl.searchParams.append('area',id)
     if(layer==='home'&&viewSystem)nextUrl.searchParams.set('system',viewSystem)
     if(layer==='home'&&(homeEntry==='business'||homeEntry==='logical'))nextUrl.searchParams.set('map',homeEntry)
+    if(layer==='home'&&homeEntry==='logical'&&viewSystem&&dependencyDirection!=='all')nextUrl.searchParams.set('dependency',dependencyDirection)
     if(layer==='home'&&homeFocusSystemId)nextUrl.searchParams.set('focus',homeFocusSystemId)
     // Preserve a direct link to a selected VM/flow while bootstrapping Topology.
     // The section router must not erase inspector-specific query parameters
@@ -694,7 +697,7 @@ function App() {
     }else{
       writeWorkspaceUrl(next)
     }
-  },[layer,viewSystem,inspectorOpen,selected,inspectorExpanded,homeFocusSystemId,selectedFlow,linkedFlowCard,flowView,componentView,homeEntry,areaIds,businessView,equipmentOpen,systemsShowTechnologyInventory])
+  },[layer,viewSystem,inspectorOpen,selected,inspectorExpanded,homeFocusSystemId,selectedFlow,linkedFlowCard,flowView,componentView,homeEntry,dependencyDirection,areaIds,businessView,equipmentOpen,systemsShowTechnologyInventory])
   const [infraName,setInfraName] = useState('')
   // The create form has its own explicit IS context; `selected` also points to passports.
   const [infraSystemId,setInfraSystemId] = useState('')
@@ -1380,6 +1383,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     setViewSystem(id)
     setHomeFocusSystemId('')
     setHomeEntry('logical')
+    setDependencyDirection('all')
     setLayer('home')
   }
   function selectRelationType(mode:'business'|'flows'|'logical'){
@@ -1464,6 +1468,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   const relationScope=
     (!flowEditMode||viewSystem)&&<select aria-label={layer==='flows'?'Система потоков':'Фокус на ИС'} value={viewSystem} disabled={mapNavigationLocked} onChange={event=>{
           setViewSystem(event.target.value);setFlowComponentFocus('');setSelectedFlow('')
+          if(!event.target.value||!viewSystem)setDependencyDirection('all')
           setHomeFocusSystemId('');setInspectorOpen(false)
         }}>
           <option value="">{hasAreaScope?'Все участники областей':'Все системы'}</option>
@@ -1472,7 +1477,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   const relationEditAction=layer==='flows'&&canWrite('flows')&&<button type="button" disabled={mapNavigationLocked} className={flowEditMode?'primary':''} aria-pressed={flowEditMode}
           onClick={()=>openFlowWorkspace(viewSystem,!flowEditMode)}>{flowEditMode?'Вернуться в реестр':'Редактор потоков'}</button>
   const architectureMap=<ArchitectureHome scopeControls={relationScope} editAction={relationEditAction} flowSystemId={viewSystem} onFlowSystemChange={setViewSystem} selectedAreaIds={areaIds} setSelectedAreaIds={setAreaIds} onOpenFlow={openFlowCard} onNavigationLockChange={setMapNavigationLocked} mode={layer==='business'?'business':flowMapActive?flowView:homeEntry} logical={{
-        relations, positions, controls: <><select aria-label="Схема" value={diagramId} onChange={e => selectDiagram(e.target.value)}>
+        relations, positions, direction:dependencyDirection, onDirectionChange:setDependencyDirection, controls: <><select aria-label="Схема" value={diagramId} onChange={e => selectDiagram(e.target.value)}>
           {!diagrams.length && <option value="">Основная карта</option>}
           {diagrams.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
         </select>

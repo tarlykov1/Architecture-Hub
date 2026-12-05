@@ -182,6 +182,7 @@ function App() {
   const [mapNavigationLocked,setMapNavigationLocked]=useState(false)
   const [homeEntry,setHomeEntry]=useState(()=>readOverviewMode(location.search))
   const [dependencyDirection,setDependencyDirection]=useState(()=>readDependencyDirection(location.search))
+  const [logicalRegister,setLogicalRegister]=useState(()=>new URLSearchParams(location.search).get('view')==='register')
   const [systemsShowTechnologyInventory,setSystemsShowTechnologyInventory]=useState(()=>location.pathname==='/systems'&&new URLSearchParams(location.search).get('tab')==='technologies')
   const [flowEditMode,setFlowEditMode]=useState(false)
   const [flowView,setFlowView]=useState<'diagram'|'cards'|'flows'|'sequence'>(readFlowView)
@@ -647,6 +648,7 @@ function App() {
       setEquipmentOpen(route.layer==='systems'&&tab==='equipment');setSystemsShowTechnologyInventory(route.layer==='systems'&&tab==='technologies')
       if(route.layer==='home')setHomeEntry(readOverviewMode(location.search))
       setDependencyDirection(readDependencyDirection(location.search))
+      setLogicalRegister(new URLSearchParams(location.search).get('view')==='register')
       setHomeFocusSystemId(route.layer==='home'?new URLSearchParams(window.location.search).get('focus')||'':'')
       if(route.layer==='infrastructure'){setComponentView(readComponentView());setDiagramEditMode(false)}
       setViewSystem(readWorkspaceSystem())
@@ -676,6 +678,7 @@ function App() {
     if(layer==='flows'||layer==='home'||layer==='business')for(const id of areaIds)nextUrl.searchParams.append('area',id)
     if(layer==='home'&&viewSystem)nextUrl.searchParams.set('system',viewSystem)
     if(layer==='home'&&(homeEntry==='business'||homeEntry==='logical'))nextUrl.searchParams.set('map',homeEntry)
+    if(layer==='home'&&homeEntry==='logical'&&logicalRegister)nextUrl.searchParams.set('view','register')
     if(layer==='home'&&homeEntry==='logical'&&viewSystem&&dependencyDirection!=='all')nextUrl.searchParams.set('dependency',dependencyDirection)
     if(layer==='home'&&homeFocusSystemId)nextUrl.searchParams.set('focus',homeFocusSystemId)
     // Preserve a direct link to a selected VM/flow while bootstrapping Topology.
@@ -697,7 +700,7 @@ function App() {
     }else{
       writeWorkspaceUrl(next)
     }
-  },[layer,viewSystem,inspectorOpen,selected,inspectorExpanded,homeFocusSystemId,selectedFlow,linkedFlowCard,flowView,componentView,homeEntry,dependencyDirection,areaIds,businessView,equipmentOpen,systemsShowTechnologyInventory])
+  },[layer,viewSystem,inspectorOpen,selected,inspectorExpanded,homeFocusSystemId,selectedFlow,linkedFlowCard,flowView,componentView,homeEntry,logicalRegister,dependencyDirection,areaIds,businessView,equipmentOpen,systemsShowTechnologyInventory])
   const [infraName,setInfraName] = useState('')
   // The create form has its own explicit IS context; `selected` also points to passports.
   const [infraSystemId,setInfraSystemId] = useState('')
@@ -1383,6 +1386,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     setViewSystem(id)
     setHomeFocusSystemId('')
     setHomeEntry('logical')
+    setLogicalRegister(false)
     setDependencyDirection('all')
     setLayer('home')
   }
@@ -1477,7 +1481,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   const relationEditAction=layer==='flows'&&canWrite('flows')&&<button type="button" disabled={mapNavigationLocked} className={flowEditMode?'primary':''} aria-pressed={flowEditMode}
           onClick={()=>openFlowWorkspace(viewSystem,!flowEditMode)}>{flowEditMode?'Вернуться в реестр':'Редактор потоков'}</button>
   const architectureMap=<ArchitectureHome scopeControls={relationScope} editAction={relationEditAction} flowSystemId={viewSystem} onFlowSystemChange={setViewSystem} selectedAreaIds={areaIds} setSelectedAreaIds={setAreaIds} onOpenFlow={openFlowCard} onNavigationLockChange={setMapNavigationLocked} mode={layer==='business'?'business':flowMapActive?flowView:homeEntry} logical={{
-        relations, positions, direction:dependencyDirection, onDirectionChange:setDependencyDirection, controls: <><select aria-label="Схема" value={diagramId} onChange={e => selectDiagram(e.target.value)}>
+        relations, positions, register:logicalRegister, onRegisterChange:setLogicalRegister, direction:dependencyDirection, onDirectionChange:setDependencyDirection, controls: <><select aria-label="Схема" value={diagramId} onChange={e => selectDiagram(e.target.value)}>
           {!diagrams.length && <option value="">Основная карта</option>}
           {diagrams.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
         </select>

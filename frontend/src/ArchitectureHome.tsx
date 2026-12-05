@@ -44,7 +44,15 @@ const dependencyEmptyMessages: Record<DependencyDirection,string> = {
  downstream:'Для выбранной ИС не указано, какие системы от неё зависят.',
 }
 
+const logicalRelationLabels: Record<string,string> = {
+ data_flow:'Заявленный обмен (устар.)',
+ integrates_with:'Интеграция',
+ depends_on:'Зависит от',
+}
+
 type LogicalMap = {
+ register: boolean
+ onRegisterChange: (register:boolean)=>void
  direction: DependencyDirection
  onDirectionChange: (direction:DependencyDirection)=>void
  relations: {id:string; source_id:string; target_id:string; kind:string}[]
@@ -63,6 +71,7 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
  const [fitRequest,setFitRequest]=useState(0)
  const [manualLayout,setManualLayout]=useState(false)
  const editingSystems=logicalMode&&logical.editing&&canEditLayers
+ const showLogicalRegister=logicalMode&&logical.register&&!editingSystems
  const [membersOnly,setMembersOnly]=useState(false)
  const [editingAreaId,setEditingAreaId]=useState('')
  const [savedRegions,setSavedRegions]=useState<Record<string,LayerRegion>>({})
@@ -267,7 +276,7 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
    const observer=new ResizeObserver(measure)
    observer.observe(graph)
    return ()=>observer.disconnect()
- },[sequence,layers.systems])
+ },[sequence,layers.systems,showLogicalRegister])
  const columns=overviewGridColumns(shownIds.size,pane.width,pane.height)
  const gridPositions=overviewGridPositions([...shownIds],340,190,columns)
  const shownPositions=logicalMode&&manualLayout?{...gridPositions,...logical.positions}:gridPositions
@@ -341,23 +350,29 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
      style:{stroke:related?'var(--hub-accent)':color,strokeWidth:related?2.5:1.4,strokeDasharray:mapMode==='business'?'5 5':undefined,opacity:muted?0.18:1}}
  })
  const logicalStroke='#69707e'
- const logicalEdges:Edge[]=logicalMode?scopedLogicalRelations.filter(r=>mappedIds.has(r.source_id)&&mappedIds.has(r.target_id)).map(r=>({
+ const visibleLogicalRelations=logicalMode?scopedLogicalRelations.filter(r=>mappedIds.has(r.source_id)&&mappedIds.has(r.target_id)):[]
+ const logicalEdges:Edge[]=showLogicalRegister?[]:visibleLogicalRelations.map(r=>({
    id:r.id,source:r.source_id,target:r.target_id,type:'smoothstep',
-   label:({data_flow:'Заявленный обмен (устар.)',integrates_with:'Интеграция',depends_on:'Зависит от'} as Record<string,string>)[r.kind]||r.kind,
+   label:logicalRelationLabels[r.kind]||r.kind,
    ...(r.kind==='depends_on'?{markerEnd:{type:MarkerType.ArrowClosed,width:13,height:13,color:logicalStroke}}:{}),
    style:{stroke:logicalStroke,strokeWidth:1.4}
- })):[]
+ }))
+
  const environments=[...new Set(components.map(c=>String(c.details.environment||'').toLowerCase()).filter(Boolean))].sort()
  const toolbarControls=<>
  {scopeControls}
- {logicalFocus&&!editingSystems&&<div className="dependencyDirectionSwitch" role="group" aria-label="Направление зависимостей">
+ {logicalMode&&<div className="logicalRelationSwitch" role="group" aria-label="Представление логических связей">
+   <button type="button" aria-pressed={!showLogicalRegister} onClick={()=>logical.onRegisterChange(false)}>Схема</button>
+   <button type="button" aria-pressed={showLogicalRegister} disabled={editingSystems} onClick={()=>logical.onRegisterChange(true)}>Реестр</button>
+ </div>}
+ {logicalFocus&&!editingSystems&&<div className="logicalRelationSwitch" role="group" aria-label="Направление зависимостей">
    {dependencyDirections.map(([direction,label])=><button key={direction} type="button" aria-pressed={dependencyDirection===direction}
      onClick={()=>logical.onDirectionChange(direction)}>{label}</button>)}
  </div>}
  <div className="homeMapTools"><input aria-label="Поиск на карте" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Найти систему или ВМ…"/><Disclosure label="Фильтры и слои"><select aria-label="Контур карты" value={environment} onChange={e=>setEnvironment(e.target.value)}><option value="all">Все контуры</option>{environments.map(e=><option key={e} value={e}>{e}</option>)}</select>
-  {!sequence&&<details className="homeMapLayersDisclosure"><summary>Слои карты <span aria-hidden="true">▾</span></summary><div className="homeMapLayers" aria-label="Слои карты">{([['systems','Информационные системы']] as const).map(([key,label])=><label key={key}><input type="checkbox" checked={layers[key]} onChange={e=>setLayers(old=>({...old,[key]:e.target.checked}))}/>{label}</label>)}</div></details>}</Disclosure></div>
+  {!sequence&&!showLogicalRegister&&<details className="homeMapLayersDisclosure"><summary>Слои карты <span aria-hidden="true">▾</span></summary><div className="homeMapLayers" aria-label="Слои карты">{([['systems','Информационные системы']] as const).map(([key,label])=><label key={key}><input type="checkbox" checked={layers[key]} onChange={e=>setLayers(old=>({...old,[key]:e.target.checked}))}/>{label}</label>)}</div></details>}</Disclosure></div>
   {editAction}
-  {logicalMode&&<div className="relationLayoutTools" role="group" aria-label="Раскладка логических связей">{logical.controls}
+  {logicalMode&&!showLogicalRegister&&<div className="relationLayoutTools" role="group" aria-label="Раскладка логических связей">{logical.controls}
     {Object.keys(logical.positions).length>0&&<label><input type="checkbox" disabled={editingSystems} checked={manualLayout} onChange={event=>setManualLayout(event.target.checked)}/> Ручная раскладка</label>}
     {canEditLayers&&<button type="button" aria-pressed={editingSystems} onClick={logical.toggleEdit}>{editingSystems?'Завершить редактирование':'Редактировать схему'}</button>}
   </div>}
@@ -396,10 +411,22 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
       {contextProcesses.map(p=><button type="button" key={p.id} onClick={()=>onOpenProcess(p.id)}>{p.name}</button>)}
       {!contextProcesses.length&&<span>{contextSystem?'Для этой ИС связи с процессами не указаны.':'В области пока нет процессов.'}</span>}
     </section>}
-  {logicalFocus&&!logicalEdges.length&&<p role="status">{dependencyEmptyMessages[dependencyDirection]}</p>}
+  {(logicalFocus||showLogicalRegister)&&visibleLogicalRelations.length===0&&<p role="status" className="logicalRelationEmpty">
+    {logicalFocus?dependencyEmptyMessages[dependencyDirection]:'По текущим фильтрам логических связей нет.'}
+  </p>}
   {!sequence&&searchResults}
   {sequence&&<FlowSequence toolbarControls={toolbarControls} searchResults={searchResults} onOpenFlow={onOpenFlow} exchanges={exchanges} systems={systems} visible={visibleIds} processes={processes} request={request} canEdit={canEditFlows}/>}
-  {!sequence&&layers.systems&&<div className={editingLayers?'homeLayerEditorStage editing':'homeLayerEditorStage'}>
+  {showLogicalRegister&&visibleLogicalRelations.length>0&&<div className="logicalRelationRegister">
+    <table className="workspaceTable systemsTable" aria-label="Реестр логических связей">
+      <thead><tr><th scope="col">ИС-источник</th><th scope="col">Связь</th><th scope="col">Целевая ИС</th></tr></thead>
+      <tbody>{visibleLogicalRelations.map(relation=><tr key={relation.id}>
+        <td><button type="button" className="systemNameLink entityName" onClick={()=>selectSystem(relation.source_id)}>{systemNames.get(relation.source_id)}</button></td>
+        <td>{logicalRelationLabels[relation.kind]||relation.kind}</td>
+        <td><button type="button" className="systemNameLink entityName" onClick={()=>selectSystem(relation.target_id)}>{systemNames.get(relation.target_id)}</button></td>
+      </tr>)}</tbody>
+    </table>
+  </div>}
+  {!sequence&&!showLogicalRegister&&layers.systems&&<div className={editingLayers?'homeLayerEditorStage editing':'homeLayerEditorStage'}>
 
    {editingLayers&&<div className="homeLayerTools" role="toolbar" aria-label="Инструменты слоёв">
      <button type="button" aria-label="Сохранить области" title="Сохранить изменённые области в базе" disabled={layerBusy||!Object.keys(layerDrafts).length} onClick={()=>void saveLayerChanges()}><Save size={19} strokeWidth={1.8}/><span>Сохранить</span></button>
@@ -442,8 +469,8 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
    </aside>}
 
    </div>}
-  {!sequence&&!layers.systems&&<div className="homeMapEmpty">Включите слой «Информационные системы», чтобы показать карту связей.</div>}
-  {!sequence&&<details className="overviewLegend"><summary>О карте · {systems.length} ИС · {flowCountLabel(flows.length)}</summary>
+  {!sequence&&!showLogicalRegister&&!layers.systems&&<div className="homeMapEmpty">Включите слой «Информационные системы», чтобы показать карту связей.</div>}
+  {!sequence&&!showLogicalRegister&&<details className="overviewLegend"><summary>О карте · {systems.length} ИС · {flowCountLabel(flows.length)}</summary>
     <p>{logicalMode?'Связи, зарегистрированные между информационными системами.':mapMode==='business'?'Пунктир показывает участие систем в общих бизнес-процессах, а не направление передачи данных.':'Стрелка показывает направление передачи данных. Нажмите на число потоков, чтобы выбрать поток.'}</p>
   </details>}
   <div className="homeMapDetails">

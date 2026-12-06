@@ -137,3 +137,25 @@ def test_historical_logical_relation_records_remain_readable_without_rewrites():
         response_again = client.get("/api/relations", headers=VIEWER)
         assert any(row["id"] == str(legacy_id)
                    for row in response_again.json())
+
+
+def test_edit_relation_preserves_id_and_obeys_permissions_and_conflicts():
+    with TestClient(app) as client:
+        a, b = _object(client), _object(client)
+        original = {"source_id": a, "target_id": b, "kind": "depends_on", "description": "Заметка"}
+        reverse = {**original, "source_id": b, "target_id": a}
+        created = client.post("/api/relations", json=original, headers=ADMIN)
+        assert created.status_code == 201, created.text
+        relation_id = created.json()["id"]
+        url = f"/api/relations/{relation_id}"
+        assert client.put(url, json=reverse, headers=VIEWER).status_code == 403
+        assert client.put(url, json={**original, "target_id": a}, headers=ADMIN).status_code == 422
+        saved = client.put(url, json=reverse, headers=ADMIN)
+        assert saved.status_code == 200, saved.text
+        assert saved.json() == {**reverse, "id": relation_id}
+        assert client.post("/api/relations", json=original, headers=ADMIN).status_code == 201
+        assert client.put(url, json=original, headers=ADMIN).status_code == 409
+        integration = {**original, "kind": "integrates_with"}
+        changed = client.put(url, json=integration, headers=ADMIN)
+        assert changed.status_code == 200, changed.text
+        assert changed.json() == {**integration, "id": relation_id}

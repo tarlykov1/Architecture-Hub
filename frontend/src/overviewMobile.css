@@ -6,3 +6,11 @@
   .shell .homeMap .homeMapTools { flex:1 1 100%; gap:4px }
   .shell .overviewToolbar .homeMapTools > input { flex:1 1 110px; width:0 }
 }
+
+.logicalRelationEditor{width:min(100% - 24px,480px);max-height:calc(100dvh - 28px);overflow:auto;padding:0;border:1px solid var(--hub-border,#cbd5e1);border-radius:14px;color:inherit;background:var(--hub-surface,#fff)}
+.logicalRelationEditor::backdrop{background:#0f172a80}
+.logicalRelationEditor .detailForm{padding:16px}
+.logicalRelationRowActions{text-align:right}
+.logicalRelationDepth{display:inline-flex;align-items:center;gap:7px}
+.logicalDependencyPaths{margin:6px 0 12px;padding:8px 12px;border:1px solid var(--hub-border,#cbd5e1);border-radius:8px}
+.logicalDependencyPaths details{margin:6px 0 6px 12px}

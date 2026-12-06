@@ -2020,6 +2020,13 @@ def list_relations(db: Session = Depends(db_session)):
 
 @app.post("/api/relations", response_model=RelationOut, status_code=201)
 def add_relation(payload: RelationCreate, db: Session = Depends(db_session)):
+    _validate_logical_relation(payload, db)
+    rel = Relation(**payload.model_dump())
+    db.add(rel)
+    return _commit_logical_relation(rel, db)
+
+
+def _validate_logical_relation(payload: RelationCreate, db: Session, exclude_id: UUID | None = None):
     if payload.source_id == payload.target_id:
         raise HTTPException(status_code=422, detail="Self-connections are not supported in MVP")
     source = db.get(ArchitectureObject, payload.source_id)
@@ -2033,15 +2040,18 @@ def add_relation(payload: RelationCreate, db: Session = Depends(db_session)):
     # canonical type contract. The generic IS map never stores technical flows.
     if payload.kind in RELATION_KINDS:
         _check_relation_allowed(db, payload.kind, "application", "application")
-    duplicate = db.scalars(select(Relation).where(
+    query = select(Relation).where(
         Relation.source_id == payload.source_id,
         Relation.target_id == payload.target_id,
         Relation.kind == payload.kind,
-    )).first()
-    if duplicate is not None:
+    )
+    if exclude_id is not None:
+        query = query.where(Relation.id != exclude_id)
+    if db.scalars(query).first() is not None:
         raise HTTPException(status_code=409, detail="Такая направленная связь ИС уже существует")
-    rel = Relation(**payload.model_dump())
-    db.add(rel)
+
+
+def _commit_logical_relation(rel: Relation, db: Session):
     try:
         db.commit()
     except IntegrityError as exc:
@@ -2053,6 +2063,19 @@ def add_relation(payload: RelationCreate, db: Session = Depends(db_session)):
         ) from exc
     db.refresh(rel)
     return rel
+
+
+@app.put("/api/relations/{relation_id}", response_model=RelationOut)
+def update_relation(relation_id: UUID, payload: RelationCreate, db: Session = Depends(db_session)):
+    rel = db.get(Relation, relation_id)
+    if rel is None:
+        raise HTTPException(status_code=404, detail="Relation not found")
+    if rel.kind not in {"depends_on", "integrates_with"}:
+        raise HTTPException(status_code=422, detail="Историческая связь доступна только для просмотра")
+    _validate_logical_relation(payload, db, exclude_id=relation_id)
+    for field, value in payload.model_dump().items():
+        setattr(rel, field, value)
+    return _commit_logical_relation(rel, db)
 
 
 @app.delete("/api/relations/{relation_id}", status_code=204)

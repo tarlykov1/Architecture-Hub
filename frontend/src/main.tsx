@@ -1481,7 +1481,12 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   const relationEditAction=layer==='flows'&&canWrite('flows')&&<button type="button" disabled={mapNavigationLocked} className={flowEditMode?'primary':''} aria-pressed={flowEditMode}
           onClick={()=>openFlowWorkspace(viewSystem,!flowEditMode)}>{flowEditMode?'Вернуться в реестр':'Редактор потоков'}</button>
   const architectureMap=<ArchitectureHome scopeControls={relationScope} editAction={relationEditAction} flowSystemId={viewSystem} onFlowSystemChange={setViewSystem} selectedAreaIds={areaIds} setSelectedAreaIds={setAreaIds} onOpenFlow={openFlowCard} onNavigationLockChange={setMapNavigationLocked} mode={layer==='business'?'business':flowMapActive?flowView:homeEntry} logical={{
-        relations, positions, register:logicalRegister, onRegisterChange:setLogicalRegister, direction:dependencyDirection, onDirectionChange:setDependencyDirection, controls: <><select aria-label="Схема" value={diagramId} onChange={e => selectDiagram(e.target.value)}>
+        relations, positions, saveRelation:canWrite('systems')?async (draft,id)=>{
+          const saved=await request<Rel>(id?'/api/relations/'+encodeURIComponent(id):'/api/relations',{
+            method:id?'PUT':'POST',body:JSON.stringify(draft)
+          })
+          setRelations(rows=>id?rows.map(row=>row.id===id?saved:row):[...rows,saved])
+        }:undefined, register:logicalRegister, onRegisterChange:setLogicalRegister, direction:dependencyDirection, onDirectionChange:setDependencyDirection, controls: <><select aria-label="Схема" value={diagramId} onChange={e => selectDiagram(e.target.value)}>
           {!diagrams.length && <option value="">Основная карта</option>}
           {diagrams.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
         </select>

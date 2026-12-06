@@ -24,7 +24,8 @@ export function AutoFit({layoutKey='',maxFitZoom=1,groupParentsOnly=false,focusI
   const canvas=anchor.current?.closest('.react-flow')
   // A delayed resize refit during an active React Flow connection would move
   // both handles away from the pointer and cancel the drawn edge.
-  if(suspended||(!initialized&&!measuredFocusReady)||!ids||!canvas)return
+  // A read-only frame can have real DOM bounds before node initialization.
+  if(suspended||(!initialized&&!measuredFocusReady&&!trackNodeBounds)||!ids||!canvas)return
   let frame=0,inner=0,settle=0,width=0,height=0
   const fit=()=>{
    cancelAnimationFrame(frame);cancelAnimationFrame(inner)
@@ -38,7 +39,7 @@ export function AutoFit({layoutKey='',maxFitZoom=1,groupParentsOnly=false,focusI
        const id=element.dataset.id
        if(!id||(targets.size&&!targets.has(id)))return []
        const point=positions.get(id)
-       return point?[{id,...point,right:point.x+element.offsetWidth,bottom:point.y+element.offsetHeight}]:[]
+       return point&&element.offsetWidth>0&&element.offsetHeight>0?[{id,...point,right:point.x+element.offsetWidth,bottom:point.y+element.offsetHeight}]:[]
       })
       if(boxes.length){
        const x=Math.min(...boxes.map(box=>box.x)),y=Math.min(...boxes.map(box=>box.y))

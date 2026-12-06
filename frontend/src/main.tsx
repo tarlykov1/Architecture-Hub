@@ -1175,7 +1175,20 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   </div>
     const segmentName=(id:string|null)=>segments.find(s=>s.id===id)?.name||'Не указано'
   const zones=Array.from(new Set(scopedItems.map(i=>nics.find(n=>n.item_id===i.id)?.zone_id||String(i.details.security_zone||'Зона неизвестна'))))
-  const drillPositions=compactComponentLayout(scopedItems.map(i=>i.id),visibleDrillFlows.map(f=>({source:f.source_id,target:f.target_id})))
+  // The filters control visibility; the same complete local graph determines
+  // coordinates in the viewer and editor. External nodes do not reflow it.
+  const componentEdges=flows.map(f=>({source:f.source_id,target:f.target_id}))
+  const drillPositions=compactComponentLayout([...localIds],componentEdges)
+  const savedComponentPoint=(id:string)=>draggedComponentPositions[id]||boardViewLayout[id]||componentCanvasPositions[viewSystem]?.[id]
+  if(externalIds.size){
+    const cardWidth=Number(diagramCardStyle().width)
+    let right=0
+    for(const id of localIds)right=Math.max(right,(savedComponentPoint(id)||drillPositions[id]).x+cardWidth)
+    for(const [id,rect] of Object.entries(boardViewLayout))
+      if(id.startsWith('network:')&&rect.width)right=Math.max(right,rect.x+rect.width)
+    for(const [id,point] of Object.entries(compactComponentLayout([...externalIds],componentEdges)))
+      drillPositions[id]={x:right+35+point.x,y:point.y}
+  }
   const visibleFlowIds=flowComponentFocus?scopedFlowIds(flowComponentFocus,flows.filter(filterFlow),flowDepth,flowDirection):new Set<string>()
   const registryItems=infra.filter(filterInfra).sort((a,b)=>registrySort==='system'?(objects.find(o=>o.id===a.system_id)?.name||'').localeCompare(objects.find(o=>o.id===b.system_id)?.name||'','ru'):String(registrySort==='kind'?a.kind:a.name).localeCompare(String(registrySort==='kind'?b.kind:b.name),'ru'))
   function exportRegistryCsv(){
@@ -1281,7 +1294,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   const impacted=impactMode&&focusActive?downstreamImpact(focusedComponent,scopedFlows,scopedIds):new Set<string>()
   const visibleFocus=impactMode?new Set([focusedComponent,...impacted]):adjacent
   const impactPaths=impactMode&&focusActive?impactRoutes(focusedComponent,scopedFlows,scopedIds):[]
-  const drillNodes:Node[] = scopedItems.map((i,n)=>({id:i.id,type:'readonlyFlowNode',position:(draggedComponentPositions[i.id]||boardViewLayout[i.id]||componentCanvasPositions[viewSystem]?.[i.id]||drillPositions[i.id]||{x:(n%4)*260,y:Math.floor(n/4)*155}),data:{label:<DiagramNodeLabel name={i.name} kind={i.kind} subtitle={objects.find(o=>o.id===i.system_id)?.name||'ИС не указана'} detail={i.kind+' · '+String(i.details.environment||'Среда не задана')}><small className="componentNodePurpose">{i.description?.trim()||String(i.details.purpose||i.details.role||'Назначение не описано')}</small>{externalIds.has(i.id)&&<small>ВНЕШНЯЯ ИС</small>}<button type="button" className="componentNodeOpen nodrag nopan" onClick={e=>{e.preventDefault();e.stopPropagation();setComponentEditing(false);setComponentInspectId(i.id);setComponentInspectTab('passport')}} aria-label={'Открыть паспорт компонента: '+i.name}>Подробнее</button></DiagramNodeLabel>},style:diagramCardStyle({background:i.details.environment==='TEST'?'#fff5e7':viewMode==='security'?'#eaf5f2':'#ffffff',border:i.id===focusedComponent?'2px solid var(--hub-accent)':externalIds.has(i.id)?'2px dashed #c48a4d':'1px solid var(--hub-line)',opacity:focusActive&&!visibleFocus.has(i.id)?0.28:1})}))
+  const drillNodes:Node[] = scopedItems.map((i,n)=>({id:i.id,type:'readonlyFlowNode',position:(savedComponentPoint(i.id)||drillPositions[i.id]||{x:(n%4)*260,y:Math.floor(n/4)*155}),data:{label:<DiagramNodeLabel name={i.name} kind={i.kind} subtitle={objects.find(o=>o.id===i.system_id)?.name||'ИС не указана'} detail={i.kind+' · '+String(i.details.environment||'Среда не задана')}><small className="componentNodePurpose">{i.description?.trim()||String(i.details.purpose||i.details.role||'Назначение не описано')}</small>{externalIds.has(i.id)&&<small>ВНЕШНЯЯ ИС</small>}<button type="button" className="componentNodeOpen nodrag nopan" onClick={e=>{e.preventDefault();e.stopPropagation();setComponentEditing(false);setComponentInspectId(i.id);setComponentInspectTab('passport')}} aria-label={'Открыть паспорт компонента: '+i.name}>Подробнее</button></DiagramNodeLabel>},style:diagramCardStyle({background:i.details.environment==='TEST'?'#fff5e7':viewMode==='security'?'#eaf5f2':'#ffffff',border:i.id===focusedComponent?'2px solid var(--hub-accent)':externalIds.has(i.id)?'2px dashed #c48a4d':'1px solid var(--hub-line)',opacity:focusActive&&!visibleFocus.has(i.id)?0.28:1})}))
   // Multiple technical flows between the same components share one visual lane.
   // Individual flow records remain available in the component flow inspector.
   const flowAnchorFor=(flow:Flow):FlowPortPair=>{

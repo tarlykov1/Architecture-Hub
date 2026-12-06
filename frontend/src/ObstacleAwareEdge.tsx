@@ -33,8 +33,16 @@ export function routeAroundNodes(start:Point,end:Point,rects:Rect[]):Point[]{
  const obstacles=rects.filter(r=>!inside(start,r)&&!inside(end,r))
  const xs=uniq([start.x,end.x,...obstacles.flatMap(r=>[r.left-GAP,r.right+GAP])])
  const ys=uniq([start.y,end.y,...obstacles.flatMap(r=>[r.top-GAP,r.bottom+GAP])])
- // A crowded map should not stall dragging; fall back to React Flow's native router.
- if(xs.length*ys.length>2400)return []
+ // Bound the grid search on crowded maps. A clear straight or one-turn
+ // corridor still keeps the caller's attachment geometry and lane offsets.
+ if(xs.length*ys.length>2400){
+   const candidates=[
+     [start,end],
+     [start,{x:start.x,y:end.y},end],
+     [start,{x:end.x,y:start.y},end]
+   ]
+   return candidates.find(points=>points.every((point,i)=>!i||clear(points[i-1],point,obstacles)))||[]
+ }
  const points:Point[]=[],lookup=new Map<string,number>()
  for(const x of xs)for(const y of ys){
    const p={x,y}
@@ -126,7 +134,7 @@ export function ObstacleAwareEdge({id,source,target,sourceX,sourceY,targetX,targ
    const end={x:targetExit.x+(targetPort===Position.Top||targetPort===Position.Bottom?lane:0),y:targetExit.y+(targetPort===Position.Left||targetPort===Position.Right?lane:0)}
    const routed=routeAroundNodes(start,end,obstacles)
    if(!routed.length){
-     const [fallback,x,y]=getSmoothStepPath({sourceX,sourceY,targetX,targetY,borderRadius:8})
+     const [fallback,x,y]=getSmoothStepPath({sourceX,sourceY,targetX,targetY,sourcePosition:sourcePort,targetPosition:targetPort,borderRadius:8})
      return {path:fallback,label:{x,y}}
    }
    const sourceBend={x:start.x,y:sourceExit.y}

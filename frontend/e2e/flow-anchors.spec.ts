@@ -60,78 +60,88 @@ async function drag(page:Page,start:import('@playwright/test').Locator,end:impor
  }
 }
 
-test('eight real ports on each VM, drawing from chosen exit to chosen entry persists',async({page})=>{
- const {system,source,target}=await seed(page)
- const editor=await openBoard(page,system)
- await editor.getByRole('toolbar',{name:'Инструменты архитектуры'})
-  .getByRole('button',{name:'→ Поток'}).click()
- const origin=editor.locator('.react-flow__node[data-id="'+source.id+'"]')
- const recipient=editor.locator('.react-flow__node[data-id="'+target.id+'"]')
- await expect(origin.locator('.flowPortSource')).toHaveCount(8)
- await expect(origin.locator('.flowPortTarget')).toHaveCount(8)
- await expect(recipient.locator('.flowPortSource.boardConnectionHandleActive')).toHaveCount(8)
- await drag(page,origin.locator('[data-anchor="out-bottom-2"]'),
-  recipient.locator('[data-anchor="in-top-1"]'))
- await expect(editor.locator('.react-flow__edge')).toHaveCount(1)
- await expect(editor.getByRole('button',{name:'Проверить изменения (1)'})).toBeVisible()
- const dock=editor.getByRole('complementary',{name:'Свойства и изменения схемы'})
- await dock.getByPlaceholder('Например: актуализация схемы ИС после изменения сети')
-  .fill('Confirmed chosen anchors for integration')
- await dock.getByRole('button',{name:'Проверить изменения (1)'}).click()
- const review=editor.getByRole('dialog',{name:'Подтверждение изменений архитектуры'})
- await review.getByRole('button',{name:'Подтвердить и записать в журнал'}).click()
- // Confirm the complete sequence: registry transaction AND layout persistence.
- await expect(review).toHaveCount(0)
- const flows=(await (await page.request.get('http://127.0.0.1:8001/api/flows')).json()) as
-  Array<{id:string;source_id:string;target_id:string}>
- const saved=flows.find(f=>f.source_id===source.id&&f.target_id===target.id)
- expect(saved).toBeTruthy()
- await expect.poll(async()=>{
+const anchorPairs=[
+ ['out-top-1','in-bottom-1'],
+ ['out-top-2','in-bottom-2'],
+ ['out-right-1','in-left-1'],
+ ['out-right-2','in-left-2'],
+ ['out-bottom-1','in-top-2'],
+ ['out-bottom-2','in-top-1'],
+ ['out-left-1','in-right-1'],
+ ['out-left-2','in-right-2'],
+] as const
+
+function flowEdgeId(sourceId:string,targetId:string,sourceHandle:string,targetHandle:string){
+ return 'flow-pair:'+ [sourceId,targetId,sourceHandle,targetHandle].join('|')
+}
+
+for(const [index,[sourceHandle,targetHandle]] of anchorPairs.entries()){
+ const [nextSource,nextTarget]=anchorPairs[(index+4)%anchorPairs.length]
+ test('draw '+sourceHandle+' → '+targetHandle+' and move both ends to new anchors',async({page})=>{
+  const {system,source,target}=await seed(page)
+  const layout=await page.request.put('http://127.0.0.1:8001/api/board/layout/'+system,{
+   data:{positions:{[source.id]:{x:70,y:80},[target.id]:{x:350,y:80}}}
+  })
+  expect(layout.ok()).toBeTruthy()
+  const editor=await openBoard(page,system)
+  await editor.getByRole('toolbar',{name:'Инструменты архитектуры'})
+   .getByRole('button',{name:'→ Поток'}).click()
+  const origin=editor.locator('.react-flow__node[data-id="'+source.id+'"]')
+  const recipient=editor.locator('.react-flow__node[data-id="'+target.id+'"]')
+  await expect(origin.locator('.flowPortSource')).toHaveCount(8)
+  await expect(origin.locator('.flowPortTarget')).toHaveCount(8)
+  await expect(recipient.locator('.flowPortSource.boardConnectionHandleActive')).toHaveCount(8)
+  const edge=editor.locator('.react-flow__edge')
+  const expectAnchors=async(out:string,entry:string)=>{
+   await expect(edge).toHaveAttribute('data-id',flowEdgeId(source.id,target.id,out,entry))
+  }
+  await drag(page,origin.locator('[data-anchor="'+sourceHandle+'"]'),
+   recipient.locator('[data-anchor="'+targetHandle+'"]'))
+  await expectAnchors(sourceHandle,targetHandle)
+  const dock=editor.getByRole('complementary',{name:'Свойства и изменения схемы'})
+  await dock.getByPlaceholder('Например: актуализация схемы ИС после изменения сети')
+   .fill('Confirmed chosen anchors for integration')
+  await dock.getByRole('button',{name:'Проверить изменения (1)'}).click()
+  const review=editor.getByRole('dialog',{name:'Подтверждение изменений архитектуры'})
+  await review.getByRole('button',{name:'Подтвердить и записать в журнал'}).click()
+  await expect(review).toHaveCount(0)
+  const readFlows=async()=>{
+   const response=await page.request.get('http://127.0.0.1:8001/api/flows')
+   expect(response.ok()).toBeTruthy()
+   return (await response.json() as Array<{id:string;source_id:string;target_id:string}>)
+    .filter(f=>f.source_id===source.id&&f.target_id===target.id)
+  }
+  const saved=await readFlows()
+  expect(saved).toHaveLength(1)
+  const readAnchors=async()=>{
    const response=await page.request.get('http://127.0.0.1:8001/api/board/layout/'+system)
-   const positions=await response.json() as {flow_anchors:Record<string,{source_handle:string;target_handle:string}>}
-   return positions.flow_anchors[saved!.id]
- }).toEqual({source_handle:'out-bottom-2',target_handle:'in-top-1'})
-})
+   expect(response.ok()).toBeTruthy()
+   return (await response.json()).flow_anchors[saved[0].id]
+  }
+  const initial={source_handle:sourceHandle,target_handle:targetHandle}
+  await expect.poll(readAnchors).toEqual(initial)
 
-test('move existing arrow endpoint to another of eight positions and see it on reopened scheme',async({page})=>{
- const {system,source,target}=await seed(page)
- const created=await page.request.post('http://127.0.0.1:8001/api/flows',{
-  data:{source_id:source.id,target_id:target.id,name:'Retarget anchor example',protocol:'HTTPS',port:'443'}
+  await editor.getByRole('button',{name:/Выбрать поток/}).click()
+  await expectAnchors(sourceHandle,targetHandle)
+  await expect(dock.getByRole('button',{name:/Проверить изменения/})).toHaveCount(0)
+  await drag(page,editor.getByRole('button',{name:'Перенести начало стрелки'}),
+   origin.locator('[data-anchor="'+nextSource+'"]'))
+  await expectAnchors(nextSource,targetHandle)
+  await drag(page,editor.getByRole('button',{name:'Перенести конец стрелки'}),
+   recipient.locator('[data-anchor="'+nextTarget+'"]'))
+  await expectAnchors(nextSource,nextTarget)
+  expect(await readAnchors()).toEqual(initial)
+  await editor.getByRole('button',{name:'Сохранить расположение'}).click()
+  await expect.poll(readAnchors).toEqual({source_handle:nextSource,target_handle:nextTarget})
+  expect(await readFlows()).toEqual(saved)
+  const edgeId=flowEdgeId(source.id,target.id,nextSource,nextTarget)
+  await page.getByRole('button',{name:'Завершить редактирование'}).click()
+  const viewer=page.locator('.miniArchitecture[data-active-graph="infrastructure"]')
+  await expect(viewer.locator('.react-flow__edge')).toHaveAttribute('data-id',edgeId)
+  const reopened=await openBoard(page,system)
+  await expect(reopened.locator('.react-flow__edge')).toHaveAttribute('data-id',edgeId)
  })
- expect(created.status()).toBe(201)
- const flowId=(await created.json()).id as string
- const editor=await openBoard(page,system)
- await editor.getByRole('button',{name:/Выбрать поток/}).first().click()
- await expect(editor.getByRole('button',{name:'Перенести конец стрелки'})).toBeVisible()
- const targetNode=editor.locator('.react-flow__node[data-id="'+target.id+'"]')
- await drag(page,editor.getByRole('button',{name:'Перенести конец стрелки'}),
-  targetNode.locator('[data-anchor="in-bottom-2"]'))
- await expect(editor.getByRole('button',{name:'Сохранить расположение'})).toBeEnabled()
- await editor.getByRole('button',{name:'Сохранить расположение'}).click()
- let saved=(await (await page.request.get('http://127.0.0.1:8001/api/board/layout/'+system)).json()) as {
-  flow_anchors:Record<string,{source_handle:string;target_handle:string}>
- }
- expect(saved.flow_anchors[flowId].target_handle).toBe('in-bottom-2')
- const model=(await (await page.request.get('http://127.0.0.1:8001/api/flows')).json()) as
-  Array<{id:string;source_id:string;target_id:string}>
- expect(model.find(f=>f.id===flowId)).toMatchObject({source_id:source.id,target_id:target.id})
- await page.getByRole('button',{name:'Завершить редактирование'}).click()
- const viewer=page.locator('.miniArchitecture[data-active-graph="infrastructure"]')
- await expect(viewer).toBeVisible()
- const viewed=viewer.locator('.react-flow__edge')
- await expect(viewed).toHaveCount(1)
- await expect(viewer.locator('.react-flow__node[data-id="'+target.id+'"] [data-anchor="in-bottom-2"]')).toHaveCount(1)
- await page.reload()
- const chooser=page.getByRole('combobox',{name:'Система компонентов'})
- if(await chooser.isVisible())await chooser.selectOption(system)
- const editorAgain=await openBoard(page,system)
- await expect(editorAgain.locator('.react-flow__edge')).toHaveCount(1)
- const after=(await (await page.request.get('http://127.0.0.1:8001/api/board/layout/'+system)).json()) as {
-  flow_anchors:Record<string,{source_handle:string;target_handle:string}>
- }
- expect(after.flow_anchors[flowId].target_handle).toBe('in-bottom-2')
-})
-
+}
 
 test('top to top and right to left drag each create exactly one flow',async({page})=>{
  const {system,source,target}=await seed(page)

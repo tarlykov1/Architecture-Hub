@@ -590,6 +590,10 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
  // capture. A document-level listener guarantees mouseup is observed even
  // when it lands on another handle or outside the original React component.
  // Capture the start before React Flow receives pointerdown, too.
+ // Labels on short edges can sit inside the enlarged port hit areas.
+ // Let a real click on a label select the edge in every event fallback.
+ const isFlowLabelTarget=(target:EventTarget|null)=>
+   target instanceof Element&&Boolean(target.closest('.boardSelectableEdgeLabel'))
  const suppressFlowClickUntil=useRef(0)
  useEffect(()=>{
    if(tool!=='flow')return
@@ -605,7 +609,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
        .sort((a,b)=>a.distance-b.distance)[0]
    const active=()=>Boolean(flowGesture.current||retargetGesture.current)
    const onDown=(event:PointerEvent)=>{
-     if(event.button!==0||active())return
+     if(event.button!==0||active()||isFlowLabelTarget(event.target))return
      const bounds=canvas.getBoundingClientRect()
      const at={x:event.clientX,y:event.clientY}
      if(at.x<bounds.left||at.x>bounds.right||at.y<bounds.top||at.y>bounds.bottom)return
@@ -1237,7 +1241,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
               const vm=(event.target as Element).closest<HTMLElement>('.react-flow__node-boardComponent')
               vmTap.current=vm?.dataset.id?{id:vm.dataset.id,x:event.clientX,y:event.clientY,moved:false}:null
             }else vmTap.current=null
-            if(tool!=='flow'||event.button!==0)return
+            if(tool!=='flow'||event.button!==0||isFlowLabelTarget(event.target))return
             // Document capture may already have started this same gesture.
             if(flowGesture.current||retargetGesture.current)return
             const selectedFlowId=selectedExistingFlowId||selectedDraftFlowId
@@ -1271,7 +1275,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
             }
           }}
           onMouseDownCapture={event=>{
-            if(tool!=='flow'||event.button!==0)return
+            if(tool!=='flow'||event.button!==0||isFlowLabelTarget(event.target))return
             if(flowGesture.current||retargetGesture.current){
               event.preventDefault();event.stopPropagation()
               return

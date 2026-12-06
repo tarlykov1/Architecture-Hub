@@ -682,32 +682,92 @@ test('saved flow edits are reviewed from VM passport and survive reloading the d
   await expect(refreshed.getByRole('form',{name:'Редактирование существующего потока'}).getByRole('textbox',{name:'Порт'})).toHaveValue('8443')
 })
 
-test('one grouped arrow exposes its separate saved flow records',async({page})=>{
+test('reconnecting one grouped flow preserves its sibling, labels and audit identity',async({page})=>{
+  const api='http://127.0.0.1:8001/api'
   const systemId=await seedSystem(page)
-  const infra=(await (await page.request.get('http://127.0.0.1:8001/api/infra')).json())
+  const infra=(await (await page.request.get(api+'/infra')).json())
     .filter((v:{system_id:string})=>v.system_id===systemId) as Array<{id:string;name:string}>
   const source=infra.find(v=>v.name==='QA-WORK-Editor source')!,target=infra.find(v=>v.name==='QA-WORK-Editor destination')!
-  for(const name of ['Payroll','Work schedule']){
-    const result=await page.request.post('http://127.0.0.1:8001/api/flows',{
-      data:{source_id:source.id,target_id:target.id,name,protocol:'HTTPS',port:'443'}
+  const thirdResponse=await page.request.post(api+'/infra',{data:{system_id:systemId,kind:'vm',name:'QA-WORK-Alternate destination'}})
+  expect(thirdResponse.status()).toBe(201)
+  const third=await thirdResponse.json() as {id:string;name:string}
+  async function flow(name:string,port:string,schedule:string){
+    const result=await page.request.post(api+'/flows',{
+      data:{source_id:source.id,target_id:target.id,name,protocol:'HTTPS',port,schedule,
+        security:'TLS',data_description:'QA data for '+name,verification:'verified'}
     })
     expect(result.status()).toBe(201)
+    return await result.json()
+  }
+  const selected=await flow('Payroll','443','daily')
+  const sibling=await flow('Work schedule','8443','hourly')
+  const readPair=async()=>{
+    const response=await page.request.get(api+'/flows')
+    expect(response.ok()).toBe(true)
+    const rows=await response.json() as Array<{id:string}>
+    return [rows.find(row=>row.id===selected.id),rows.find(row=>row.id===sibling.id)]
+  }
+  const openEditor=async()=>{
+    await openWorkspace(page,'Компоненты')
+    await page.getByRole('group',{name:'Представление компонентов'}).getByRole('button',{name:'Схема',exact:true}).click()
+    await page.getByRole('button',{name:'Редактировать схему'}).click()
+    const chooser=page.getByRole('combobox',{name:'Выбрать ИС для редактора компонентов'})
+    if(await chooser.isVisible())await chooser.selectOption(systemId)
+    return page.getByRole('region',{name:'Редактор архитектурной схемы'})
   }
   await page.goto('/')
-  await openWorkspace(page,'Компоненты')
-  await page.getByRole('group',{name:'Представление компонентов'}).getByRole('button',{name:'Схема',exact:true}).click()
-  await page.getByRole('button',{name:'Редактировать схему'}).click()
-  await page.getByRole('combobox',{name:'Выбрать ИС для редактора компонентов'}).selectOption(systemId)
-  const editor=page.getByRole('region',{name:'Редактор архитектурной схемы'})
+  const editor=await openEditor()
   await expect(editor.locator('.react-flow__edge')).toHaveCount(1)
-  await editor.getByRole('button',{name:/Выбрать поток/}).first().click()
+  await editor.getByRole('button',{name:'Выбрать поток 2 потока',exact:true}).click()
   const selection=editor.getByRole('region',{name:'Потоки выбранной стрелки'})
-  await expect(selection).toBeVisible()
   await expect(selection.getByRole('button')).toHaveCount(2)
-  await selection.getByRole('button',{name:/Payroll/}).click()
+  await selection.getByRole('button',{name:/^Payroll/}).click()
   const form=editor.getByRole('form',{name:'Редактирование существующего потока'})
   await expect(form.getByRole('textbox',{name:'Название потока'})).toHaveValue('Payroll')
   await expect(form.getByRole('textbox',{name:'Протокол'})).toHaveValue('HTTPS')
+
+  const reconnect=editor.getByRole('group',{name:'Переподключить выбранный поток'})
+  const receiver=reconnect.getByRole('combobox',{name:'Получатель выбранного потока',exact:true})
+  await expect(receiver).toHaveValue(target.id)
+  await receiver.selectOption(third.id)
+  await reconnect.getByRole('button',{name:'Изменить подключение выбранного потока',exact:true}).click()
+  await expect(editor.locator('.react-flow__edge')).toHaveCount(2)
+  expect(await readPair()).toEqual([selected,sibling])
+
+  const reason='QA-WORK: reconnect only '+selected.id
+  const dock=editor.getByRole('complementary',{name:'Свойства и изменения схемы'})
+  await dock.getByPlaceholder('Например: актуализация схемы ИС после изменения сети').fill(reason)
+  await dock.getByRole('button',{name:'Проверить изменения (1)'}).click()
+  const review=editor.getByRole('dialog',{name:'Подтверждение изменений архитектуры'})
+  await expect(review).toContainText('Изменение потока: Payroll')
+  await expect(review).toContainText('Было: '+source.name+' → '+target.name)
+  await expect(review).toContainText('Станет: '+source.name+' → '+third.name)
+  await expect(review).not.toContainText('Изменение потока: Work schedule')
+  await review.getByRole('button',{name:'Подтвердить и записать в журнал'}).click()
+  await expect(review).toHaveCount(0)
+
+  await page.reload()
+  const reopened=await openEditor()
+  await expect(reopened.locator('.react-flow__edge')).toHaveCount(2)
+  const label=(name:string)=>reopened.getByRole('button',{name:'Выбрать поток '+name,exact:true})
+  const selector=reopened.getByRole('combobox',{name:'Выбрать поток на схеме',exact:true})
+  const savedReceiver=reopened.getByRole('combobox',{name:'Получатель выбранного потока',exact:true})
+  await label('Payroll').click()
+  await expect(selector).toHaveValue(selected.id)
+  await expect(savedReceiver).toHaveValue(third.id)
+  await label('Work schedule').click()
+  await expect(selector).toHaveValue(sibling.id)
+  await expect(savedReceiver).toHaveValue(target.id)
+  expect(await readPair()).toEqual([{...selected,target_id:third.id},sibling])
+  const response=await page.request.get(api+'/board/audit?system_id='+systemId)
+  expect(response.ok()).toBe(true)
+  const entries=(await response.json() as Array<{reason:string;changes:object[]}>).filter(row=>row.reason===reason)
+  expect(entries).toHaveLength(1)
+  expect(entries[0].changes).toHaveLength(1)
+  expect(entries[0].changes[0]).toMatchObject({
+    action:'update_flow',id:selected.id,
+    before:{source_id:source.id,target_id:target.id},after:{source_id:source.id,target_id:third.id},
+  })
 })
 
 

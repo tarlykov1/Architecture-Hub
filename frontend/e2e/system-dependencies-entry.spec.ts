@@ -169,3 +169,57 @@ test('logical register creates and reverses a relation and shows the chain on th
   await graph.getByRole('button',{name:'Схема',exact:true}).click()
   await expect(graph.locator('.react-flow__edge[data-id="first"] .react-flow__edge-path')).toHaveAttribute('marker-end',/^url/)
 })
+
+test('logical-relation draft survives cancelling Back and closes only after confirmed traversal',async({page})=>{
+  await page.addInitScript(()=>sessionStorage.setItem('architecture-hub:access-token:session','browser-ci-development-token'))
+  const systems=['Целевая ИС','Поставщик'].map((name,i)=>({id:'draft-system-'+i,name,kind:'system',status:'active',attributes:{}}))
+  const relation={id:'draft-rel',source_id:systems[0].id,target_id:systems[1].id,kind:'depends_on',description:'Сохранённый комментарий'}
+  let writes=0
+  await page.route('**/api/**',route=>{
+    const request=route.request(),path=new URL(request.url()).pathname
+    if(request.method()!=='GET')writes++
+    const responses:Record<string,unknown>={
+      '/api/auth/me':{role:'admin',auth_kind:'development'},
+      '/api/objects':systems,'/api/relations':[relation],
+    }
+    return route.fulfill({json:responses[path]??publicDemoResponse(path)})
+  })
+  await page.goto('/flows?map=logical&view=register&system='+systems[0].id)
+  const map=page.getByRole('region',{name:'Главная карта архитектуры'})
+  const change=map.getByRole('button',{name:'Изменить связь: Целевая ИС → Поставщик',exact:true})
+  await map.getByRole('button',{name:'От чего зависит',exact:true}).click()
+  await expect(page).toHaveURL(/dependency=upstream/)
+  await change.click()
+  const editor=page.getByRole('dialog',{name:'Изменить логическую связь',exact:true})
+  const comment=editor.getByRole('textbox',{name:'Комментарий',exact:true})
+  await expect(comment).toHaveValue(relation.description)
+  await comment.fill('Несохранённое описание')
+  const navigate=async(direction:'back'|'forward',accept:boolean)=>{
+    const confirm=page.waitForEvent('dialog',{timeout:4500}).then(async prompt=>{
+      expect(prompt.message()).toContain('несохранённые изменения')
+      if(accept)await prompt.accept();else await prompt.dismiss()
+    })
+    await Promise.all([confirm,direction==='back'?page.goBack():page.goForward()])
+  }
+  await navigate('back',false)
+  await expect(page).toHaveURL(/dependency=upstream/)
+  await expect(comment).toHaveValue('Несохранённое описание')
+  await navigate('back',true)
+  await expect(page).not.toHaveURL(/dependency=/)
+  await expect(editor).toHaveCount(0)
+  await change.click()
+  await expect(comment).toHaveValue(relation.description)
+  await comment.fill('Второй черновик')
+  await navigate('forward',false)
+  await expect(page).not.toHaveURL(/dependency=/)
+  await expect(comment).toHaveValue('Второй черновик')
+  await comment.fill(relation.description)
+  // With the exact initial values restored, Forward must not ask to discard.
+  let cleanPrompt=false
+  page.once('dialog',async prompt=>{cleanPrompt=true;await prompt.dismiss()})
+  await page.goForward()
+  await expect(page).toHaveURL(/dependency=upstream/)
+  await expect(editor).toHaveCount(0)
+  expect(cleanPrompt).toBe(false)
+  expect(writes).toBe(0)
+})

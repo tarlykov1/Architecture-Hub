@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react'
 import {DrawerHeader} from './DrawerHeader'
+import {workspaceTraversalAccepted} from './workspaceHistory'
 
 export type LogicalRelationInput = {source_id:string;target_id:string;kind:string;description:string}
 export type LogicalRelation = LogicalRelationInput & {id:string}
@@ -22,6 +23,10 @@ export function LogicalRelationEditor({relation,focus,systems,onSave,onClose}:{
   node?.showModal()
   return ()=>node?.close()
  },[])
+ useEffect(()=>{
+  window.addEventListener(workspaceTraversalAccepted,onClose)
+  return ()=>window.removeEventListener(workspaceTraversalAccepted,onClose)
+ },[onClose])
  const same=draft.source_id!==''&&draft.source_id===draft.target_id
  const source=choices.find(s=>s.id===draft.source_id),target=choices.find(s=>s.id===draft.target_id)
  const changed=Object.keys(initial).some(key=>draft[key as keyof LogicalRelationInput]!==initial[key as keyof LogicalRelationInput])
@@ -34,7 +39,7 @@ export function LogicalRelationEditor({relation,focus,systems,onSave,onClose}:{
   catch(e){setError(e instanceof Error?e.message:String(e));setBusy(false)}
  }
  const title=relation?'Изменить логическую связь':'Создать логическую связь'
- return <dialog ref={dialog} aria-label={title} className="logicalRelationEditor" onCancel={event=>{event.preventDefault();close()}}>
+ return <dialog ref={dialog} aria-label={title} className="logicalRelationEditor" data-workspace-draft={changed} data-workspace-save-pending={busy} onCancel={event=>{event.preventDefault();close()}}>
   <DrawerHeader title={title} context="Логические связи" onClose={close} busy={busy}/>
   <form className="detailForm" onSubmit={save}>
    <label>ИС-источник<select required disabled={busy} value={draft.source_id} onChange={e=>setDraft({...draft,source_id:e.target.value})}>

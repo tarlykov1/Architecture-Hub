@@ -799,3 +799,55 @@ test('unsaved architecture draft stays a compact overlay without shrinking the c
  expect(Math.abs(after!.height-initial!.height)).toBeLessThan(5)
  expect(after!.height).toBeGreaterThan(430)
 })
+
+test('Fit View returns all saved network frames into view even without VMs',async({page})=>{
+ const api='http://127.0.0.1:8001/api'
+ const system=await page.request.post(api+'/objects',{data:{name:'QA-WORK frames '+Date.now(),kind:'system'}})
+ expect(system.status()).toBe(201)
+ const systemId=(await system.json()).id as string
+ const createNetwork=async(kind:'vrf'|'vlan')=>{
+  const r=await page.request.post(api+'/networks',{data:{name:'QA-WORK fit '+kind+' '+Date.now(),kind}})
+  expect(r.status()).toBe(201)
+  return 'network:'+(await r.json()).id
+ }
+ const vrf=await createNetwork('vrf'),vlan=await createNetwork('vlan')
+ const layout=await page.request.put(api+'/board/layout/'+systemId,{data:{positions:{
+  [vrf]:{x:90,y:110,width:1050,height:680},
+  [vlan]:{x:400,y:210,width:600,height:470,parent_id:vrf}
+ }}})
+ expect(layout.ok()).toBeTruthy()
+ await page.setViewportSize({width:1440,height:900})
+ await page.goto('/')
+ await openWorkspace(page,'Компоненты')
+ await page.getByRole('group',{name:'Представление компонентов'}).getByRole('button',{name:'Схема',exact:true}).click()
+ await page.getByRole('button',{name:'Редактировать схему'}).click()
+ await page.getByRole('combobox',{name:'Выбрать ИС для редактора компонентов'}).selectOption(systemId)
+ const editor=page.getByRole('region',{name:'Редактор архитектурной схемы'})
+ await expect(editor).toHaveAttribute('aria-busy','false')
+ const framesFit=async(view:Locator)=>{
+  return view.evaluate((pane,ids)=>{
+   const bounds=pane.getBoundingClientRect()
+   return ids.every(id=>{
+    const frame=[...pane.querySelectorAll<HTMLElement>('.react-flow__node')].find(n=>n.dataset.id===id)
+    const r=frame?.getBoundingClientRect()
+    return !!r&&r.width>0&&r.height>0&&r.left>=bounds.left&&r.top>=bounds.top
+     &&r.right<=bounds.right&&r.bottom<=bounds.bottom
+   })
+  },[vrf,vlan])
+ }
+ const pane=editor.locator('.react-flow')
+ await expect.poll(()=>framesFit(pane)).toBe(true)
+ const fit=editor.getByRole('button',{name:'Показать всё'})
+ await expect(fit).toBeEnabled()
+ const zoom=pane.locator('.react-flow__controls-zoomin')
+ for(let i=0;i<4;i++)await zoom.click()
+ await expect.poll(()=>framesFit(pane)).toBe(false)
+ await fit.click()
+ await expect.poll(()=>framesFit(pane)).toBe(true)
+ await page.getByRole('button',{name:'Завершить редактирование'}).click()
+ const viewer=page.locator('.miniArchitecture[data-active-graph="infrastructure"] .react-flow')
+ for(const width of [1440,768,390,360]){
+  await page.setViewportSize({width,height:900})
+  await expect.poll(()=>framesFit(viewer),{message:"Network frames fit the viewer at "+width+"px"}).toBe(true)
+ }
+})

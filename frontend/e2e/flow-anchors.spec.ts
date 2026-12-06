@@ -337,3 +337,49 @@ test('three grouped saved flows require a specific record then allow its endpoin
  await expect(editor.getByRole('button',{name:'Проверить изменения (1)'})).toBeVisible()
  await expect(editor.getByRole('button',{name:'Перенести конец стрелки'})).toBeVisible()
 })
+
+for(const horizontal of [true,false]){
+ test('reciprocal flows on matching '+(horizontal?'side':'top and bottom')+' ports stay distinguishable',async({page})=>{
+  const {system,source,target}=await seed(page)
+  const create=async(from:string,to:string,name:string,port:string)=>{
+   const r=await page.request.post('http://127.0.0.1:8001/api/flows',{
+    data:{source_id:from,target_id:to,name,protocol:'HTTPS',port}
+   })
+   expect(r.status()).toBe(201)
+   return (await r.json()).id as string
+  }
+  const sent=await create(source.id,target.id,'Запрос к сервису','443')
+  const reply=await create(target.id,source.id,'Обратное уведомление','8443')
+  const forwardSide=horizontal?'right':'bottom',reverseSide=horizontal?'left':'top'
+  const pair=(out:string,entry:string)=>({source_handle:'out-'+out+'-1',target_handle:'in-'+entry+'-1'})
+  const layout=await page.request.put('http://127.0.0.1:8001/api/board/layout/'+system,{
+   data:{positions:{[source.id]:{x:70,y:160},[target.id]:horizontal?{x:475,y:160}:{x:70,y:470}},
+    flow_anchors:{[sent]:pair(forwardSide,reverseSide),[reply]:pair(reverseSide,forwardSide)}}
+  })
+  expect(layout.ok()).toBeTruthy()
+  const assertGeometry=async(canvas:import('@playwright/test').Locator)=>{
+   await expect(canvas.locator('.react-flow__edge')).toHaveCount(2)
+   await expect(canvas.locator('.reciprocalEdgeLabel')).toHaveCount(2)
+   await expect.poll(()=>canvas.evaluate((root,isHorizontal)=>{
+    const [a,b]=[...root.querySelectorAll('.reciprocalEdgeLabel')].map(el=>el.getBoundingClientRect())
+    const [first,second]=[...root.querySelectorAll<SVGPathElement>('.react-flow__edge-path')].map(path=>{
+     const matrix=path.getScreenCTM()
+     return matrix?path.getPointAtLength(path.getTotalLength()/2).matrixTransform(matrix):null
+    })
+    if(!a?.width||!b?.width||!first||!second)return false
+    const captionsOverlap=a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.height>b.y
+    const laneGap=isHorizontal?Math.abs(first.y-second.y):Math.abs(first.x-second.x)
+    return !captionsOverlap&&laneGap>8
+   },horizontal)).toBe(true)
+  }
+  const editor=await openBoard(page,system)
+  await assertGeometry(editor)
+  for(const [name,port] of [['Запрос к сервису','443'],['Обратное уведомление','8443']]){
+   await editor.getByRole('button',{name:'Выбрать поток '+name,exact:true}).click()
+   const form=editor.getByRole('form',{name:'Редактирование существующего потока'})
+   await expect(form.getByRole('textbox',{name:'Порт',exact:true})).toHaveValue(port)
+  }
+  await page.getByRole('button',{name:'Завершить редактирование'}).click()
+  await assertGeometry(page.locator('.miniArchitecture[data-active-graph="infrastructure"]'))
+ })
+}

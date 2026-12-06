@@ -105,6 +105,9 @@ function midpoint(points:Point[]):Point{
 }
 export function ObstacleAwareEdge({id,source,target,sourceX,sourceY,targetX,targetY,sourcePosition,targetPosition,markerEnd,style,data}:EdgeProps){
  const nodes=useNodes()
+ const reciprocal=Boolean(data?.reciprocal)
+ const lane=reciprocal?(source<target?16:-16):0
+ const horizontal=Math.abs(targetX-sourceX)>=Math.abs(targetY-sourceY)
  const {path,label}=useMemo(()=>{
    const a={x:sourceX,y:sourceY},b={x:targetX,y:targetY}
    // Source and target cards are obstacles too: ignoring their bodies let a
@@ -114,9 +117,8 @@ export function ObstacleAwareEdge({id,source,target,sourceX,sourceY,targetX,targ
      const y=n.measured?.height||Number(n.style?.height)||140
      return {left:n.position.x-10,top:n.position.y-10,right:n.position.x+x+10,bottom:n.position.y+y+10}
    })
-   const reciprocal=Boolean(data?.reciprocal)
-   // Reciprocal directions receive separate lanes without losing the arrow direction.
-   const lane=reciprocal?16:0
+   // Keep opposite directions on opposite sides even if they share the same
+   // physical attachment points (input and output are co-located).
    const sourcePort=sourcePosition||Position.Bottom,targetPort=targetPosition||Position.Top
    const sourceExit=portExit(a,sourcePort),targetExit=portExit(b,targetPort)
    // Offset only the route's free corridor, never the handle attachment itself.
@@ -131,10 +133,17 @@ export function ObstacleAwareEdge({id,source,target,sourceX,sourceY,targetX,targ
    const targetBend={x:end.x,y:targetExit.y}
    const points=simplified([a,sourceExit,sourceBend,start,...routed.slice(1,-1),end,targetBend,targetExit,b])
    return {path:pathString(points),label:midpoint(points)}
- },[nodes,source,target,sourceX,sourceY,targetX,targetY,sourcePosition,targetPosition,data?.reciprocal])
+ },[nodes,source,target,sourceX,sourceY,targetX,targetY,sourcePosition,targetPosition,lane])
  const caption=typeof data?.caption==='string'?data.caption:''
  const labelOffsetY=typeof data?.labelOffsetY==='number'?data.labelOffsetY:-26
  const fullCaption=typeof data?.fullCaption==='string'?data.fullCaption:caption
+ const labelTransform=()=>{
+   if(!lane)return `translate(-50%,-50%) translate(${label.x}px,${label.y+(data?.onSelect?labelOffsetY:0)}px)`
+   const side=Math.sign(lane)
+   if(horizontal)return `translate(-50%,${side<0?'-100%':'0'}) translate(${label.x}px,${label.y+side*8}px)`
+   return `translate(${side<0?'-100%':'0'},-50%) translate(${label.x+side*8}px,${label.y}px)`
+ }
+ const labelPosition=labelTransform()
  const onSelect=data?.onSelect as undefined|(()=>void)
  const onContextMenu=data?.onContextMenu as undefined|((event:React.MouseEvent)=>void)
  const endpointEditor=data?.endpointEditor as undefined|{
@@ -155,7 +164,7 @@ export function ObstacleAwareEdge({id,source,target,sourceX,sourceY,targetX,targ
  return <>
    <BaseEdge id={id} path={path} markerEnd={markerEnd} style={style} interactionWidth={18}/>
    {(caption||endpointEditor)&&<EdgeLabelRenderer>
-     {caption&&(onSelect?<button type="button" className="reciprocalEdgeLabel boardSelectableEdgeLabel nodrag nopan" aria-label={'Выбрать поток '+fullCaption} title={fullCaption} onContextMenu={event=>{event.preventDefault();event.stopPropagation();onContextMenu?.(event)}} onClick={event=>{event.preventDefault();event.stopPropagation();onSelect()}} style={{position:'absolute',transform:`translate(-50%,-50%) translate(${label.x}px,${label.y+labelOffsetY}px)`,pointerEvents:'auto',opacity:style?.opacity??1}}>{caption}</button>:<div className="reciprocalEdgeLabel" style={{position:'absolute',transform:`translate(-50%,-50%) translate(${label.x}px,${label.y}px)`,pointerEvents:'none',opacity:style?.opacity??1}}>{caption}</div>)}
+     {caption&&(onSelect?<button type="button" className="reciprocalEdgeLabel boardSelectableEdgeLabel nodrag nopan" aria-label={'Выбрать поток '+fullCaption} title={fullCaption} onContextMenu={event=>{event.preventDefault();event.stopPropagation();onContextMenu?.(event)}} onClick={event=>{event.preventDefault();event.stopPropagation();onSelect()}} style={{position:'absolute',transform:labelPosition,pointerEvents:'auto',opacity:style?.opacity??1}}>{caption}</button>:<div className="reciprocalEdgeLabel" style={{position:'absolute',transform:labelPosition,pointerEvents:'none',opacity:style?.opacity??1}}>{caption}</div>)}
      {endpointEditor&&grip('source',sourceX,sourceY)}
      {endpointEditor&&grip('target',targetX,targetY)}
    </EdgeLabelRenderer>}

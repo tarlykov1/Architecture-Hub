@@ -108,3 +108,64 @@ test('system registry and passport open the same focused logical map',async({pag
   await expect(nodes).toHaveCount(1)
   await expect(graph.getByRole('status')).toHaveText('Для выбранной ИС нет зарегистрированных логических связей.')
 })
+
+test('logical register creates and reverses a relation and shows the chain on the map',async({page})=>{
+  await page.addInitScript(()=>sessionStorage.setItem('architecture-hub:access-token:session','browser-ci-development-token'))
+  const systems=['Целевая ИС','Поставщик','Источник данных'].map((name,i)=>({id:'system-'+i,name,kind:'system',status:'active',attributes:{}}))
+  type Rel={id:string;source_id:string;target_id:string;kind:string;description:string}
+  let rows:Rel[]=[{id:'second',source_id:'system-1',target_id:'system-2',kind:'depends_on',description:''}]
+  await page.route('**/api/**',async route=>{
+    const req=route.request()
+    const path=new URL(req.url()).pathname
+    if(path==='/api/relations'&&req.method()==='POST'){
+      const row={...req.postDataJSON(),id:'first'}
+      rows=[...rows,row]
+      return route.fulfill({status:201,json:row})
+    }
+    if(path==='/api/relations/first'&&req.method()==='PUT'){
+      const row={...req.postDataJSON(),id:'first'}
+      rows=rows.map(r=>r.id===row.id?row:r)
+      return route.fulfill({json:row})
+    }
+    const responses:Record<string,unknown>={
+      '/api/auth/me':{role:'admin',auth_kind:'development'},
+      '/api/objects':systems,'/api/relations':rows,
+    }
+    return route.fulfill({json:responses[path]??publicDemoResponse(path)})
+  })
+  await page.goto('/flows?map=logical&view=register&system=system-0')
+  const graph=page.getByRole('region',{name:'Главная карта архитектуры'})
+  await graph.getByRole('button',{name:'Создать связь'}).click()
+  let editor=page.getByRole('dialog',{name:'Создать логическую связь'})
+  await editor.getByLabel('ИС-источник').selectOption('system-0')
+  await editor.getByLabel('Целевая ИС').selectOption('system-1')
+  await expect(editor.getByRole('status')).toHaveText('«Целевая ИС» зависит от «Поставщик»')
+  await editor.getByRole('button',{name:'Сохранить связь'}).click()
+  await expect(editor).toHaveCount(0)
+  const created=graph.getByRole('button',{name:'Изменить связь: Целевая ИС → Поставщик'})
+  await expect(created).toBeVisible()
+  const upstream=graph.getByRole('button',{name:'От чего зависит'})
+  const downstream=graph.getByRole('button',{name:'Что зависит от неё'})
+  await upstream.click()
+  await graph.getByRole('checkbox',{name:'Включить цепочки зависимостей'}).check()
+  await graph.getByText('Косвенные зависимости (1)',{exact:true}).click()
+  await graph.getByText('Источник данных · от неё зависит выбранная ИС',{exact:true}).click()
+  await expect(graph.getByText('Целевая ИС → Поставщик → Источник данных',{exact:true})).toBeVisible()
+  await graph.getByRole('textbox',{name:'Поиск на карте'}).fill('Поставщик')
+  await expect(upstream).toHaveAttribute('aria-pressed','true')
+  await expect(created).toBeVisible()
+  await graph.getByRole('textbox',{name:'Поиск на карте'}).fill('')
+  await created.click()
+  editor=page.getByRole('dialog',{name:'Изменить логическую связь'})
+  await editor.getByRole('button',{name:'Развернуть направление'}).click()
+  await expect(editor.getByRole('status')).toHaveText('«Поставщик» зависит от «Целевая ИС»')
+  await editor.getByRole('button',{name:'Сохранить связь'}).click()
+  await expect(editor).toHaveCount(0)
+  await expect(graph.getByRole('table',{name:'Реестр логических связей'})).toHaveCount(0)
+  await downstream.click()
+  await expect(graph.getByRole('button',{name:'Изменить связь: Поставщик → Целевая ИС'})).toBeVisible()
+  await page.reload()
+  await expect(downstream).toHaveAttribute('aria-pressed','true')
+  await graph.getByRole('button',{name:'Схема',exact:true}).click()
+  await expect(graph.locator('.react-flow__edge[data-id="first"] .react-flow__edge-path')).toHaveAttribute('marker-end',/^url/)
+})

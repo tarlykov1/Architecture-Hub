@@ -43,3 +43,5 @@
   }
   .topologyWorkspace .disclosureContent > details { grid-column:1 / -1 }
 }
+
+.topologyEditorFields{display:contents}

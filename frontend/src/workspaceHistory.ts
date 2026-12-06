@@ -12,6 +12,8 @@ export function writeWorkspaceUrl(url: string | URL, replace = false, state = {}
   currentUrl = location.href
 }
 
+// Consumers should restore local selections only after the shell accepts Back/Forward.
+export const workspaceTraversalAccepted = 'architecture-hub:workspace-traversal-accepted'
 let restoring = false
 export function acceptWorkspaceTraversal(event: PopStateEvent, leave: () => boolean) {
   const destination = event.state?.workspacePosition
@@ -33,5 +35,6 @@ export function acceptWorkspaceTraversal(event: PopStateEvent, leave: () => bool
   }
   if (typeof destination === 'number') position = destination
   currentUrl = location.href
+  window.dispatchEvent(new Event(workspaceTraversalAccepted))
   return true
 }

@@ -1,5 +1,5 @@
 import {DrawerHeader} from './DrawerHeader'
-import {writeWorkspaceUrl} from './workspaceHistory'
+import {workspaceTraversalAccepted,writeWorkspaceUrl} from './workspaceHistory'
 import React, {useEffect, useMemo, useRef, useState} from 'react'
 import {Disclosure} from './WorkspaceUI'
 import {flowPortError,ipAddressError} from './fieldValidation'
@@ -59,6 +59,31 @@ function TopologyFit({bounds,focusId,count}:{bounds:Node[];focusId?:string;count
  return <span ref={anchor} hidden/>
 }
 
+function draftChanged<T extends object>(draft:T|null,initial:T|null){
+ return Boolean(draft&&initial&&Object.keys(initial).some(key=>draft[key as keyof T]!==initial[key as keyof T]))
+}
+
+function TopologyEditor({label,title,busy,onClose,children}:{
+ label:string;title:string;busy:boolean;onClose:()=>void;children:React.ReactNode
+}){
+ const panel=useRef<HTMLDivElement>(null)
+ useEffect(()=>{
+  const previous=document.activeElement
+  panel.current?.focus()
+  return ()=>{if(previous instanceof HTMLElement&&previous.isConnected)previous.focus()}
+ },[])
+ return <div className="topologyNicBackdrop" onClick={event=>{if(event.target===event.currentTarget)onClose()}}>
+  <div ref={panel} tabIndex={-1} className="topologyNicDialog architectureDrawer" role="dialog" aria-modal="true"
+   aria-label={label} aria-busy={busy} onKeyDownCapture={event=>{
+    if(event.key!=='Escape')return
+    event.preventDefault();event.stopPropagation();onClose()
+   }}>
+   <DrawerHeader title={title} onClose={onClose} busy={busy}/>
+   {children}
+  </div>
+ </div>
+}
+
 export default function Topology({systems,items,segments,interfaces,flows,saveInterface,saveFlow,saveSegment,onEditComponent,canEditNetworks=true,canEditFlows=true}:Props){
  const [compact,setCompact]=useState(()=>window.matchMedia('(max-width:700px)').matches)
  useEffect(()=>{
@@ -75,32 +100,37 @@ export default function Topology({systems,items,segments,interfaces,flows,saveIn
  const [flowDirection,setFlowDirection]=useState<'both'|'outgoing'|'incoming'>('both')
  const [editing,setEditing]=useState(false)
  const [segmentDraft,setSegmentDraft]=useState<Omit<Segment,'id'>|null>(null)
+ const segmentDraftInitial=useRef<Omit<Segment,'id'>|null>(null)
  const [segmentEditId,setSegmentEditId]=useState<string|undefined>()
  const [segmentError,setSegmentError]=useState('')
  const [segmentSaving,setSegmentSaving]=useState(false)
- function editSegment(segment?:Segment){setSegmentEditId(segment?.id);setSegmentError('');setSegmentDraft({kind:segment?.kind||'vlan',name:segment?.name||'',description:segment?.description||'',verification:segment?.verification||'draft'})}
- async function submitSegment(e:React.FormEvent){e.preventDefault();if(!segmentDraft)return;setSegmentSaving(true);setSegmentError('');try{await saveSegment({...segmentDraft,name:segmentDraft.name.trim()},segmentEditId);setSegmentDraft(null)}catch(err){setSegmentError(String(err))}finally{setSegmentSaving(false)}}
+ function editSegment(segment?:Segment){if(!allowDiscard())return;clearDrafts();setSegmentEditId(segment?.id);setSegmentError('');setSegmentDraft(segmentDraftInitial.current={kind:segment?.kind||'vlan',name:segment?.name||'',description:segment?.description||'',verification:segment?.verification||'draft'})}
+ async function submitSegment(e:React.FormEvent){e.preventDefault();if(!segmentDraft||segmentSaving)return;setSegmentSaving(true);setSegmentError('');try{await saveSegment({...segmentDraft,name:segmentDraft.name.trim()},segmentEditId);setSegmentDraft(null)}catch(err){setSegmentError(String(err))}finally{setSegmentSaving(false)}}
 
  const [flowDraft,setFlowDraft]=useState<Omit<Flow,'id'>|null>(null)
+ const flowDraftInitial=useRef<Omit<Flow,'id'>|null>(null)
  const [flowEditingId,setFlowEditingId]=useState<string|undefined>()
  const [flowError,setFlowError]=useState('')
  const [flowSaving,setFlowSaving]=useState(false)
- function editFlowDraft(f?:Flow,sourceId?:string,targetId?:string){setFlowEditingId(f?.id);setFlowError('');setFlowDraft({source_id:f?.source_id||sourceId||'',target_id:f?.target_id||targetId||'',name:f?.name||(sourceId&&targetId?'Новый поток':''),protocol:f?.protocol||'',port:f?.port||'',security:f?.security||'unknown',data_description:f?.data_description||'',verification:f?.verification||'draft',schedule:f?.schedule||''})}
- async function submitFlow(event:React.FormEvent){event.preventDefault();if(!flowDraft)return;if(!flowDraft.source_id||!flowDraft.target_id||flowDraft.source_id===flowDraft.target_id){setFlowError('Выберите два разных компонента.');return}if(!flowDraft.name.trim()){setFlowError('Укажите название потока.');return}if(flowPortError(flowDraft.port)){setFlowError(flowPortError(flowDraft.port));return}setFlowError('');setFlowSaving(true);try{await saveFlow({...flowDraft,name:flowDraft.name.trim()},flowEditingId);setFlowDraft(null);setFlowEditingId(undefined);setShowConnections(true)}catch(e){setFlowError(String(e))}finally{setFlowSaving(false)}}
+ function editFlowDraft(f?:Flow,sourceId?:string,targetId?:string){if(!allowDiscard())return;clearDrafts();setFlowEditingId(f?.id);setFlowError('');setFlowDraft(flowDraftInitial.current={source_id:f?.source_id||sourceId||'',target_id:f?.target_id||targetId||'',name:f?.name||(sourceId&&targetId?'Новый поток':''),protocol:f?.protocol||'',port:f?.port||'',security:f?.security||'unknown',data_description:f?.data_description||'',verification:f?.verification||'draft',schedule:f?.schedule||''})}
+ async function submitFlow(event:React.FormEvent){event.preventDefault();if(!flowDraft||flowSaving)return;if(!flowDraft.source_id||!flowDraft.target_id||flowDraft.source_id===flowDraft.target_id){setFlowError('Выберите два разных компонента.');return}if(!flowDraft.name.trim()){setFlowError('Укажите название потока.');return}if(flowPortError(flowDraft.port)){setFlowError(flowPortError(flowDraft.port));return}setFlowError('');setFlowSaving(true);try{await saveFlow({...flowDraft,name:flowDraft.name.trim()},flowEditingId);setFlowDraft(null);setFlowEditingId(undefined);setShowConnections(true)}catch(e){setFlowError(String(e))}finally{setFlowSaving(false)}}
  const [nicEditor,setNicEditor]=useState<Nic|null>(null)
  const [nicDraft,setNicDraft]=useState<Omit<Nic,"id">|null>(null)
+ const nicDraftInitial=useRef<Omit<Nic,'id'>|null>(null)
  const [nicError,setNicError]=useState('')
  const [nicSaving,setNicSaving]=useState(false)
  const [nicConfirm,setNicConfirm]=useState(false)
  function editNic(item:Item,nic?:Nic){
+   if(!allowDiscard())return
+   clearDrafts()
    setNicEditor(nic||null)
-   setNicDraft({item_id:item.id,name:nic?.name||'eth0',ip_address:nic?.ip_address||'',zone_id:nic?.zone_id||null,vrf_id:nic?.vrf_id||null,vlan_id:nic?.vlan_id||null})
+   setNicDraft(nicDraftInitial.current={item_id:item.id,name:nic?.name||'eth0',ip_address:nic?.ip_address||'',zone_id:nic?.zone_id||null,vrf_id:nic?.vrf_id||null,vlan_id:nic?.vlan_id||null})
    setNicError('')
    setNicConfirm(false)
  }
  async function submitNic(event:React.FormEvent){
    event.preventDefault()
-   if(!nicDraft)return
+   if(!nicDraft||nicSaving)return
    if(!nicDraft.name.trim()){setNicError('Укажите имя интерфейса.');return}
    const duplicates=interfaces.filter(n=>n.item_id===nicDraft.item_id&&n.id!==nicEditor?.id&&n.name.trim().toLocaleLowerCase()===nicDraft.name.trim().toLocaleLowerCase())
    if(duplicates.length){setNicError('У компонента уже есть интерфейс с таким именем.');return}
@@ -110,6 +140,22 @@ export default function Topology({systems,items,segments,interfaces,flows,saveIn
    try{await saveInterface(nicDraft,nicEditor?.id);setNicDraft(null);setNicEditor(null)}
    catch(e){setNicError(String(e))}
    finally{setNicSaving(false)}
+ }
+
+ const dirty=draftChanged(segmentDraft,segmentDraftInitial.current)||
+  draftChanged(flowDraft,flowDraftInitial.current)||draftChanged(nicDraft,nicDraftInitial.current)
+ const saving=segmentSaving||flowSaving||nicSaving
+ const activeDraft=segmentDraft?'сети':flowDraft?'потока':'сетевого интерфейса'
+ function allowDiscard(){
+  return !saving&&(!dirty||window.confirm(`Отменить несохранённые изменения ${activeDraft}?`))
+ }
+ function clearDrafts(){
+  setSegmentDraft(null);setFlowDraft(null);setNicDraft(null)
+ }
+ function closeDraft(){if(allowDiscard())clearDrafts()}
+ function toggleEditing(){
+  if(!allowDiscard())return
+  clearDrafts();setEditing(!editing)
  }
 
  const [inspectorTab,setInspectorTab]=useState<'overview'|'network'|'connections'>('overview')
@@ -141,8 +187,10 @@ export default function Topology({systems,items,segments,interfaces,flows,saveIn
  useEffect(()=>{
    const restore=()=>{setBundle(null);const url=new URL(window.location.href);const item=url.searchParams.get('component')||'';const flow=url.searchParams.get('flow')||'';setSelected(item);setFlowId(flow);setInspectorTab('overview');setFocusMode(item||flow?'dependencies':'overview');setInspectorTrail(trail=>trail.slice(0,-1))}
    restore()
-   window.addEventListener('popstate',restore)
-   return()=>window.removeEventListener('popstate',restore)
+   // Only discard after the shell has approved Back/Forward.
+   const afterTraversal=()=>{clearDrafts();restore()}
+   window.addEventListener(workspaceTraversalAccepted,afterTraversal)
+   return()=>window.removeEventListener(workspaceTraversalAccepted,afterTraversal)
  },[])
  const segmentById=useMemo(()=>new Map(segments.map(s=>[s.id,s])),[segments])
  const itemById=useMemo(()=>new Map(items.map(i=>[i.id,i])),[items])
@@ -287,10 +335,10 @@ export default function Topology({systems,items,segments,interfaces,flows,saveIn
     <small>Без известных потоков: {matching.filter(i=>!visibleFlows.some(f=>f.source_id===i.id||f.target_id===i.id)).length}. Отсутствие потока в реестре не доказывает отсутствие зависимости.</small>
   </div>
   </Disclosure>
- return <section className="topologyWorkspace" data-workspace-draft={Boolean(segmentDraft||flowDraft||nicDraft)}>
+ return <section className="topologyWorkspace" data-workspace-draft={dirty} data-workspace-save-pending={saving}>
   <div className="workspaceActionBar" role="group" aria-label="Управление топологией">
    <select value={system} onChange={e=>setSystem(e.target.value)} aria-label="Система"><option value="">Все системы</option>{systems.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>
-{(canEditNetworks||canEditFlows)&&<button type="button" aria-pressed={editing} className={editing?'primary':''} onClick={()=>{setEditing(!editing);setFlowDraft(null);setSegmentDraft(null);setNicDraft(null)}} aria-label={editing?'Завершить редактирование':'Редактировать топологию'}>{editing?(compact?'Завершить':'Завершить редактирование'):(compact?'Редактировать':'Редактировать топологию')}</button>}{editing&&<>{canEditFlows&&<button type="button" onClick={()=>editFlowDraft()}>+ Создать поток</button>}{canEditNetworks&&<button type="button" onClick={()=>editSegment()}>+ Создать сеть</button>}</>}
+{(canEditNetworks||canEditFlows)&&<button type="button" aria-pressed={editing} className={editing?'primary':''} disabled={saving} onClick={toggleEditing} aria-label={editing?'Завершить редактирование':'Редактировать топологию'}>{editing?(compact?'Завершить':'Завершить редактирование'):(compact?'Редактировать':'Редактировать топологию')}</button>}{editing&&<>{canEditFlows&&<button type="button" onClick={()=>editFlowDraft()}>+ Создать поток</button>}{canEditNetworks&&<button type="button" onClick={()=>editSegment()}>+ Создать сеть</button>}</>}
    <input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Поиск ВМ или системы" aria-label="Поиск компонента"/>
    <Disclosure label="Фильтры топологии"><select value={vrf} onChange={e=>setVrf(e.target.value)} aria-label="VRF"><option value="">Все VRF</option>{segments.filter(s=>s.kind==='vrf').map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select>
    <select value={vlan} onChange={e=>setVlan(e.target.value)} aria-label="VLAN"><option value="">Все VLAN</option>{segments.filter(s=>s.kind==='vlan').map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select>
@@ -312,13 +360,11 @@ export default function Topology({systems,items,segments,interfaces,flows,saveIn
 {inspectorTab==='connections'&&<section><div className="topologyImpactStats"><span>Исходящие: <b>{flows.filter(f=>f.source_id===item.id).length}</b></span><span>Входящие: <b>{flows.filter(f=>f.target_id===item.id).length}</b></span></div><div className="topologyInspectorSectionHeader"><h4>Потоки и компоненты</h4>{editing&&canEditFlows&&<button type="button" onClick={()=>editFlowDraft(undefined,item.id,'')}>+ Поток</button>}</div>{bundle&&<div className="topologyBundleFilter"><strong>{itemById.get(bundle.source)?.name} → {itemById.get(bundle.target)?.name}</strong><button onClick={()=>setBundle(null)}>Все связи компонента</button></div>}{flows.filter(f=>bundle?f.source_id===bundle.source&&f.target_id===bundle.target:f.source_id===item.id||f.target_id===item.id).map(f=>{const outgoing=f.source_id===item.id;const peer=itemById.get(outgoing?f.target_id:f.source_id);return <article className="topologyInspectorEntry" key={f.id}><button type="button" className="topologyDependency" onClick={()=>openInspector(peer?.id||'')}><strong>{outgoing?'→':'←'} {peer?.name||'Неизвестный компонент'}</strong><small>{systemById.get(peer?.system_id||'')?.name||'Система не указана'}</small></button><button type="button" className="topologyInspectorFlowLink" onClick={()=>openInspector('',f.id)}>{f.name||f.protocol||'Поток'} · {f.protocol||'Протокол не задан'} {f.port||''}</button></article>})}{!flows.some(f=>f.source_id===item.id||f.target_id===item.id)&&<p className="hint">Связи не описаны.</p>}</section>}</>}
 {flow&&<><h3>{flow.name||'Поток данных'}</h3><p>{itemById.get(flow.source_id)?.name||unknown} → {itemById.get(flow.target_id)?.name||unknown}</p><p>Данные: {flow.data_description||unknown}</p><p>Протокол: {flow.protocol||unknown}; порт: {flow.port||unknown}</p><p>Защита: {flow.security||unknown}</p><p>Проверка: {flow.verification||unknown}</p><p>Расписание: {flow.schedule||unknown}</p>{editing&&canEditFlows&&<button type="button" onClick={()=>editFlowDraft(flow)}>Редактировать поток</button>}</>}
   </aside></div>}
-  {segmentDraft&&<div className="topologyNicBackdrop" onClick={()=>{if(window.confirm('Отменить несохранённые изменения сети?'))setSegmentDraft(null)}}><div className="topologyNicDialog architectureDrawer" role="dialog" aria-modal="true" aria-label="Редактор сети" onClick={e=>e.stopPropagation()}><DrawerHeader title={segmentEditId?'Изменить сеть':'Создать сеть'} onClose={()=>setSegmentDraft(null)}/><form className="detailForm" onSubmit={submitSegment}><label>Тип<select value={segmentDraft.kind} onChange={e=>setSegmentDraft({...segmentDraft,kind:e.target.value})}>{['vrf','vlan','zone'].map(k=><option key={k} value={k}>{k.toUpperCase()}</option>)}</select></label><label>Название<input required value={segmentDraft.name} onChange={e=>setSegmentDraft({...segmentDraft,name:e.target.value})}/></label><label>Описание<input value={segmentDraft.description} onChange={e=>setSegmentDraft({...segmentDraft,description:e.target.value})}/></label><label>Статус<select value={segmentDraft.verification} onChange={e=>setSegmentDraft({...segmentDraft,verification:e.target.value})}><option value="draft">Черновик</option><option value="verified">Подтверждено</option></select></label>{segmentError&&<p role="alert">{segmentError}</p>}<button className="primary" disabled={segmentSaving}>{segmentSaving?'Сохранение…':'Сохранить сеть'}</button></form></div></div>}
-  {flowDraft&&<div className="topologyNicBackdrop" onClick={()=>{if(window.confirm('Отменить несохранённые изменения потока?'))setFlowDraft(null)}}><div className="topologyNicDialog architectureDrawer" role="dialog" aria-modal="true" aria-label="Редактор потока данных" onClick={e=>e.stopPropagation()}><DrawerHeader title={flowEditingId?'Редактировать поток':'Создать поток'} onClose={()=>setFlowDraft(null)}/><form className="detailForm" onSubmit={submitFlow}><label>Источник<select aria-label="Источник" required value={flowDraft.source_id} onChange={e=>setFlowDraft({...flowDraft,source_id:e.target.value})}><option value="">Выберите источник</option>{items.map(i=><option key={i.id} value={i.id}>{i.name}</option>)}</select></label><label>Получатель<select aria-label="Получатель" required value={flowDraft.target_id} onChange={e=>setFlowDraft({...flowDraft,target_id:e.target.value})}><option value="">Выберите получателя</option>{items.map(i=><option key={i.id} value={i.id}>{i.name}</option>)}</select></label><div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}><span style={{fontSize:12,color:"#546a82"}}>Направление: источник → получатель</span><button type="button" onClick={()=>setFlowDraft({...flowDraft,source_id:flowDraft.target_id,target_id:flowDraft.source_id})} disabled={!flowDraft.source_id||!flowDraft.target_id}>Поменять направление ↔</button></div><label>Название<input required maxLength={250} value={flowDraft.name} onChange={e=>setFlowDraft({...flowDraft,name:e.target.value})}/></label><label>Описание данных<input value={flowDraft.data_description} onChange={e=>setFlowDraft({...flowDraft,data_description:e.target.value})}/></label><label>Протокол<input value={flowDraft.protocol} onChange={e=>setFlowDraft({...flowDraft,protocol:e.target.value})}/></label><label>Порт<input aria-invalid={Boolean(flowPortError(flowDraft.port))} value={flowDraft.port} onChange={e=>setFlowDraft({...flowDraft,port:e.target.value})}/>{flowPortError(flowDraft.port)&&<small role="alert">{flowPortError(flowDraft.port)}</small>}</label><label>Защита<select value={flowDraft.security} onChange={e=>setFlowDraft({...flowDraft,security:e.target.value})}>{['unknown','TLS','mTLS','VPN','private_connector','none'].map(x=><option key={x} value={x}>{x}</option>)}</select></label><label>Проверка<select value={flowDraft.verification} onChange={e=>setFlowDraft({...flowDraft,verification:e.target.value})}><option value="draft">Черновик</option><option value="verified">Подтверждено</option></select></label><label>Периодичность<input value={flowDraft.schedule} onChange={e=>setFlowDraft({...flowDraft,schedule:e.target.value})}/></label>{flowDraft.source_id&&flowDraft.source_id===flowDraft.target_id&&<p role="alert">Источник и получатель должны отличаться.</p>}{flowError&&<p role="alert">{flowError}</p>}<button className="primary" disabled={flowSaving||!flowDraft.source_id||flowDraft.source_id===flowDraft.target_id}>{flowSaving?'Сохранение…':'Сохранить поток'}</button></form></div></div>}
-  {nicDraft&&<div className="topologyNicBackdrop" onClick={()=>{if(window.confirm('Отменить несохранённые изменения сетевого интерфейса?'))setNicDraft(null)}}>
-   <div className="topologyNicDialog architectureDrawer" role="dialog" aria-modal="true" aria-label="Настройка сети компонента" onClick={e=>e.stopPropagation()}>
-    <DrawerHeader title={nicEditor?'Редактировать сетевой интерфейс':'Новый сетевой интерфейс'} onClose={()=>setNicDraft(null)}/>
+  {segmentDraft&&<TopologyEditor label="Редактор сети" title={segmentEditId?'Изменить сеть':'Создать сеть'} busy={segmentSaving} onClose={closeDraft}><form className="detailForm" onSubmit={submitSegment}><fieldset className="topologyEditorFields" disabled={segmentSaving}><label>Тип<select value={segmentDraft.kind} onChange={e=>setSegmentDraft({...segmentDraft,kind:e.target.value})}>{['vrf','vlan','zone'].map(k=><option key={k} value={k}>{k.toUpperCase()}</option>)}</select></label><label>Название<input required value={segmentDraft.name} onChange={e=>setSegmentDraft({...segmentDraft,name:e.target.value})}/></label><label>Описание<input value={segmentDraft.description} onChange={e=>setSegmentDraft({...segmentDraft,description:e.target.value})}/></label><label>Статус<select value={segmentDraft.verification} onChange={e=>setSegmentDraft({...segmentDraft,verification:e.target.value})}><option value="draft">Черновик</option><option value="verified">Подтверждено</option></select></label>{segmentError&&<p role="alert">{segmentError}</p>}<button className="primary" disabled={segmentSaving}>{segmentSaving?'Сохранение…':'Сохранить сеть'}</button></fieldset></form></TopologyEditor>}
+  {flowDraft&&<TopologyEditor label="Редактор потока данных" title={flowEditingId?'Редактировать поток':'Создать поток'} busy={flowSaving} onClose={closeDraft}><form className="detailForm" onSubmit={submitFlow}><fieldset className="topologyEditorFields" disabled={flowSaving}><label>Источник<select aria-label="Источник" required value={flowDraft.source_id} onChange={e=>setFlowDraft({...flowDraft,source_id:e.target.value})}><option value="">Выберите источник</option>{items.map(i=><option key={i.id} value={i.id}>{i.name}</option>)}</select></label><label>Получатель<select aria-label="Получатель" required value={flowDraft.target_id} onChange={e=>setFlowDraft({...flowDraft,target_id:e.target.value})}><option value="">Выберите получателя</option>{items.map(i=><option key={i.id} value={i.id}>{i.name}</option>)}</select></label><div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}><span style={{fontSize:12,color:"#546a82"}}>Направление: источник → получатель</span><button type="button" onClick={()=>setFlowDraft({...flowDraft,source_id:flowDraft.target_id,target_id:flowDraft.source_id})} disabled={!flowDraft.source_id||!flowDraft.target_id}>Поменять направление ↔</button></div><label>Название<input required maxLength={250} value={flowDraft.name} onChange={e=>setFlowDraft({...flowDraft,name:e.target.value})}/></label><label>Описание данных<input value={flowDraft.data_description} onChange={e=>setFlowDraft({...flowDraft,data_description:e.target.value})}/></label><label>Протокол<input value={flowDraft.protocol} onChange={e=>setFlowDraft({...flowDraft,protocol:e.target.value})}/></label><label>Порт<input aria-invalid={Boolean(flowPortError(flowDraft.port))} value={flowDraft.port} onChange={e=>setFlowDraft({...flowDraft,port:e.target.value})}/>{flowPortError(flowDraft.port)&&<small role="alert">{flowPortError(flowDraft.port)}</small>}</label><label>Защита<select value={flowDraft.security} onChange={e=>setFlowDraft({...flowDraft,security:e.target.value})}>{['unknown','TLS','mTLS','VPN','private_connector','none'].map(x=><option key={x} value={x}>{x}</option>)}</select></label><label>Проверка<select value={flowDraft.verification} onChange={e=>setFlowDraft({...flowDraft,verification:e.target.value})}><option value="draft">Черновик</option><option value="verified">Подтверждено</option></select></label><label>Периодичность<input value={flowDraft.schedule} onChange={e=>setFlowDraft({...flowDraft,schedule:e.target.value})}/></label>{flowDraft.source_id&&flowDraft.source_id===flowDraft.target_id&&<p role="alert">Источник и получатель должны отличаться.</p>}{flowError&&<p role="alert">{flowError}</p>}<button className="primary" disabled={flowSaving||!flowDraft.source_id||flowDraft.source_id===flowDraft.target_id}>{flowSaving?'Сохранение…':'Сохранить поток'}</button></fieldset></form></TopologyEditor>}
+  {nicDraft&&<TopologyEditor label="Настройка сети компонента" title={nicEditor?'Редактировать сетевой интерфейс':'Новый сетевой интерфейс'} busy={nicSaving} onClose={closeDraft}>
     <p className="hint">Привязки зоны, VRF и VLAN выбираются из сетевого реестра. Сохранение изменяет сетевую принадлежность только этого интерфейса, а не всей системы.</p>{nicEditor&&<p className="hint">Текущая сеть: VRF {name(nicEditor.vrf_id)} · VLAN {name(nicEditor.vlan_id)} · зона {name(nicEditor.zone_id)}. После сохранения компонент появится в новой сетевой группе.</p>}
-    <form onSubmit={submitNic} className="detailForm">
+    <form onSubmit={submitNic} className="detailForm"><fieldset className="topologyEditorFields" disabled={nicSaving}>
      <label>Имя интерфейса<input required maxLength={100} value={nicDraft.name} onChange={e=>{setNicDraft({...nicDraft,name:e.target.value});setNicConfirm(false)}}/></label>
      <label>IP-адрес<input aria-invalid={Boolean(ipAddressError(nicDraft.ip_address))} value={nicDraft.ip_address} maxLength={120} placeholder="Не указан" onChange={e=>{setNicDraft({...nicDraft,ip_address:e.target.value});setNicConfirm(false)}}/>{ipAddressError(nicDraft.ip_address)&&<small role="alert">{ipAddressError(nicDraft.ip_address)}</small>}</label>
      {(['zone','vrf','vlan'] as const).map(kind=>{
@@ -330,8 +376,7 @@ export default function Topology({systems,items,segments,interfaces,flows,saveIn
      {nicEditor&&<div style={{border:'1px solid #c3d1e5',borderRadius:8,padding:12,display:'grid',gap:6}} aria-label="Предварительный просмотр изменений"><strong>До и после</strong><small>До: {nicEditor.name} · {nicEditor.ip_address||'IP не указан'} · VRF {name(nicEditor.vrf_id)} · VLAN {name(nicEditor.vlan_id)} · зона {name(nicEditor.zone_id)}</small><small>После: {nicDraft.name} · {nicDraft.ip_address||'IP не указан'} · VRF {name(nicDraft.vrf_id)} · VLAN {name(nicDraft.vlan_id)} · зона {name(nicDraft.zone_id)}</small><small>Изменяется только выбранный интерфейс, не другие интерфейсы или потоки.</small></div>}{nicConfirm&&<p role="status">Проверьте изменения и подтвердите сохранение.</p>}
      {nicError&&<p className="kisError" role="alert">{nicError}</p>}
      <button className="primary" disabled={nicSaving}>{nicSaving?'Сохранение…':nicConfirm?'Подтвердить и сохранить':nicEditor?'Проверить изменения':'Сохранить сеть компонента'}</button>
-    </form>
-   </div>
-  </div>}
+    </fieldset></form>
+  </TopologyEditor>}
  </section>
 }

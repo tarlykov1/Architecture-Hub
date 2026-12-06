@@ -851,3 +851,47 @@ test('Fit View returns all saved network frames into view even without VMs',asyn
   await expect.poll(()=>framesFit(viewer),{message:"Network frames fit the viewer at "+width+"px"}).toBe(true)
  }
 })
+
+for(const linked of [false,true])test('component overview and editor keep the same automatic coordinates' + (linked?' with flows':' without flows'),async({page})=>{
+  const systemId=await seedSystem(page)
+  // No saved positions or network membership. Force several automatic rows.
+  const ids:string[]=[]
+  for(let index=0;index<6;index++){
+    const component=await page.request.post('http://127.0.0.1:8001/api/infra',{data:{
+      system_id:systemId,kind:'vm',name:'QA-WORK-Layout row '+index
+    }})
+    expect(component.status()).toBe(201)
+    ids.push((await component.json()).id)
+  }
+  if(linked){
+    const flow=await page.request.post('http://127.0.0.1:8001/api/flows',{data:{
+      source_id:ids[0],target_id:ids[1],name:'QA-WORK-Layout flow'
+    }})
+    expect(flow.status()).toBe(201)
+  }
+  await page.goto('/')
+  await openWorkspace(page,'Компоненты')
+  await page.getByRole('group',{name:'Представление компонентов'}).getByRole('button',{name:'Схема',exact:true}).click()
+  await page.getByRole('combobox',{name:'Система компонентов'}).selectOption(systemId)
+
+  const positions=async(container:Locator)=>{
+    const nodes=container.locator('.react-flow__node')
+    await expect(nodes).toHaveCount(8)
+    return nodes.evaluateAll(cards=>Object.fromEntries(cards.map(card=>{
+      const element=card as HTMLElement
+      const matrix=new DOMMatrix(element.style.transform)
+      return [element.dataset.id,[matrix.e,matrix.f]]
+    })))
+  }
+  const viewer=page.locator('.miniArchitecture[data-active-graph="infrastructure"]')
+  const preview=await positions(viewer)
+  expect(new Set(Object.values(preview).map(point=>point[1])).size).toBeGreaterThan(1)
+  await page.getByRole('button',{name:'Редактировать схему'}).click()
+  const editor=page.getByRole('region',{name:'Редактор архитектурной схемы'})
+  await expect(editor).toHaveAttribute('aria-busy','false')
+  expect(await positions(editor)).toEqual(preview)
+  await page.getByRole('button',{name:'Завершить редактирование'}).click()
+  expect(await positions(viewer)).toEqual(preview)
+  await page.reload()
+  expect(await positions(viewer)).toEqual(preview)
+})

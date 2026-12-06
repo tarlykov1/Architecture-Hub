@@ -190,7 +190,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
    return [...defaults.filter(r=>!restoredIds.has(r.id)),...restored]
  })
  const initialNodes=useMemo<Node[]>(()=>{
-   const positions=compactComponentLayout(items.map(i=>i.id),flows.filter(f=>items.some(i=>i.id===f.source_id)&&items.some(i=>i.id===f.target_id)).map(f=>({source:f.source_id,target:f.target_id})),280,175)
+   const positions=compactComponentLayout(items.map(i=>i.id),flows.filter(f=>items.some(i=>i.id===f.source_id)&&items.some(i=>i.id===f.target_id)).map(f=>({source:f.source_id,target:f.target_id})))
    return items.map((item,i)=>{
      const membership=interfaces.find(n=>n.item_id===item.id)
      const group=rectangles.find(r=>membership?.[fieldForKind(r.kind)]===r.id)

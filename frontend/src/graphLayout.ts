@@ -57,7 +57,7 @@ export function overviewGridPositions(ids:string[],xGap=310,yGap=170,columns=ids
 /** Balanced default canvas for architecture components: compact for unlinked
  * machines, while preserving dependency columns when real flows exist.
  */
-export function compactComponentLayout(ids:string[],edges:LayoutEdge[],xGap=280,yGap=170):Record<string,LayoutPoint>{
+export function compactComponentLayout(ids:string[],edges:LayoutEdge[],xGap=280,yGap=175):Record<string,LayoutPoint>{
  const order=[...new Set(ids)].sort((a,b)=>a.localeCompare(b))
  if(!order.length)return {}
  const valid=new Set(order)

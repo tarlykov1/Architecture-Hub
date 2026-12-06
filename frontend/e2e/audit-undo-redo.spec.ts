@@ -98,7 +98,7 @@ test('AH-QA-19: drawing a new flow is reversible without committing an API recor
   expect(rows.some(row=>row.source_id===components[0]&&row.target_id===components[1])).toBe(false)
 })
 
-test('AH-QA-19: resize VRF container, undo and redo before writing geometry',async({page})=>{
+for(const kind of ['vrf','vlan'] as const)test('AH-QA-19: resize and move '+kind.toUpperCase()+' with ordered undo/redo',async({page})=>{
   const unique='QA-WORK-RESIZE-'+Date.now()
   const systemRes=await page.request.post(api+'/api/objects',{data:{kind:'system',name:unique}})
   expect(systemRes.status(),await systemRes.text()).toBe(201)
@@ -106,13 +106,13 @@ test('AH-QA-19: resize VRF container, undo and redo before writing geometry',asy
   const vmRes=await page.request.post(api+'/api/infra',{data:{system_id:system,kind:'vm',name:unique+'-VM'}})
   expect(vmRes.status(),await vmRes.text()).toBe(201)
   const vm=(await vmRes.json()).id as string
-  const vrfRes=await page.request.post(api+'/api/networks',{data:{kind:'vrf',name:unique+'-VRF'}})
-  expect(vrfRes.status(),await vrfRes.text()).toBe(201)
-  const vrf=(await vrfRes.json()).id as string
-  const nicRes=await page.request.post(api+'/api/network-interfaces',{data:{item_id:vm,name:'eth0',vrf_id:vrf}})
+  const networkRes=await page.request.post(api+'/api/networks',{data:{kind,name:unique+'-'+kind.toUpperCase()}})
+  expect(networkRes.status(),await networkRes.text()).toBe(201)
+  const network=(await networkRes.json()).id as string
+  const nicRes=await page.request.post(api+'/api/network-interfaces',{data:{item_id:vm,name:'eth0',[kind+'_id']:network}})
   expect(nicRes.status(),await nicRes.text()).toBe(201)
   const seed=await page.request.put(api+'/api/board/layout/'+system,{data:{positions:{
-    ['network:'+vrf]:{x:30,y:30,width:600,height:420},
+    ['network:'+network]:{x:30,y:30,width:600,height:420},
     [vm]:{x:80,y:95},
   }}})
   expect(seed.status(),await seed.text()).toBe(200)
@@ -122,7 +122,7 @@ test('AH-QA-19: resize VRF container, undo and redo before writing geometry',asy
   const board=page.getByRole('region',{name:'Редактор архитектурной схемы'})
   await expect(board).toHaveAttribute('aria-busy','false')
   const tools=board.getByRole('toolbar',{name:'Инструменты архитектуры'})
-  const node=board.locator('.react-flow__node[data-id="network:'+vrf+'"]')
+  const node=board.locator('.react-flow__node[data-id="network:'+network+'"]')
   await expect(node).toBeVisible()
   const width=()=>node.evaluate(el=>(el as HTMLElement).getBoundingClientRect().width)
   const initial=await width()
@@ -134,12 +134,90 @@ test('AH-QA-19: resize VRF container, undo and redo before writing geometry',asy
   await page.mouse.up()
   await expect.poll(width).toBeGreaterThan(initial+20)
   const expanded=await width()
-  await tools.getByRole('button',{name:'Отменить действие'}).click()
-  await expect.poll(width).toBeCloseTo(initial,0)
-  await tools.getByRole('button',{name:'Повторить действие'}).click()
+  const x=()=>node.evaluate(el=>new DOMMatrix((el as HTMLElement).style.transform).e)
+  const originalX=await x()
+  const header=await node.locator('.boardNetworkDragArea').boundingBox()
+  expect(header).not.toBeNull()
+  await page.mouse.move(header!.x+header!.width/2,header!.y+header!.height/2)
+  await page.mouse.down()
+  await page.mouse.move(header!.x+header!.width/2+70,header!.y+header!.height/2+35,{steps:12})
+  await page.mouse.up()
+  await expect.poll(x).toBeGreaterThan(originalX+20)
+  const movedX=await x()
+
+  const undo=tools.getByRole('button',{name:'Отменить действие'})
+  const redo=tools.getByRole('button',{name:'Повторить действие'})
+  await undo.click()
+  await expect.poll(x).toBeCloseTo(originalX,2)
   await expect.poll(width).toBeCloseTo(expanded,0)
+  await undo.click()
+  await expect.poll(width).toBeCloseTo(initial,0)
+  await expect(undo).toBeDisabled()
+  await redo.click()
+  await expect.poll(width).toBeCloseTo(expanded,0)
+  await expect.poll(x).toBeCloseTo(originalX,2)
+  await redo.click()
+  await expect.poll(x).toBeCloseTo(movedX,2)
+  await expect(redo).toBeDisabled()
+  const readLayout=async()=>(await (await page.request.get(api+'/api/board/layout/'+system)).json()).positions as Record<string,{x:number;width:number}>
+  expect((await readLayout())['network:'+network]).toMatchObject({x:30,width:600})
   await tools.getByRole('button',{name:'Сохранить расположение'}).click()
   await expect(tools.getByRole('button',{name:'Отменить действие'})).toBeDisabled()
-  const saved=(await (await page.request.get(api+'/api/board/layout/'+system)).json()).positions as Record<string,{width:number}>
-  expect(saved['network:'+vrf].width).toBeGreaterThan(600)
+  const saved=await readLayout()
+  expect(saved['network:'+network].width).toBeGreaterThan(600)
+  expect(saved['network:'+network].x).toBeCloseTo(movedX,2)
+  await page.getByRole('button',{name:'Завершить редактирование'}).click()
+  await page.reload()
+  const reopened=page.locator('.miniArchitecture .react-flow__node[data-id="network:'+network+'"]')
+  await expect(reopened).toBeVisible()
+  await expect.poll(()=>reopened.evaluate(element=>parseFloat((element as HTMLElement).style.width))).toBeCloseTo(saved['network:'+network].width,2)
+  await expect.poll(()=>reopened.evaluate(element=>new DOMMatrix((element as HTMLElement).style.transform).e)).toBeCloseTo(movedX,2)
+})
+
+test('AH-QA-19: creating VRF and VLAN is reversible before review',async({page})=>{
+  const {board,tools,suffix,system}=await setup(page)
+  const kinds=['vrf','vlan'] as const
+  const names=kinds.map(kind=>'QA-WORK-Create-'+kind+'-'+suffix)
+  const read=async(path:string)=>{
+    const response=await page.request.get(api+'/api/'+path)
+    expect(response.ok()).toBe(true)
+    return response.json()
+  }
+  const before=await read('board/layout/'+system)
+  const auditBefore=await read('board/audit?system_id='+system)
+  const area=board.getByRole('region',{name:'Поле рисования контейнера'})
+  const frame=(name:string)=>board.locator('.react-flow__node-boardNetwork').filter({hasText:name})
+  for(const [index,kind] of kinds.entries()){
+    await tools.getByRole('button',{name:'▭ Сеть / контейнер'}).click()
+    await board.getByRole('textbox',{name:/Название сети/}).fill(names[index])
+    await board.getByRole('combobox',{name:'Тип',exact:true}).selectOption(kind)
+    const bounds=await area.boundingBox()
+    expect(bounds).not.toBeNull()
+    const x=bounds!.x+50+index*225,y=bounds!.y+130
+    await page.mouse.move(x,y)
+    await page.mouse.down()
+    await page.mouse.move(x+155,y+105,{steps:8})
+    await page.mouse.up()
+    await expect(frame(names[index])).toHaveCount(1)
+  }
+
+  const undo=tools.getByRole('button',{name:'Отменить действие'})
+  const redo=tools.getByRole('button',{name:'Повторить действие'})
+  await undo.click()
+  await expect(frame(names[0])).toBeVisible()
+  await expect(frame(names[1])).toHaveCount(0)
+  await undo.click()
+  await expect(frame(names[0])).toHaveCount(0)
+  await expect(undo).toBeDisabled()
+  await redo.click()
+  await expect(frame(names[0])).toBeVisible()
+  await expect(frame(names[1])).toHaveCount(0)
+  await redo.click()
+  await expect(frame(names[1])).toBeVisible()
+  await expect(redo).toBeDisabled()
+  await expect(board.getByRole('button',{name:'Проверить изменения (2)'})).toBeVisible()
+  expect(await read('board/layout/'+system)).toEqual(before)
+  const networks=(await read('networks')) as Array<{name:string}>
+  expect(networks.filter(row=>names.includes(row.name))).toEqual([])
+  expect(await read('board/audit?system_id='+system)).toEqual(auditBefore)
 })

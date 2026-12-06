@@ -21,6 +21,32 @@ test('administrator can open the individual-user management panel',async({page})
  }}))
  await dialog.getByRole('button',{name:'Обновить сведения'}).click()
  await expect(dialog.getByText('Ревизия базы отличается от ожидаемой.')).toBeVisible()
+ await expect(dialog.getByText('Интерфейс и API собраны из разных коммитов.')).toBeVisible()
+ // Reopen after the server changes; cached diagnostic results must not hide it.
+ const summary=dialog.getByText('Версии приложения и базы')
+ const missing=dialog.getByText('Нет отметки Alembic. Соответствие схемы базы не подтверждено.')
+ await summary.click()
+ await expect(summary.locator('..')).toHaveJSProperty('open', false)
+ await page.route('**/api/auth/runtime-version',route=>route.fulfill({json:{
+   api_revision:null,database_heads:[],expected_heads:['current']
+ }}))
+ await summary.click()
+ await expect(missing).toBeVisible()
+ await expect(dialog.getByText('Сравнить версии интерфейса и API не удалось.')).toBeVisible()
+ // A successful HTTP response is not necessarily a valid diagnostic payload.
+ await page.route('**/api/auth/runtime-version',route=>route.fulfill({json:{status:'ok'}}))
+ await dialog.getByRole('button',{name:'Обновить сведения'}).click()
+ await expect(dialog.getByText('Сведения о версии API недоступны.')).toBeVisible()
+ await expect(missing).toHaveCount(0)
+ const buildResponse=await page.request.get('/build-info.json')
+ expect(buildResponse.ok()).toBeTruthy()
+ const {revision}=await buildResponse.json() as {revision:string}
+ await page.route('**/api/auth/runtime-version',route=>route.fulfill({json:{
+   api_revision:revision,database_heads:['b','a'],expected_heads:['a','b']
+ }}))
+ await dialog.getByRole('button',{name:'Обновить сведения'}).click()
+ await expect(dialog.getByText('Интерфейс и API собраны из одного коммита.')).toBeVisible()
+ await expect(dialog.getByText('Ревизия базы соответствует сборке API.')).toBeVisible()
  await dialog.getByRole('button',{name:'Закрыть управление пользователями'}).click()
  await expect(dialog).toHaveCount(0)
 })

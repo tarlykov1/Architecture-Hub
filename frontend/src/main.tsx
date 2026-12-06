@@ -427,7 +427,7 @@ function App() {
       setInspectorExpanded(false)
     }
     const onKeyDown=(event:KeyboardEvent)=>{
-      if(event.key!=='Escape'||passportEditId||document.querySelector('.architectureDrawerBackdrop [role="dialog"]'))return
+      if(event.key!=='Escape'||passportEditId||document.querySelector('.architectureDrawerBackdrop [role="dialog"], .topologyNicDialog'))return
       setInspectorOpen(false)
       setInspectorExpanded(false)
     }
@@ -1360,6 +1360,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     setDiagramEditMode(false);setFlowEditMode(false);setBoardHasPendingChanges(false)
   }
   function leaveWorkspace(){
+    if(document.querySelector('[data-workspace-save-pending="true"]'))return false
     const hasDraft=(registryOpen&&registryDirty)||componentDraftChanged()||
       document.querySelector('[data-workspace-draft="true"]')
     if(hasDraft&&!window.confirm('В редакторе есть несохранённые изменения. Перейти без сохранения?'))return false

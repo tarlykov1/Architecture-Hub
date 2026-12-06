@@ -32,8 +32,17 @@ test('QA-WORK: sticky note is editor-only, persists and can be deleted through r
  // Route selects the editor only after explicit entry.
  await page.getByRole('button',{name:'Редактор потоков',exact:true}).click()
  const again=page.getByRole('region',{name:'Редактор архитектурной схемы'})
+ await expect(again).toHaveAttribute('aria-busy','false')
  const node=again.locator('.react-flow__node').filter({hasText:'QA-WORK note: проверить маршрутизацию'})
  await expect(node).toBeVisible()
+ // On re-entry the node can be visible at its saved coordinates before
+ // AutoFit centers the single-note canvas. Click only after the actual fit.
+ const pane=again.locator('.react-flow')
+ await expect.poll(async()=>{
+  const [note,map]=await Promise.all([node.boundingBox(),pane.boundingBox()])
+  if(!note||!map)return Infinity
+  return Math.hypot(note.x+note.width/2-map.x-map.width/2,note.y+note.height/2-map.y-map.height/2)
+ }).toBeLessThan(12)
  await node.click({button:'right'})
  const menu=page.getByRole('menu',{name:'Действия с объектом'})
  await menu.getByRole('menuitem',{name:'Удалить'}).click()

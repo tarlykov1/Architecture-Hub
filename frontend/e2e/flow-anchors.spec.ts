@@ -383,3 +383,60 @@ for(const horizontal of [true,false]){
   await assertGeometry(page.locator('.miniArchitecture[data-active-graph="infrastructure"]'))
  })
 }
+
+test('dense board keeps side attachments and separate reciprocal lanes',async({page})=>{
+ const {system,source,target}=await seed(page)
+ const positions:Record<string,{x:number;y:number}>={[source.id]:{x:80,y:100},[target.id]:{x:650,y:100}}
+ // Distinct x/y rails from the extra cards exceed the visibility graph cap;
+ // they sit below the two selected VMs so the corridor itself is clear.
+ for(let index=0;index<26;index++){
+  const r=await page.request.post('http://127.0.0.1:8001/api/infra',{
+   data:{system_id:system,kind:'vm',name:'Extra component '+index}
+  })
+  expect(r.status()).toBe(201)
+  positions[(await r.json()).id]={x:80+index%4*275+index*3,y:400+Math.floor(index/4)*150+index*5}
+ }
+ const create=async(from:string,to:string,port:string)=>{
+  const r=await page.request.post('http://127.0.0.1:8001/api/flows',{
+   data:{source_id:from,target_id:to,name:'Crowded diagram flow '+port,protocol:'HTTPS',port}
+  })
+  expect(r.status()).toBe(201)
+  return (await r.json()).id as string
+ }
+ const sent=await create(source.id,target.id,'443')
+ const reply=await create(target.id,source.id,'8443')
+ const writeLayout=()=>page.request.put('http://127.0.0.1:8001/api/board/layout/'+system,{data:{positions,flow_anchors:{
+  [sent]:{source_handle:'out-right-1',target_handle:'in-left-1'},
+  [reply]:{source_handle:'out-left-1',target_handle:'in-right-1'}
+ }}})
+ expect((await writeLayout()).ok()).toBeTruthy()
+ const assertPaths=async(canvas:import('@playwright/test').Locator,lanesExpected=true)=>{
+  await expect(canvas.locator('.react-flow__node')).toHaveCount(28)
+  await expect(canvas.locator('.react-flow__edge')).toHaveCount(2)
+  await expect.poll(()=>canvas.evaluate(root=>{
+   const ends=[...root.querySelectorAll<SVGPathElement>('.react-flow__edge-path')].map(path=>{
+    const length=path.getTotalLength()
+    const first=path.getPointAtLength(0),next=path.getPointAtLength(5)
+    const last=path.getPointAtLength(length),previous=path.getPointAtLength(length-5)
+    const direction=Math.sign(last.x-first.x)
+    return {
+     departure:direction*(next.x-first.x)>4&&Math.abs(next.y-first.y)<.01,
+     arrival:direction*(last.x-previous.x)>4&&Math.abs(last.y-previous.y)<.01,
+     midpointY:path.getPointAtLength(length/2).y
+    }
+   })
+   return {sideAttachments:ends.every(e=>e.departure&&e.arrival),
+    distinctLanes:ends.length===2&&Math.abs(ends[0].midpointY-ends[1].midpointY)>10}
+  })).toMatchObject({sideAttachments:true,...(lanesExpected?{distinctLanes:true}:{})})
+ }
+ const editor=await openBoard(page,system)
+ await assertPaths(editor)
+ await page.getByRole('button',{name:'Завершить редактирование'}).click()
+ await assertPaths(page.locator('.miniArchitecture[data-active-graph="infrastructure"]'))
+
+ // Block both straight corridors so the emergency router must retain the selected sides.
+ const blocker=Object.keys(positions)[2]
+ positions[blocker]={x:375,y:90}
+ expect((await writeLayout()).ok()).toBeTruthy()
+ await assertPaths(await openBoard(page,system),false)
+})

@@ -1337,10 +1337,14 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     return depth
   }
   const viewNetworkNodes:Node[]=Object.entries(boardViewLayout).flatMap(([key,geometry])=>{
-    if(!key.startsWith('network:')||!Number.isFinite(geometry.width)||!Number.isFinite(geometry.height))return []
+    if(!key.startsWith('network:')||typeof geometry.width!=='number'||!Number.isFinite(geometry.width)||geometry.width<=0||
+      typeof geometry.height!=='number'||!Number.isFinite(geometry.height)||geometry.height<=0)return []
     const network=segments.find(n=>n.id===key.slice('network:'.length))
     if(!network)return []
     return [{id:key,position:{x:geometry.x,y:geometry.y},zIndex:-10+networkDepth(key),
+      // Saved frame dimensions are already known on reload. Do not hide the
+      // frame while waiting for an asynchronous React Flow measurement.
+      initialWidth:geometry.width,initialHeight:geometry.height,
       draggable:false,selectable:false,connectable:false,
       data:{label:<div className="boardNetworkLabel"><strong>{network.name} · {network.kind.toUpperCase()}</strong>{geometry.parent_id&&<small>Внутри {segments.find(n=>'network:'+n.id===geometry.parent_id)?.name||'сети'}</small>}</div>},
       style:{width:geometry.width,height:geometry.height,background:network.kind==='vlan'?'#e6f7efad':network.kind==='vrf'?'#dbeafe88':'#f1f5f9aa',

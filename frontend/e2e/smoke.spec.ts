@@ -933,16 +933,31 @@ test('declare a flow path through existing VRF and security appliance',async({pa
 
 })
 
-test('each main section has its own URL and reload preserves the current section',async({page})=>{
+test('systems and components each retain their own URL and section after reload',async({page})=>{
   await page.goto('/')
-  const nav=page.getByRole('navigation',{name:'Разделы архитектуры'})
-  for(const [title,path] of [['Системы','/systems'],['Компоненты','/components'],['Потоки и связи','/flows?map=business']] as const){
-    if(title==='Компоненты')await page.locator('.systemsWorkspaceActions').getByRole('button',{name:title,exact:true}).click()
-    else await nav.getByRole('button',{name:title,exact:true}).click()
-    await expect(page).toHaveURL(new URL(path,'http://127.0.0.1:5174').href)
-    await page.reload()
-    await expect(nav.getByRole('button',{name:title==='Компоненты'?'Системы':title,exact:true})).toHaveClass(/current/)
-  }
+  const systems=page.getByRole('navigation',{name:'Разделы архитектуры'}).getByRole('button',{name:'Системы',exact:true})
+  await systems.click()
+  await expect(page).toHaveURL(/\/systems$/)
+  await page.reload()
+  await expect(systems).toHaveClass(/current/)
+  await page.locator('.systemsWorkspaceActions').getByRole('button',{name:'Компоненты',exact:true}).click()
+  await expect(page).toHaveURL(/\/components$/)
+  await page.reload()
+  await expect(page.getByRole('group',{name:'Представление компонентов'})).toBeVisible()
+  await expect(systems).toHaveClass(/current/)
+})
+
+test('flows retain their own URL and section after reload',async({page})=>{
+  await page.goto('/')
+  const flows=page.getByRole('navigation',{name:'Разделы архитектуры'}).getByRole('button',{name:'Потоки и связи',exact:true})
+  await flows.click()
+  await expect(page).toHaveURL(/\/flows\?map=business$/)
+  await page.reload()
+  await expect(flows).toHaveClass(/current/)
+})
+
+test('network registry and topology retain distinct URLs and sections after reload',async({page})=>{
+  await page.goto('/')
   await navigateTo(page,'Реестр сетей')
   await expect(page).toHaveURL(/\/networks$/)
   await page.reload()

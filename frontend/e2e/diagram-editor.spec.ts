@@ -448,8 +448,13 @@ test('moving a VRF drags nested VLAN and independent VM while preserving network
   if(await groupPrompt.isVisible())await groupPrompt.getByRole('button',{name:'Подтвердить связь'}).click()
   const save=board.getByRole('button',{name:'Сохранить расположение'})
   await expect(save).toBeEnabled()
-  await save.click()
-  const response=await page.request.get('http://127.0.0.1:8001/api/board/layout/'+systemId)
+  const layoutUrl='http://127.0.0.1:8001/api/board/layout/'+systemId
+  const [saveResponse]=await Promise.all([
+    page.waitForResponse(r=>r.request().method()==='PUT'&&new URL(r.url()).pathname===new URL(layoutUrl).pathname),
+    save.click(),
+  ])
+  expect(saveResponse.ok(),await saveResponse.text()).toBeTruthy()
+  const response=await page.request.get(layoutUrl)
   expect(response.ok()).toBeTruthy()
   const saved=(await response.json()).positions as Record<string,{x:number;y:number;width?:number;height?:number}>
   const deltaX=saved['network:'+vrf].x-start['network:'+vrf].x

@@ -895,3 +895,63 @@ for(const linked of [false,true])test('component overview and editor keep the sa
   await page.reload()
   expect(await positions(viewer)).toEqual(preview)
 })
+
+for(const mode of ['name filter','neighboring systems'])test('diagram keeps local component coordinates with '+mode,async({page})=>{
+  const system=await seedSystem(page)
+  const api='http://127.0.0.1:8001/api'
+  const create=async(path:string,data:Record<string,unknown>)=>{
+    const response=await page.request.post(api+path,{data})
+    expect(response.status(),await response.text()).toBe(201)
+    return (await response.json()).id as string
+  }
+  // IDs, not labels or screen-pixel locations, define the canvas positions.
+  for(let index=0;index<6;index++)
+    await create('/infra',{system_id:system,kind:index===5?'database':'vm',name:'QA-WORK-Visible '+index})
+  const rows=(await (await page.request.get(api+'/infra')).json()) as Array<{id:string;system_id:string;name:string}>
+  const locals=rows.filter(row=>row.system_id===system).sort((a,b)=>a.id.localeCompare(b.id))
+  const neighborSystem=await create('/objects',{kind:'system',name:'QA-WORK-Adjacent '+Date.now()})
+  const external=await create('/infra',{system_id:neighborSystem,kind:'vm',name:'QA-WORK-Adjacent component'})
+  await create('/flows',{source_id:locals[0].id,target_id:external,name:'QA-WORK-Adjacent flow'})
+  if(mode==='neighboring systems'){
+    const layout=await page.request.put(api+'/board/layout/'+system,{data:{positions:{[locals[0].id]:{x:1500,y:210}}}})
+    expect(layout.ok(),await layout.text()).toBe(true)
+  }
+  await page.goto('/components?system='+system)
+  await page.getByRole('group',{name:'Представление компонентов'}).getByRole('button',{name:'Схема',exact:true}).click()
+  const viewer=page.locator('.miniArchitecture[data-active-graph="infrastructure"]')
+  const node=(id:string)=>viewer.locator('.react-flow__node[data-id="'+id+'"]')
+  const point=(id:string)=>node(id).evaluate(element=>{
+    const matrix=new DOMMatrix((element as HTMLElement).style.transform)
+    return [matrix.e,matrix.f]
+  })
+  await expect(viewer.locator('.react-flow__node')).toHaveCount(8)
+  if(mode==='neighboring systems')await expect.poll(()=>point(locals[0].id)).toEqual([1500,210])
+  const originals=await Promise.all(locals.map(row=>point(row.id)))
+  if(mode==='name filter'){
+    const matched=locals.at(-1)!
+    const search=page.getByRole('textbox',{name:'Фильтр по названию'})
+    await search.fill(matched.name)
+    await expect(viewer.locator('.react-flow__node')).toHaveCount(1)
+    expect(await point(matched.id)).toEqual(originals.at(-1))
+    await search.clear()
+    await expect(viewer.locator('.react-flow__node')).toHaveCount(8)
+    const database=locals.find(row=>row.name==='QA-WORK-Visible 5')!
+    const kind=page.getByRole('combobox',{name:'Фильтр типа объекта'})
+    await kind.selectOption('database')
+    await expect(viewer.locator('.react-flow__node')).toHaveCount(1)
+    expect(await point(database.id)).toEqual(originals[locals.indexOf(database)])
+    await kind.selectOption('all')
+    await expect(viewer.locator('.react-flow__node')).toHaveCount(8)
+    expect(await Promise.all(locals.map(row=>point(row.id)))).toEqual(originals)
+    return
+  }
+  const adjacent=page.getByRole('checkbox',{name:'Смежные ИС'})
+  await adjacent.check()
+  await expect(node(external)).toBeVisible()
+  await expect(viewer.locator('.react-flow__edge')).toHaveCount(1)
+  expect(await Promise.all(locals.map(row=>point(row.id)))).toEqual(originals)
+  expect((await point(external))[0]).toBeGreaterThan(Math.max(...originals.map(([x])=>x))+245)
+  await adjacent.uncheck()
+  await expect(node(external)).toHaveCount(0)
+  expect(await Promise.all(locals.map(row=>point(row.id)))).toEqual(originals)
+})

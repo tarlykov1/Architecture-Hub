@@ -857,13 +857,16 @@ test('Fit View returns all saved network frames into view even without VMs',asyn
  }
 })
 
-for(const linked of [false,true])test('component overview and editor keep the same automatic coordinates' + (linked?' with flows':' without flows'),async({page})=>{
+for(const width of [1440,768,390,360])test('component overview and editor keep the same card geometry at '+width+'px',async({page})=>{
+  await page.setViewportSize({width,height:900})
+  const linked=width!==1440
   const systemId=await seedSystem(page)
   // No saved positions or network membership. Force several automatic rows.
   const ids:string[]=[]
   for(let index=0;index<6;index++){
     const component=await page.request.post('http://127.0.0.1:8001/api/infra',{data:{
-      system_id:systemId,kind:'vm',name:'QA-WORK-Layout row '+index
+      system_id:systemId,kind:'vm',name:index===5?'QA-WORK-Длинное название компонента для проверки переноса и назначения':'QA-WORK-Layout row '+index,
+      description:index===5?'Длинное назначение компонента. '.repeat(10):''
     }})
     expect(component.status()).toBe(201)
     ids.push((await component.json()).id)
@@ -879,26 +882,34 @@ for(const linked of [false,true])test('component overview and editor keep the sa
   await page.getByRole('group',{name:'Представление компонентов'}).getByRole('button',{name:'Схема',exact:true}).click()
   await page.getByRole('combobox',{name:'Система компонентов'}).selectOption(systemId)
 
-  const positions=async(container:Locator)=>{
+  const geometry=async(container:Locator)=>{
     const nodes=container.locator('.react-flow__node')
     await expect(nodes).toHaveCount(8)
     return nodes.evaluateAll(cards=>Object.fromEntries(cards.map(card=>{
       const element=card as HTMLElement
       const matrix=new DOMMatrix(element.style.transform)
-      return [element.dataset.id,[matrix.e,matrix.f]]
+      return [element.dataset.id,[matrix.e,matrix.f,element.offsetWidth,element.offsetHeight]]
     })))
   }
   const viewer=page.locator('.miniArchitecture[data-active-graph="infrastructure"]')
-  const preview=await positions(viewer)
+  const preview=await geometry(viewer)
   expect(new Set(Object.values(preview).map(point=>point[1])).size).toBeGreaterThan(1)
+  if(width===1440){
+    const passport=viewer.getByRole('button',{name:'Открыть паспорт компонента: QA-WORK-Layout row 0'})
+    await passport.press('Enter')
+    const panel=page.getByRole('dialog',{name:'Карточка компонента QA-WORK-Layout row 0'})
+    await expect(panel).toBeVisible()
+    await panel.getByRole('button',{name:'Закрыть карточку компонента'}).click()
+    expect(await geometry(viewer)).toEqual(preview)
+  }
   await page.getByRole('button',{name:'Редактировать схему'}).click()
   const editor=page.getByRole('region',{name:'Редактор архитектурной схемы'})
   await expect(editor).toHaveAttribute('aria-busy','false')
-  expect(await positions(editor)).toEqual(preview)
+  expect(await geometry(editor)).toEqual(preview)
   await page.getByRole('button',{name:'Завершить редактирование'}).click()
-  expect(await positions(viewer)).toEqual(preview)
+  expect(await geometry(viewer)).toEqual(preview)
   await page.reload()
-  expect(await positions(viewer)).toEqual(preview)
+  expect(await geometry(viewer)).toEqual(preview)
 })
 
 for(const mode of ['name filter','neighboring systems'])test('diagram keeps local component coordinates with '+mode,async({page})=>{

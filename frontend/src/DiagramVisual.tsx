@@ -1,5 +1,5 @@
 import type {CSSProperties,ReactNode} from 'react'
-import {Boxes, Cable, Database, Layers, Network, Server, Shield, SquareTerminal} from 'lucide-react'
+import {Info, Boxes, Cable, Database, Layers, Network, Server, Shield, SquareTerminal} from 'lucide-react'
 import {SystemLogo} from './SystemLogo'
 
 /**
@@ -38,5 +38,19 @@ export function DiagramNodeLabel({name,kind,subtitle,detail,logo,children}:{
     {subtitle&&<small>{subtitle}</small>}
     {detail&&<small className="architectureGraphDetail">{detail}</small>}
     {children}
+  </div>
+}
+
+export function DiagramComponentLabel({name,kind,subtitle,detail,purpose,external,onInspect}:{
+  name:string;kind:string;subtitle:string;detail:string;purpose:string;external?:boolean;onInspect?:()=>void
+}){
+  return <div className="diagramComponentLabel">
+    <DiagramNodeLabel name={name} kind={kind} subtitle={subtitle} detail={detail}>
+      <small className="componentNodePurpose">{purpose}</small>
+      {external&&<small>ВНЕШНЯЯ ИС</small>}
+    </DiagramNodeLabel>
+    {onInspect&&<button type="button" className="componentNodeOpen nodrag nopan" onClick={event=>{
+      event.preventDefault();event.stopPropagation();onInspect()
+    }} aria-label={'Открыть паспорт компонента: '+name} title="Подробнее"><Info size={16} aria-hidden="true"/></button>}
   </div>
 }

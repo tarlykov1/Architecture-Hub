@@ -1,7 +1,8 @@
 import {useEffect,useMemo,useState} from 'react'
 import './decisionExistingChanges.css'
 
-export type ExistingKind='system'|'vm'|'flow'
+export type ExistingKind='system'|'vm'|'flow'|'segment'
+export type DecisionSegment={id:string;name:string;kind:'zone'|'vlan'|'vrf';description:string}
 type System={id:string;name:string;description?:string}
 export type ExistingChange={
   id:string
@@ -23,8 +24,10 @@ const labels:Record<string,string>={
   port:'Порт',data_description:'Состав данных',security:'Защита',
   schedule:'Периодичность',verification:'Достоверность',
 }
+const SEGMENT_TYPES={zone:'Зона',vlan:'VLAN',vrf:'VRF'}
+const SEGMENT_KEYS=['description']
 const SYSTEM_KEYS=['name','description']
-const kindLabels:Record<ExistingKind,string>={system:'ИС',vm:'ВМ',flow:'Поток'}
+const kindLabels:Record<ExistingKind,string>={system:'ИС',vm:'ВМ',flow:'Поток',segment:'Сетевой сегмент'}
 const VM_KEYS=['name','kind','description','environment']
 const FLOW_KEYS=['name','source_id','target_id','protocol','port','data_description','security','schedule','verification']
 
@@ -43,13 +46,14 @@ export function existingSummary(changes:ExistingChange[]){
 }
 
 export function DecisionExistingChanges({
-  systemId,system,items,flows,changes,editable,busy,onSave,onFocus,onDirtyChange,
+  systemId,system,items,flows,segments,changes,editable,busy,onSave,onFocus,onDirtyChange,
   initialTarget,
 }:{
   systemId:string
   system?:System
   items:Vm[]
   flows:Flow[]
+  segments?:DecisionSegment[]
   changes:ExistingChange[]
   editable:boolean
   busy:boolean
@@ -71,17 +75,18 @@ export function DecisionExistingChanges({
   const selectedFlow=localFlows.find(x=>x.id===id)
   const selectedChange=changes.find(c=>c.id===id&&c.kind===kind)
   const selectedSystem=system?.id===systemId?system:undefined
-  const candidates=kind==='system'?(selectedSystem?[selectedSystem]:[]):kind==='vm'?local:localFlows
+  const selectedSegment=segments?.find(x=>x.id===id)
+  const candidates=kind==='system'?(selectedSystem?[selectedSystem]:[]):kind==='vm'?local:kind==='segment'?segments||[]:localFlows
   const registered=kind==='system'&&selectedSystem?.id===id?{name:selectedSystem.name,description:selectedSystem.description||''}:kind==='vm'&&selectedVM?{
     name:selectedVM.name,kind:selectedVM.kind,description:selectedVM.description||'',
     environment:String(selectedVM.details?.environment||''),
-  }:kind==='flow'&&selectedFlow?{
+  }:kind==='segment'&&selectedSegment?{description:selectedSegment.description}:kind==='flow'&&selectedFlow?{
     name:selectedFlow.name,source_id:selectedFlow.source_id,target_id:selectedFlow.target_id,
     protocol:selectedFlow.protocol||'',port:selectedFlow.port||'',
     data_description:selectedFlow.data_description||'',security:selectedFlow.security||'',
     schedule:selectedFlow.schedule||'',verification:selectedFlow.verification||'draft',
   }:{}
-  const keys=kind==='system'?SYSTEM_KEYS:kind==='vm'?VM_KEYS:FLOW_KEYS
+  const keys=kind==='system'?SYSTEM_KEYS:kind==='vm'?VM_KEYS:kind==='segment'?SEGMENT_KEYS:FLOW_KEYS
   const expectedValues={...registered,...(selectedChange?.after||{})}
   const unsaved=editing&&!!id&&(
     action!==(selectedChange?.action||'update')||
@@ -102,9 +107,12 @@ export function DecisionExistingChanges({
     setKind(nextKind);setId(nextId);setError('')
     const entry=changes.find(c=>c.kind===nextKind&&c.id===nextId)
     setAction(entry?.action||'update')
+    const segment=nextKind==='segment'?segments?.find(x=>x.id===nextId):undefined
     const v=nextKind==='vm'?local.find(x=>x.id===nextId):localFlows.find(x=>x.id===nextId)
     if(nextKind==='system'&&selectedSystem?.id===nextId){
       setValues({name:selectedSystem.name,description:selectedSystem.description||'',...(entry?.after||{})})
+    }else if(segment){
+      setValues({description:segment.description,...(entry?.after||{})})
     }else if(nextKind==='vm'&&v){
       const vm=v as Vm
       setValues({...{
@@ -160,12 +168,12 @@ export function DecisionExistingChanges({
     </header>
     <div className="decisionExistingList">
       {changes.map(change=>{
-        const target=change.kind==='system'?selectedSystem:change.kind==='vm'?items.find(i=>i.id===change.id):flows.find(i=>i.id===change.id)
+        const target=change.kind==='system'?selectedSystem:change.kind==='vm'?items.find(i=>i.id===change.id):change.kind==='segment'?segments?.find(i=>i.id===change.id):flows.find(i=>i.id===change.id)
         return <article key={change.kind+':'+change.id} className={'decisionExistingCard '+change.action}>
           <header>
             <span>{change.action==='update'?'Изменится':'Планируется удаление'} · {kindLabels[change.kind]}</span>
             <strong>{change.before.name||target?.name||change.id}</strong>
-            {editable&&<button type="button" disabled={busy} onClick={()=>choose(change.kind,change.id)}>Изменить план</button>}
+            {editable&&<button type="button" disabled={busy||(change.kind==='segment'&&!target)} onClick={()=>choose(change.kind,change.id)}>Изменить план</button>}
           </header>
           <table><thead><tr><th>Поле</th><th>Было</th><th>Планируется</th></tr></thead><tbody>{existingDiff(change).map(diff=><tr key={diff.key}>
             <th scope="row">{diff.label}</th><td>{fieldName(diff.key,diff.before)}</td>
@@ -176,9 +184,9 @@ export function DecisionExistingChanges({
             {change.impacts.map(x=><span key={x}>{x}</span>)}
           </div>}
           <div className="decisionExistingActions">
-            {onFocus&&change.kind!=='system'&&<button type="button" onClick={()=>{
+            {onFocus&&(change.kind==='vm'||change.kind==='flow')&&<button type="button" onClick={()=>{
               if(unsaved&&!window.confirm('Отбросить несохранённые изменения перед переходом на схему?'))return
-              if(change.kind!=='system')onFocus(change.kind,change.id)
+              if(change.kind==='vm'||change.kind==='flow')onFocus(change.kind,change.id)
             }}>На схеме</button>}
             {editable&&<button type="button" disabled={busy} onClick={()=>{
               if(!window.confirm('Убрать запланированное изменение? Действующий объект останется без изменений.'))return
@@ -189,7 +197,7 @@ export function DecisionExistingChanges({
           </div>
         </article>
       })}
-      {!changes.length&&<p className="decisionExistingEmpty">Изменений существующих компонентов и потоков пока нет.</p>}
+      {!changes.length&&<p className="decisionExistingEmpty">Изменений действующих объектов пока нет.</p>}
     </div>
     {editable&&<div className="decisionExistingEditor">
       <h4>Запланировать изменение</h4>
@@ -198,15 +206,16 @@ export function DecisionExistingChanges({
         {selectedSystem&&<option value="system">Информационная система решения</option>}
         <option value="vm">Компонент / ВМ</option>
         <option value="flow">Технический поток</option>
+        {segments&&<option value="segment">Сетевой сегмент</option>}
       </select></label>
       <label>Объект<select aria-label="Действующий объект для изменения" value={id} onChange={e=>choose(kind,e.target.value)}>
         <option value="">Выберите объект</option>
-        {candidates.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
+        {candidates.map(item=><option key={item.id} value={item.id}>{item.name}{kind==='segment'?' · '+SEGMENT_TYPES[(item as DecisionSegment).kind]:''}</option>)}
       </select></label>
       {id&&editing&&<form onSubmit={stage}>
         <label>Действие<select aria-label="Планируемое действие" value={action} onChange={e=>setAction(e.target.value as 'update'|'remove')}>
           <option value="update">Изменить параметры</option>
-          {kind!=='system'&&<option value="remove">Запланировать удаление</option>}
+          {(kind==='vm'||kind==='flow')&&<option value="remove">Запланировать удаление</option>}
         </select></label>
         {action==='update'?<div className="decisionExistingFields">
           {keys.map(key=><label key={key}>{labels[key]}
@@ -217,7 +226,7 @@ export function DecisionExistingChanges({
               onChange={e=>setValues(v=>({...v,[key]:e.target.value}))}>
               {items.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
             </select>:key==='description'||key==='data_description'?<textarea
-              aria-label={'Новое значение: '+labels[key]} value={values[key]||''}
+              maxLength={kind==='segment'?2000:undefined} aria-label={'Новое значение: '+labels[key]} value={values[key]||''}
               onChange={e=>setValues(v=>({...v,[key]:e.target.value}))}/>
             :<input aria-label={'Новое значение: '+labels[key]} value={values[key]||''}
               onChange={e=>setValues(v=>({...v,[key]:e.target.value}))}/>}
@@ -232,7 +241,8 @@ export function DecisionExistingChanges({
           }}>Отмена</button>
         </div>
       </form>}
-      {!id&&<small>Для удаления ВМ сначала запланируйте удаление её подключённых потоков и отсоединение сетевых интерфейсов.</small>}
+      {kind==='segment'&&<small>{segments?.length?'Доступно только описание. Привязки, маршруты и настройки сети не изменятся.':'У компонентов этой ИС нет интерфейсов, привязанных к сегментам.'}</small>}
+      {!id&&kind==='vm'&&<small>Для удаления ВМ сначала запланируйте удаление её подключённых потоков и отсоединение сетевых интерфейсов.</small>}
     </div>}
   </section>
 }

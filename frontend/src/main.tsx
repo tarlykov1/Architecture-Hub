@@ -719,6 +719,10 @@ function App() {
   const [relations, setRelations] = useState<Rel[]>([])
   const [diagrams, setDiagrams] = useState<Diagram[]>([])
   const [diagramId, setDiagramId] = useState('')
+  function rememberDiagram(id:string){
+    setDiagramId(id)
+    try{sessionStorage.setItem('architecture-hub:logical-diagram',id)}catch{/* Optional view preference. */}
+  }
   const [positions, setPositions] = useState<Record<string, { x: number; y: number }>>({})
   const [name, setName] = useState('')
   const [createObjectOpen,setCreateObjectOpen] = useState(false)
@@ -775,8 +779,11 @@ function App() {
     setObjects(o); setRelations(r); setDiagrams(d)
     const [i,f] = await Promise.all([permittedCollection<Infra>('/api/infra'),permittedCollection<Flow>('/api/flows')]); setInfra(i);setFlows(f); const [net,interfaces]=await Promise.all([permittedCollection<Segment>('/api/networks'),permittedCollection<Nic>('/api/network-interfaces')]);setSegments(net);setNics(interfaces);const [cat,proc,links]=await Promise.all([permittedCollection<Category>('/api/business/categories'),permittedCollection<BusinessProcess>('/api/business/processes'),permittedCollection<BusinessLink>('/api/business/system-links')]);setCategories(cat);setProcesses(proc);setBusinessLinks(links)
     if (d.length && !diagramId) {
-      setDiagramId(d[0].id)
-      setPositions(d[0].positions || {})
+      let preferred=''
+      try{preferred=sessionStorage.getItem('architecture-hub:logical-diagram')||''}catch{/* Use the first available diagram. */}
+      const active=d.find(diagram=>diagram.id===preferred)||d[0]
+      setDiagramId(active.id)
+      setPositions(active.positions || {})
     }
   }, [diagramId])
 
@@ -857,7 +864,7 @@ function App() {
         await request('/api/diagrams/' + diagramId, { method: 'PUT', body: JSON.stringify({ name: title, positions }) })
       } else {
         const d = await request<Diagram>('/api/diagrams', { method: 'POST', body: JSON.stringify({ name: title, positions }) })
-        setDiagramId(d.id)
+        rememberDiagram(d.id)
       }
       setDirty(false)
       setDiagrams(await request<Diagram[]>('/api/diagrams'))
@@ -874,7 +881,7 @@ function App() {
       ])
       setObjects(o); setRelations(r); setDiagrams(d)
       const demo = d.find(x => x.id === result.diagram_id)
-      if (demo) { setDiagramId(demo.id); setPositions(demo.positions || {}) }
+      if (demo) { rememberDiagram(demo.id); setPositions(demo.positions || {}) }
       setSelected(''); setDirty(false)
       alert('Демонстрация загружена. Новых систем: ' + result.created_objects + ', новых связей: ' + result.created_relations + '. Данные требуют проверки.')
     } catch(e) { setError(String(e)) }
@@ -1054,14 +1061,14 @@ function App() {
     if (!title?.trim()) return
     try {
       const d = await request<Diagram>('/api/diagrams', { method: 'POST', body: JSON.stringify({ name: title.trim(), positions: {} }) })
-      setDiagrams(ds => [...ds, d]); setDiagramId(d.id); setPositions({}); setDirty(false)
+      setDiagrams(ds => [...ds, d]); rememberDiagram(d.id); setPositions({}); setDirty(false)
     } catch (e) { setError(String(e)) }
   }
 
   function selectDiagram(id: string) {
     if (dirty && !confirm('Несохранённые изменения схемы будут потеряны. Продолжить?')) return
     const d = diagrams.find(x => x.id === id)
-    if (d) { setDiagramId(id); setPositions(d.positions || {}); setDirty(false) }
+    if (d) { rememberDiagram(id); setPositions(d.positions || {}); setDirty(false) }
   }
 
   useEffect(()=>{

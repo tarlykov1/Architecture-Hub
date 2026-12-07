@@ -91,3 +91,70 @@ test('overview and logical maps fit the compact visible grid', async ({page}) =>
   await page.getByLabel('Поиск на карте').fill('QA-WORK-System 11')
   await expectCompact(page,1,1)
 })
+
+// AH-QA-06: browser checks from a new document, with no prior Fit or search.
+for(const width of [1440,768,390,360])for(const count of [1,2,12,40]){
+  test('overview cold start: '+count+' systems at '+width+'px',async({page})=>{
+    const systems=Array.from({length:count},(_,i)=>({
+      id:'cold-system-'+i,name:'QA-WORK-Система '+String(i+1).padStart(2,'0'),kind:'system',status:'active',attributes:{}
+    }))
+    await page.setViewportSize({width,height:900})
+    await page.addInitScript(()=>sessionStorage.setItem('architecture-hub:access-token:session','browser-ci-development-token'))
+    const data:Record<string,unknown>={
+      '/api/objects':systems,
+      '/api/auth/mode':{open_access:false},
+      '/api/auth/me':{role:'admin',auth_kind:'development'},
+      '/api/relations':[], '/api/infra':[], '/api/flows':[], '/api/diagrams':[],
+      '/api/business/categories':[], '/api/business/processes':[], '/api/business/system-links':[]
+    }
+    await page.route('**/api/**',route=>route.fulfill({json:data[new URL(route.request().url()).pathname]??publicDemoResponse(new URL(route.request().url()).pathname)}))
+    await page.goto('/')
+    const graph=page.locator('.homeMapGraph .react-flow')
+    const nodes=graph.locator('.react-flow__node')
+    await expect(nodes).toHaveCount(count)
+    const state=()=>graph.evaluate(element=>{
+      const canvas=element.getBoundingClientRect()
+      const viewport=element.querySelector('.react-flow__viewport')!
+      const scale=new DOMMatrix(getComputedStyle(viewport).transform).a
+      const cards=Array.from(element.querySelectorAll<HTMLElement>('.react-flow__node')).map(node=>{
+        const r=node.getBoundingClientRect(), m=new DOMMatrix(node.style.transform)
+        return {id:node.dataset.id!,x:m.e,y:m.f,left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height}
+      })
+      const xs=cards.flatMap(card=>[card.left,card.right]),ys=cards.flatMap(card=>[card.top,card.bottom])
+      const offsets=(left:number,right:number,top:number,bottom:number)=>
+        Math.max(Math.abs((left+right-canvas.left-canvas.right)/2),Math.abs((top+bottom-canvas.top-canvas.bottom)/2))
+      const inside=(left:number,right:number,top:number,bottom:number)=>
+        left>=canvas.left-1&&right<=canvas.right+1&&top>=canvas.top-1&&bottom<=canvas.bottom+1
+      const first=cards.find(card=>card.id==='cold-system-0')!
+      return {
+        scale,canvasWidth:canvas.width,
+        allInside:inside(Math.min(...xs),Math.max(...xs),Math.min(...ys),Math.max(...ys)),
+        gridCenter:offsets(Math.min(...xs),Math.max(...xs),Math.min(...ys),Math.max(...ys)),
+        anchorCenter:offsets(first.left,first.right,first.top,first.bottom),
+        anchorInside:inside(first.left,first.right,first.top,first.bottom),
+        noOverlap:cards.every((a,i)=>a.width>0&&a.height>0&&cards.slice(i+1).every(b=>
+          a.right<=b.left+1||b.right<=a.left+1||a.bottom<=b.top+1||b.bottom<=a.top+1)),
+        positions:cards.map(({id,x,y})=>({id,x,y})).sort((a,b)=>a.id.localeCompare(b.id))
+      }
+    })
+    const anchored=width<=700&&count>=12
+    async function expectBalanced(focusOnAnchor:boolean){
+      await expect.poll(async()=>{
+        const {positions,...s}=await state()
+        const centered=focusOnAnchor
+          ?s.anchorInside&&s.anchorCenter<4&&s.scale>=0.8
+          :s.allInside&&s.gridCenter<4&&s.scale>0
+        return centered&&s.noOverlap?'ok':JSON.stringify(s)
+      }).toBe('ok')
+    }
+    // Mobile startup deliberately keeps one readable card if Fit would be too small.
+    await expectBalanced(anchored)
+    const initial=await state()
+    expect(initial.positions.map(x=>x.id)).toEqual(systems.map(x=>x.id).sort())
+    if(width<=700){
+      await graph.locator('.react-flow__controls-fitview').click()
+      await expectBalanced(false)
+      expect((await state()).positions).toEqual(initial.positions)
+    }
+  })
+}

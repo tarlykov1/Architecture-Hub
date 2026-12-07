@@ -333,3 +333,88 @@ for(const withHost of [false,true])test('QA-WORK: component opening values are n
   expect(writes).toEqual([])
   expect(await (await request.get(url)).json()).toEqual(before)
 })
+
+test('QA-WORK: dragging a proposed VM cannot silently discard an unsaved flow',async({page,request})=>{
+  const {title,url,vm}=await build(request,'DragDraftGuard',true)
+  await open(page,title)
+  const before=await (await request.get(url)).json() as Decision
+  const writes:string[]=[]
+  page.on('request',r=>{if(r.method()==='PUT')writes.push(r.url())})
+  const node=page.locator(`.decisionCanvas .react-flow__node[data-id="${vm.id}"]`)
+  await expect(node).toHaveClass(/draggable/)
+  const initialTransform=await node.evaluate(el=>(el as HTMLElement).style.transform)
+  await page.getByRole('button',{name:'＋ Поток'}).click()
+  const flowName=page.getByRole('textbox',{name:'Название потока'})
+  await flowName.fill('QA-WORK-Unsubmitted')
+  const drag=async()=>{
+    const box=await node.boundingBox()
+    expect(box).not.toBeNull()
+    const x=box!.x+box!.width/2
+    const y=box!.y+box!.height/2
+    await page.mouse.move(x,y)
+    await page.mouse.down()
+    await page.mouse.move(x+145,y+57,{steps:14})
+    await page.mouse.up()
+  }
+  await decideDiscard(page,drag,false)
+  await expect(flowName).toHaveValue('QA-WORK-Unsubmitted')
+  await expect.poll(()=>node.evaluate(el=>(el as HTMLElement).style.transform)).toBe(initialTransform)
+  expect(writes).toEqual([])
+  expect(await (await request.get(url)).json()).toEqual(before)
+  await decideDiscard(page,drag,true)
+  await expect(flowName).toHaveCount(0)
+  const after=await (await request.get(url)).json() as Decision
+  expect(after.revision).toBe(before.revision+1)
+  expect(after.proposed_vms[0].x).toBeGreaterThan(before.proposed_vms[0].x+20)
+  expect(after.proposed_vms[0].y).toBeGreaterThan(before.proposed_vms[0].y+10)
+  expect(after.proposed_vms[0]).toMatchObject({id:vm.id,name:vm.name})
+  expect(after.proposed_flows).toEqual(before.proposed_flows)
+  expect(writes).toHaveLength(1)
+})
+
+test('QA-WORK: toolbar and keyboard history respect an unrelated unsaved flow',async({page,request})=>{
+  const {title,url,vm}=await build(request,'HistoryDraftGuard',true)
+  await open(page,title)
+  const original=await (await request.get(url)).json() as Decision
+  await page.locator(`.decisionCanvas .react-flow__node[data-id="${vm.id}"]`).click()
+  await page.getByRole('textbox',{name:'Имя проектируемой ВМ'}).fill('QA-WORK-RecordedName')
+  await page.getByRole('button',{name:'Сохранить свойства ВМ'}).click()
+  const undo=page.getByRole('button',{name:'Отменить изменение черновика',exact:true})
+  const redo=page.getByRole('button',{name:'Повторить изменение черновика',exact:true})
+  await expect(undo).toBeEnabled()
+  const before=await (await request.get(url)).json() as Decision
+  const writes:string[]=[]
+  page.on('request',r=>{if(r.method()==='PUT')writes.push(r.url())})
+  const flowName=page.getByRole('textbox',{name:'Название потока'})
+  const openDraft=async()=>{
+    await page.getByRole('button',{name:'＋ Поток'}).click()
+    await flowName.fill('QA-WORK-UnsubmittedHistory')
+  }
+  await openDraft()
+  await decideDiscard(page,()=>undo.click(),false)
+  await expect(flowName).toHaveValue('QA-WORK-UnsubmittedHistory')
+  expect(writes).toEqual([])
+  expect(await (await request.get(url)).json()).toEqual(before)
+  await decideDiscard(page,()=>undo.click(),true)
+  await expect(flowName).toHaveCount(0)
+  await expect(redo).toBeEnabled()
+  const undone=await (await request.get(url)).json() as Decision
+  expect(undone.revision).toBe(before.revision+1)
+  expect(undone.proposed_vms).toEqual(original.proposed_vms)
+  expect(undone.proposed_flows).toEqual(original.proposed_flows)
+
+  await openDraft()
+  await redo.focus()
+  const shortcut=()=>page.keyboard.press('Control+Shift+Z')
+  await decideDiscard(page,shortcut,false)
+  await expect(flowName).toHaveValue('QA-WORK-UnsubmittedHistory')
+  expect(writes).toHaveLength(1)
+  expect(await (await request.get(url)).json()).toEqual(undone)
+  await decideDiscard(page,shortcut,true)
+  await expect(flowName).toHaveCount(0)
+  const redone=await (await request.get(url)).json() as Decision
+  expect(redone.revision).toBe(undone.revision+1)
+  expect(redone.proposed_vms).toEqual(before.proposed_vms)
+  expect(redone.proposed_flows).toEqual(before.proposed_flows)
+  expect(writes).toHaveLength(2)
+})

@@ -360,12 +360,12 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,systemN
     void writeProposal(vms,links)
   }
   function undoProposal(){
-    if(!undoStack.length)return
+    if(!undoStack.length||!canDiscardForm())return
     const snapshot=undoStack[undoStack.length-1]
     void writeProposal(snapshot.vms,snapshot.flows,'undo',snapshot.existing)
   }
   function redoProposal(){
-    if(!redoStack.length)return
+    if(!redoStack.length||!canDiscardForm())return
     const snapshot=redoStack[redoStack.length-1]
     void writeProposal(snapshot.vms,snapshot.flows,'redo',snapshot.existing)
   }
@@ -381,6 +381,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,systemN
     const vm=loaded.proposed_vms.find(item=>item.id===vmId)
     if(!vm)return
     if(Math.abs(vm.x-position.x)<0.5&&Math.abs(vm.y-position.y)<0.5){setDragPositions({});return}
+    if(!canDiscardForm()){setDragPositions({});return}
     await writeProposal(loaded.proposed_vms.map(item=>item.id===vmId?{...item,x:position.x,y:position.y}:item),loaded.proposed_flows)
   }
   function saveProposal() {

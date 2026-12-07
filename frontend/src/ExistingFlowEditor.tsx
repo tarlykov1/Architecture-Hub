@@ -1,4 +1,4 @@
-import {useState, type FormEvent} from 'react'
+import {forwardRef,useImperativeHandle,useState} from 'react'
 import {flowPortError} from './fieldValidation'
 
 /** Technical attributes edited in the flow form. */
@@ -23,21 +23,31 @@ type Props={
  onClose:()=>void
 }
 
-export default function ExistingFlowEditor({original,current,sourceName,targetName,staged,onStage,onUndo,onClose}:Props){
+export type ExistingFlowDraft = {
+ isDirty:()=>boolean
+ stage:()=>boolean
+ discard:()=>void
+}
+const ExistingFlowEditor=forwardRef<ExistingFlowDraft,Props>(function ExistingFlowEditor(
+ {original,current,sourceName,targetName,staged,onStage,onUndo,onClose},ref
+){
  const [values,setValues]=useState<FlowValues>(current)
  const [invalid,setInvalid]=useState('')
  const set=(key:keyof FlowValues,value:string)=>{setValues(v=>({...v,[key]:value}));setInvalid('')}
- const submit=(event:FormEvent<HTMLFormElement>)=>{
-  event.preventDefault()
-  const next={...values,name:values.name.trim()}
-  if(!next.name){setInvalid('Название потока обязательно.');return}
-  if(flowPortError(next.port)){setInvalid(flowPortError(next.port));return}
-  if((Object.keys(next) as Array<keyof FlowValues>).every(k=>next[k]===original[k])){
-   setInvalid('Параметры не изменились.');return
-  }
+ const nextValues=()=>({...values,name:values.name.trim()})
+ const isDirty=()=>{const next=nextValues();return (Object.keys(next) as Array<keyof FlowValues>).some(k=>next[k]!==current[k])}
+ const stage=()=>{
+  const next=nextValues()
+  if(!next.name){setInvalid('Название потока обязательно.');return false}
+  const portError=flowPortError(next.port)
+  if(portError){setInvalid(portError);return false}
+  if(!isDirty()){setInvalid('Параметры не изменились.');return false}
   onStage(next)
+  return true
  }
- return <form className="boardExistingFlowEditor" aria-label="Редактирование существующего потока" onSubmit={submit}>
+ useImperativeHandle(ref,()=>({isDirty,stage,discard:()=>{setValues(current);setInvalid('')}}))
+ return <form className="boardExistingFlowEditor" aria-label="Редактирование существующего потока"
+   data-workspace-draft={isDirty()} onSubmit={event=>{event.preventDefault();stage()}}>
   <div className="boardExistingFlowHeading"><div><strong>Параметры потока</strong><small>{sourceName} → {targetName}</small></div><button type="button" onClick={onClose} aria-label="Закрыть редактирование потока">✕</button></div>
   {staged&&<small className="boardExistingFlowStaged" role="status">Есть несохранённая правка</small>}
   <label>Название потока<input required maxLength={250} value={values.name} onChange={e=>set('name',e.target.value)}/></label>
@@ -56,4 +66,5 @@ export default function ExistingFlowEditor({original,current,sourceName,targetNa
   {invalid&&<p role="alert" className="boardFlowValidation">{invalid}</p>}
   <div className="boardExistingFlowActions"><button type="submit">Добавить изменение в черновик</button>{staged&&<button type="button" onClick={()=>{setValues(original);onUndo()}}>Отменить правку потока</button>}</div>
  </form>
-}
+})
+export default ExistingFlowEditor

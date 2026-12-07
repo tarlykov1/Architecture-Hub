@@ -30,7 +30,7 @@ import UserManagement,{ChangePasswordDialog,roleLabel,type AuthProfile} from './
 import {canAccess,canOpenSection,sectionWriteLayer,type PermissionLayer} from './permissions'
 import CmdbImpact from './CmdbImpact'
 import CmdbRecord from './CmdbRecord'
-import {DiagramNodeLabel,diagramCardStyle} from './DiagramVisual'
+import {DiagramComponentLabel,DiagramNodeLabel,diagramCardStyle} from './DiagramVisual'
 import {SystemLogo,logoFromAttributes,prepareSystemLogo} from './SystemLogo'
 import {SystemSecurityEditor,SystemSecurityMarker,SystemSecuritySummary,readSystemSecurity,pdnLevelLabel,gisClassLabel,type SystemSecurityProfile} from './SystemSecurity'
 import SystemCommercial from './SystemCommercial'
@@ -1294,7 +1294,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   const impacted=impactMode&&focusActive?downstreamImpact(focusedComponent,scopedFlows,scopedIds):new Set<string>()
   const visibleFocus=impactMode?new Set([focusedComponent,...impacted]):adjacent
   const impactPaths=impactMode&&focusActive?impactRoutes(focusedComponent,scopedFlows,scopedIds):[]
-  const drillNodes:Node[] = scopedItems.map((i,n)=>({id:i.id,type:'readonlyFlowNode',position:(savedComponentPoint(i.id)||drillPositions[i.id]||{x:(n%4)*260,y:Math.floor(n/4)*155}),data:{label:<DiagramNodeLabel name={i.name} kind={i.kind} subtitle={objects.find(o=>o.id===i.system_id)?.name||'ИС не указана'} detail={i.kind+' · '+String(i.details.environment||'Среда не задана')}><small className="componentNodePurpose">{i.description?.trim()||String(i.details.purpose||i.details.role||'Назначение не описано')}</small>{externalIds.has(i.id)&&<small>ВНЕШНЯЯ ИС</small>}<button type="button" className="componentNodeOpen nodrag nopan" onClick={e=>{e.preventDefault();e.stopPropagation();setComponentEditing(false);setComponentInspectId(i.id);setComponentInspectTab('passport')}} aria-label={'Открыть паспорт компонента: '+i.name}>Подробнее</button></DiagramNodeLabel>},style:diagramCardStyle({background:i.details.environment==='TEST'?'#fff5e7':viewMode==='security'?'#eaf5f2':'#ffffff',border:i.id===focusedComponent?'2px solid var(--hub-accent)':externalIds.has(i.id)?'2px dashed #c48a4d':'1px solid var(--hub-line)',opacity:focusActive&&!visibleFocus.has(i.id)?0.28:1})}))
+  const drillNodes:Node[] = scopedItems.map((i,n)=>({id:i.id,type:'readonlyFlowNode',position:(savedComponentPoint(i.id)||drillPositions[i.id]||{x:(n%4)*260,y:Math.floor(n/4)*155}),data:{label:<DiagramComponentLabel name={i.name} kind={i.kind} subtitle={objects.find(o=>o.id===i.system_id)?.name||'ИС не указана'} detail={i.kind+' · '+String(i.details.environment||'Среда не задана')} purpose={i.description?.trim()||String(i.details.purpose||i.details.role||'Назначение не описано')} external={externalIds.has(i.id)} onInspect={()=>{setComponentEditing(false);setComponentInspectId(i.id);setComponentInspectTab('passport')}}/>},style:diagramCardStyle({background:i.details.environment==='TEST'?'#fff5e7':viewMode==='security'?'#eaf5f2':'#ffffff',border:i.id===focusedComponent?'1px solid var(--hub-accent)':externalIds.has(i.id)?'2px dashed #c48a4d':'1px solid var(--hub-line)',boxShadow:i.id===focusedComponent?'inset 0 0 0 1px var(--hub-accent)':undefined,opacity:focusActive&&!visibleFocus.has(i.id)?0.28:1})}))
   // Multiple technical flows between the same components share one visual lane.
   // Individual flow records remain available in the component flow inspector.
   const flowAnchorFor=(flow:Flow):FlowPortPair=>{

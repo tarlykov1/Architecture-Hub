@@ -30,7 +30,7 @@ test('All grouped flow records can be chosen directly and one reassigned without
   }
   await picker.selectOption(ids[1])
   await editor.getByRole('combobox',{name:'Получатель выбранного потока'}).selectOption(alternative)
-  const reassign=editor.getByRole('button',{name:'Изменить подключение выбранного потока'})
+  const reassign=editor.getByRole('button',{name:'Добавить изменение в черновик'})
   await expect(reassign).toBeEnabled()
   await reassign.click()
   await expect(editor.getByRole('button',{name:/Черновик: 1 изменений/})).toBeEnabled()
@@ -78,7 +78,7 @@ test('QA-WORK: cancel a right-side reassignment without changing the flow or its
   await editor.getByRole('button',{name:'→ Поток'}).click()
   await editor.getByRole('combobox',{name:'Выбрать поток на схеме'}).selectOption(first)
   await editor.getByRole('combobox',{name:'Получатель выбранного потока'}).selectOption(alternative)
-  await editor.getByRole('button',{name:'Изменить подключение выбранного потока'}).click()
+  await editor.getByRole('button',{name:'Добавить изменение в черновик'}).click()
   await expect(editor.getByRole('button',{name:/Черновик: 1 изменений/})).toBeEnabled()
   await editor.getByRole('button',{name:'Отменить правку потока'}).click()
   await expect(editor.getByRole('button',{name:'Черновик: 0 изменений'})).toBeDisabled()

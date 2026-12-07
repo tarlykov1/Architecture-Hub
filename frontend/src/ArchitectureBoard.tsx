@@ -3,7 +3,8 @@ import {createPortal} from 'react-dom'
 import './board.css'
 import {DiagramComponentLabel, DiagramNodeLabel, diagramCardStyle} from './DiagramVisual'
 import MonitoringPanel from './MonitoringPanel'
-import ExistingFlowEditor, {type FlowValues} from './ExistingFlowEditor'
+import ExistingFlowEditor, {type ExistingFlowDraft,type FlowValues} from './ExistingFlowEditor'
+import {UnsavedFlowDecision} from './UnsavedFlowDecision'
 import {flowPortError} from './fieldValidation'
 import FlowAttributeMap from './FlowAttributeMap'
 import {AutoFit} from './WorkspaceUI'
@@ -95,6 +96,26 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
  const [restoredDraft]=useState<StoredBoardDraft|null>(()=>readBoardDraft(systemId))
  const [tool,setTool]=useState<Tool>('move')
  const [dockCollapsed,setDockCollapsed]=useState(false)
+ const flowDraftRef=useRef<ExistingFlowDraft>(null)
+ const [pendingFlowExit,setPendingFlowExit]=useState<null|(()=>void)>(null)
+ const leaveExistingFlow=(action:()=>void)=>{
+   if(pendingFlowExit)return
+   if(flowDraftRef.current?.isDirty()){setPendingFlowExit(()=>action);return}
+   action()
+ }
+ const closeExistingFlow=()=>leaveExistingFlow(()=>{
+   setSelectedExistingFlowId('');setSelectedEdgeFlowIds([]);setFrom('');setTo('')
+ })
+ useEffect(()=>{
+   const onEscape=(event:KeyboardEvent)=>{
+     if(event.key!=='Escape'||event.defaultPrevented||pendingFlowExit||contextMenu||
+       !flowDraftRef.current||document.querySelector('[aria-modal="true"]'))return
+     event.preventDefault()
+     closeExistingFlow()
+   }
+   document.addEventListener('keydown',onEscape)
+   return()=>document.removeEventListener('keydown',onEscape)
+ })
  const [notes,setNotes]=useState<BoardNote[]>([])
  const persistedNotes=useRef<BoardNote[]>([])
  const [noteText,setNoteText]=useState('')
@@ -678,8 +699,8 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
    }
  },[tool,systemId,selectedExistingFlowId,selectedDraftFlowId,flows,changes,flowAnchors])
  const selectFlowComponent=(id:string)=>{
-   if(selectedFlow){
-     setLayoutMessage('Поток выбран. Перетащите маркер или измените подключение справа.')
+   if(selectedFlow||activeEdgeFlowIds.length){
+     setLayoutMessage(selectedFlow?'Поток выбран. Перетащите маркер или измените подключение справа.':'Выберите поток в правой панели или нажмите «Новый поток».')
      return
    }
    setInspectedId(null);setInspectedNetworkId(null);setFocusDependencies(false)
@@ -709,9 +730,12 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
 
  const inspectedFlows=effectiveFlows.filter(f=>f.source_id===inspectedId||f.target_id===inspectedId)
  const selectCanvasEdge=(source:string,target:string,ids:string[])=>{
-   setInspectedId(null);setInspectedNetworkId(null);setFocusDependencies(false)
-   setTool('flow');setFrom(source);setTo(target);setSelectedEdgeFlowIds(ids)
-   if(ids.length===1)selectFlowInDock(ids[0]);else{setSelectedDraftFlowId('');setSelectedExistingFlowId('');setLayoutMessage('На линии '+ids.length+' отдельных потоков. Выберите конкретный поток справа, чтобы изменить только его подключение.')}
+   if(tool==='flow'&&ids.length===1&&ids[0]===selectedExistingFlowId)return
+   leaveExistingFlow(()=>{
+     setInspectedId(null);setInspectedNetworkId(null);setFocusDependencies(false)
+     setTool('flow');setFrom(source);setTo(target);setSelectedEdgeFlowIds(ids)
+     if(ids.length===1)applyFlowSelection(ids[0]);else{setSelectedDraftFlowId('');setSelectedExistingFlowId('');setLayoutMessage('На линии '+ids.length+' отдельных потоков. Выберите конкретный поток справа, чтобы изменить только его подключение.')}
+   })
  }
  const edges=Array.from(flowGroups.entries()).map(([pair,list])=>{
    const first=list[0]
@@ -855,7 +879,16 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
  const selectedExistingFlow=flows.find(f=>f.id===selectedExistingFlowId)
  const selectedEffectiveFlow=effectiveSavedFlows.find(f=>f.id===selectedExistingFlowId)
  const selectedExistingChange=changes.find(c=>c.action==='update_flow'&&c.id===selectedExistingFlowId)
+ const startNewFlow=()=>{
+   setSelectedDraftFlowId('');setSelectedExistingFlowId('');setSelectedEdgeFlowIds([])
+   setFrom('');setTo('');setDirection('forward');setProtocol('');setPort('');setSecurity('unknown')
+   setPreferredSourceHandle('');setLayoutMessage('');setError('')
+ }
  const selectFlowInDock=(id:string)=>{
+   if(tool==='flow'&&id===selectedExistingFlowId)return
+   leaveExistingFlow(()=>applyFlowSelection(id))
+ }
+ const applyFlowSelection=(id:string)=>{
    setDockCollapsed(false)
    const draft=changes.find(c=>c.action==='create_flow'&&c.id===id)
    const stored=effectiveSavedFlows.find(f=>f.id===id)
@@ -890,9 +923,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
    setPreview(null);setError('');setReviewOpen(hasChanges||remaining.length>0)
    setLayoutMessage(demoMode?'Изменение потока добавлено в локальный черновик.':'Проверьте изменения потока и подтвердите запись в журнал.')
  }
- /** Direct reassignment works for every flow, including crowded or grouped arrows.
-  * The change is staged in the same review/confirmation flow as endpoint dragging. */
- const reassignSelectedFlow=()=>{
+ const reassignDraftFlow=()=>{
    if(!selectedFlow||!from||!to||from===to){
      setError('Выберите разные ВМ-источник и ВМ-получатель.');return
    }
@@ -901,19 +932,13 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
      setError('Источник или получатель отсутствует на открытой схеме.');return
    }
    const draft=changes.find(c=>c.action==='create_flow'&&c.id===selectedFlow.id)
-   if(draft){
-     recordUndo()
-     setChanges(previous=>previous.map(c=>c.action==='create_flow'&&c.id===draft.id?{...c,source_id:from,target_id:to}:c))
-     setPreview(null);setReviewOpen(true)
-   }else{
-     const original=flows.find(f=>f.id===selectedFlow.id)
-     if(!original){setError('Поток не найден в реестре. Обновите схему.');return}
-     stageExistingFlowEdit(original,flowValues(selectedFlow),from,to)
-   }
+   if(!draft)return
+   recordUndo()
+   setChanges(previous=>previous.map(c=>c.action==='create_flow'&&c.id===draft.id?{...c,source_id:from,target_id:to}:c))
+   setPreview(null);setReviewOpen(true)
    setSelectedEdgeFlowIds([selectedFlow.id])
    setFlowAnchors(previous=>({...previous,[selectedFlow.id]:automaticPorts(from,to)}))
-   // Staged reassignment is saved with the flow, not as a geometry-only edit.
-   setLayoutMessage('Новое подключение потока добавлено в черновик. Проверьте и подтвердите изменения через «Сохранить всё».')
+   setLayoutMessage('Новое подключение потока добавлено в черновик.')
    setError('')
  }
  const discardExistingFlowEdit=()=>{
@@ -928,8 +953,8 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
        else delete next[id]
        return next
      })
-     setFrom(selectedExistingFlow.source_id);setTo(selectedExistingFlow.target_id)
    }
+   setFrom(selectedExistingFlow.source_id);setTo(selectedExistingFlow.target_id)
    const remaining=changes.filter(c=>!(c.action==='update_flow'&&c.id===id))
    setChanges(remaining);setPreview(null);setReviewOpen(remaining.length>0)
    setLayoutMessage('Правка потока удалена из черновика.')
@@ -971,6 +996,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
    setDrawing(null);setName('');setTool('move');setReviewOpen(true)
  }
  const handlePaneClick=(event:React.MouseEvent)=>{
+   if(tool==='flow'&&selectedExistingFlow){closeExistingFlow();return}
    if(tool==='vm'){
      addVM(screenToFlowPosition({x:event.clientX,y:event.clientY}))
      return
@@ -1367,15 +1393,8 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
  }
  if(node.id.startsWith('network:')){setInspectedNetworkId(node.id.slice(8));setInspectedId(null);setFocusDependencies(false);return}
  setInspectedNetworkId(null)
- if(tool==='flow'){
-   setInspectedId(null);setFocusDependencies(false)
-   if(selectedFlow){
-     setLayoutMessage('Поток выбран. Перетащите маркер или измените подключение справа.')
-     return
-   }
-   if(!from||to||from===node.id){setFrom(node.id);setTo('');setSelectedDraftFlowId('');setLayoutMessage('Выберите получателя потока.')}
-   else stageDirectedFlow(from,node.id)
- }else if(tool==='move'){openPassport(node.id);setFocusDependencies(false)}
+ if(tool==='flow')selectFlowComponent(node.id)
+ else if(tool==='move'){openPassport(node.id);setFocusDependencies(false)}
 }} onNodeDragStart={(_,node)=>{recordUndo();dragHistoryRecorded.current=true;setDraggingNode(true);if(!node.id.startsWith('note:'))startVisualGroupDrag(node)}} onNodeDrag={(_,node)=>updateVisualGroupDrag(node)} onNodeDragStop={(_,node)=>{if(!node.id.startsWith('note:')){finishVisualDrop(node);moveNode(node)}else{setLayoutDirty(true);dragHistoryRecorded.current=false}setDraggingNode(false)} } onPaneClick={handlePaneClick} minZoom={0.08} fitViewOptions={{padding:0.2,maxZoom:nodes.length<=2?0.75:0.9}}><AutoFit layoutKey={systemId+':'+items.length+':'+flows.length} maxFitZoom={nodes.length<=2?0.75:0.9} focusIds={selectedFlowEndpoints} suspended={drawingConnection||draggingNode||(!selectedFlowEndpoints.length&&(tool!=='move'||canvasInteracted))} settleDelayMs={0}/><Background gap={20}/><Controls showInteractive={false}/></ReactFlow>
      {flowGhost&&<svg className="boardFlowGesturePreview" aria-hidden="true" width="100%" height="100%">
        <defs><marker id="board-flow-ghost-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#176bc1"/></marker></defs>
@@ -1397,7 +1416,11 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
        {key:'note',title:'Заметка',caption:'Заметка',icon:StickyNote,help:'Напишите текст справа и нажмите на свободное место холста'},
      ] as const).map(({key,title,caption,icon:Icon,help})=>
         <button type="button" key={key} title={caption+' – '+help} aria-label={title} data-tool={key} aria-pressed={tool===key}
-          onClick={()=>{setDockCollapsed(false);setTool(key);setInspectedId(null);setInspectedNetworkId(null);setFocusDependencies(false);setDrawing(null);setError('');setLayoutMessage('');setReviewOpen(false);cancelNetworkDrag()}}>
+          onClick={()=>{
+            const activate=()=>{setDockCollapsed(false);setTool(key);setInspectedId(null);setInspectedNetworkId(null);setFocusDependencies(false);setDrawing(null);setError('');setLayoutMessage('');setReviewOpen(false);cancelNetworkDrag()}
+            if(key===tool)activate()
+            else leaveExistingFlow(activate)
+          }}>
           <Icon size={19} strokeWidth={1.8} aria-hidden="true"/><span className="boardToolCaption" aria-hidden="true">{caption}</span>
         </button>)}
      <span className="boardToolsSeparator" aria-hidden="true"/>
@@ -1413,7 +1436,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
      {changes.length>0&&<div className="boardPendingBanner" role="status"><strong>Не сохранено: {changes.filter(c=>c.action==='create_vm').length} ВМ · {changes.filter(c=>c.action==='create_network').length} сетей · {changes.filter(c=>c.action!=='create_vm'&&c.action!=='create_network').length} других</strong><button type="button" onClick={()=>{setDockCollapsed(false);setTool('move');setReviewOpen(true);setError('')}}>Проверить</button></div>}
      {(tool!=='move'||inspectedVM||inspectedNetwork||selectedNoteId||reviewOpen)&&<aside className="boardDock" role="complementary" aria-label="Свойства и изменения схемы">
        <button type="button" className="boardDockToggle" title={dockCollapsed?"Развернуть свойства":"Свернуть свойства"} aria-label={dockCollapsed?"Развернуть панель свойств":"Свернуть панель свойств"} aria-expanded={!dockCollapsed} onClick={()=>setDockCollapsed(v=>!v)}>{dockCollapsed?"‹":"›"}</button>
-       {tool!=='move'&&<div className="boardPropertiesHeader"><div><h3>{tool==='vm'?'Виртуальная машина':tool==='flow'?'Поток данных':tool==='note'?'Заметка':'Сеть / контейнер'}</h3></div><button type="button" aria-label="Закрыть настройки инструмента" onClick={()=>{setTool('move');setDrawing(null);setError('');setLayoutMessage('');setReviewOpen(false);cancelNetworkDrag()}}>Закрыть ×</button></div>}
+       {tool!=='move'&&<div className="boardPropertiesHeader"><div><h3>{tool==='vm'?'Виртуальная машина':tool==='flow'?(selectedFlow?'Выбранный поток':activeEdgeFlowIds.length?'Выбор потока':'Новый поток'):tool==='note'?'Заметка':'Сеть / контейнер'}</h3></div><button type="button" aria-label="Закрыть настройки инструмента" onClick={()=>leaveExistingFlow(()=>{setTool('move');setDrawing(null);setError('');setLayoutMessage('');setReviewOpen(false);cancelNetworkDrag()})}>Закрыть ×</button></div>}
           {tool==='note'&&<div className="boardToolFields"><label>Текст заметки<textarea aria-label="Текст новой заметки" value={noteText} onChange={e=>setNoteText(e.target.value)} maxLength={2000}/></label><button type="button" disabled={!noteText.trim()} onClick={()=>{recordUndo();const id=makeId();setNotes(previous=>[...previous,{id,x:90+notes.length*25,y:90+notes.length*25,text:noteText.trim()}]);setSelectedNoteId(id);setLayoutDirty(true);setTool('move')}}>Добавить заметку</button></div>}
           {tool==='vm'&&<div className="boardToolFields"><label>Имя ВМ <input value={name} onChange={e=>setName(e.target.value)} placeholder="Новая ВМ"/></label><button onClick={()=>addVM()}>Разместить на схеме</button></div>}
    {tool==='network'&&<div className="boardToolFields"><label>Название сети * <input ref={networkNameInput} required aria-required="true" aria-invalid={!name.trim()} value={name} onChange={e=>{setName(e.target.value);if(e.target.value.trim())setError('')}} placeholder="Название VRF / VLAN / зоны"/></label>{!name.trim()&&<p className="boardRequiredHint" role="alert">Укажите название</p>}<label>Тип <select value={kind} onChange={e=>setKind(e.target.value as typeof kind)}><option value="zone">Зона</option><option value="vlan">VLAN</option><option value="vrf">VRF</option></select></label><small className="boardToolHelp" title="Нажмите на холст или протяните границу контейнера">{drawing?'Рисование контейнера…':'Нажмите или протяните на схеме'}</small></div>}
@@ -1421,7 +1444,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
      <label>Поток на текущем холсте
        <select aria-label="Выбрать поток на схеме" value={selectedFlowId} onChange={event=>{
          if(event.target.value)selectFlowInDock(event.target.value)
-         else{setSelectedExistingFlowId('');setSelectedDraftFlowId('');setSelectedEdgeFlowIds([]);setFrom('');setTo('')}
+         else leaveExistingFlow(startNewFlow)
        }}>
          <option value="">Выберите поток для редактирования ({selectableFlows.length})</option>
          {selectableFlows.slice().sort((a,b)=>a.name.localeCompare(b.name,'ru')).map(flow=><option key={flow.id} value={flow.id}>
@@ -1430,7 +1453,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
        </select>
      </label>
      {outOfScopeFlowCount>0&&<small className="boardFlowScopeHint" title="Чтобы увидеть потоки других ИС, выберите нужную систему сверху">Вне схемы: {outOfScopeFlowCount}</small>}
-     {selectedFlow&&<div className="boardFlowReassign" role="group" aria-label="Переподключить выбранный поток">
+     {selectedFlow&&selectedDraftFlow&&<div className="boardFlowReassign" role="group" aria-label="Переподключить выбранный поток">
        <strong>Переподключить: {selectedFlow.name||'Поток без названия'}</strong>
 
        <label>Источник выбранного потока
@@ -1444,10 +1467,12 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
          </select>
        </label>
        <button type="button" disabled={!from||!to||from===to||(from===selectedFlow.source_id&&to===selectedFlow.target_id)}
-         onClick={reassignSelectedFlow}>Изменить подключение выбранного потока</button>
+         onClick={reassignDraftFlow}>Изменить подключение выбранного потока</button>
      </div>}
    </section>}
-   {tool==='flow'&&!selectedExistingFlow&&<div className="boardToolFields"><small className="boardToolHelp" title="Создайте поток двумя кликами по ВМ или протяните линию между точками подключения. Для изменения потока перетащите его маркер.">Источник → получатель</small><label>Откуда <select aria-label="Откуда" value={from} onChange={e=>setFrom(e.target.value)}><option value="">Выберите</option>{allVMs.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></label><label>Куда <select aria-label="Куда" value={to} onChange={e=>setTo(e.target.value)}><option value="">Выберите</option>{allVMs.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></label><label>Направление (при выборе вручную) <select value={direction} onChange={e=>setDirection(e.target.value as typeof direction)}><option value="forward">→</option><option value="reverse">←</option><option value="both">↔ (два потока)</option></select></label><label>Протокол <input value={protocol} onChange={e=>setProtocol(e.target.value)}/></label><label>Порт <input value={port} onChange={e=>setPort(e.target.value)}/></label><label>Защита <input value={security} onChange={e=>setSecurity(e.target.value)}/></label><button onClick={()=>{addFlow()}}>Добавить поток по выбранным компонентам</button>{selectedDraftFlow&&<section className="boardFlowDraftEditor" aria-label="Параметры нарисованного потока"><h4>Нарисованный поток · черновик</h4><p>{allVMs.find(v=>v.id===selectedDraftFlow.source_id)?.name||'Источник'} → {allVMs.find(v=>v.id===selectedDraftFlow.target_id)?.name||'Получатель'}</p><label>Название <input value={selectedDraftFlow.name||''} onChange={e=>updateSelectedDraftFlow({name:e.target.value})}/></label><label>Протокол <input value={selectedDraftFlow.protocol||''} onChange={e=>updateSelectedDraftFlow({protocol:e.target.value})}/></label><label>Порт <input value={selectedDraftFlow.port||''} onChange={e=>updateSelectedDraftFlow({port:e.target.value})} placeholder="Необязательно"/></label><label>Защита <input value={selectedDraftFlow.security||''} onChange={e=>updateSelectedDraftFlow({security:e.target.value})}/></label><button type="button" onClick={()=>{setChanges(p=>p.filter(c=>c.id!==selectedDraftFlowId));setFlowAnchors(p=>{const copy={...p};delete copy[selectedDraftFlowId];return copy});setSelectedDraftFlowId('');setPreview(null)}}>Удалить стрелку из черновика</button></section>}</div>}
+   {tool==='flow'&&!selectedFlow&&!activeEdgeFlowIds.length&&<div className="boardToolFields"><small className="boardToolHelp" title="Создайте поток двумя кликами по ВМ или протяните линию между точками подключения. Для изменения потока перетащите его маркер.">Источник → получатель</small><label>Откуда <select aria-label="Откуда" value={from} onChange={e=>setFrom(e.target.value)}><option value="">Выберите</option>{allVMs.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></label><label>Куда <select aria-label="Куда" value={to} onChange={e=>setTo(e.target.value)}><option value="">Выберите</option>{allVMs.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></label><label>Направление (при выборе вручную) <select value={direction} onChange={e=>setDirection(e.target.value as typeof direction)}><option value="forward">→</option><option value="reverse">←</option><option value="both">↔ (два потока)</option></select></label><label>Протокол <input value={protocol} onChange={e=>setProtocol(e.target.value)}/></label><label>Порт <input value={port} onChange={e=>setPort(e.target.value)}/></label><label>Защита <input value={security} onChange={e=>setSecurity(e.target.value)}/></label><button onClick={()=>{addFlow()}}>Добавить поток по выбранным компонентам</button></div>}
+   {tool==='flow'&&selectedDraftFlow&&<section className="boardToolFields boardFlowDraftEditor" aria-label="Параметры нарисованного потока"><h4>Нарисованный поток · черновик</h4><p>{allVMs.find(v=>v.id===selectedDraftFlow.source_id)?.name||'Источник'} → {allVMs.find(v=>v.id===selectedDraftFlow.target_id)?.name||'Получатель'}</p><label>Название <input value={selectedDraftFlow.name||''} onChange={e=>updateSelectedDraftFlow({name:e.target.value})}/></label><label>Протокол <input value={selectedDraftFlow.protocol||''} onChange={e=>updateSelectedDraftFlow({protocol:e.target.value})}/></label><label>Порт <input value={selectedDraftFlow.port||''} onChange={e=>updateSelectedDraftFlow({port:e.target.value})} placeholder="Необязательно"/></label><label>Защита <input value={selectedDraftFlow.security||''} onChange={e=>updateSelectedDraftFlow({security:e.target.value})}/></label><button type="button" onClick={()=>{setChanges(p=>p.filter(c=>c.id!==selectedDraftFlowId));setFlowAnchors(p=>{const copy={...p};delete copy[selectedDraftFlowId];return copy});setSelectedDraftFlowId('');setPreview(null)}}>Удалить стрелку из черновика</button><button type="button" onClick={startNewFlow}>Новый поток</button></section>}
+   {tool==='flow'&&!selectedFlow&&activeEdgeFlowIds.length>0&&<button type="button" onClick={startNewFlow}>Новый поток</button>}
    {tool==='flow'&&activeEdgeFlowIds.length>0&&<section className="boardFlowEdgeList" aria-label="Потоки выбранной стрелки">
      <h4>Связи на стрелке ({activeEdgeFlowIds.length})</h4>
      {activeEdgeFlowIds.length>1&&!selectedFlow&&<small className="boardToolHelp">Выберите нужную связь</small>}
@@ -1459,12 +1484,18 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
        </button>
      })}
    </section>}
-   {tool==='flow'&&selectedExistingFlow&&selectedEffectiveFlow&&<ExistingFlowEditor key={'flow-editor:'+selectedExistingFlow.id} original={flowValues(selectedExistingFlow)} current={flowValues(selectedEffectiveFlow)}
-     sourceName={allVMs.find(v=>v.id===selectedEffectiveFlow.source_id)?.name||selectedEffectiveFlow.source_id}
-     targetName={allVMs.find(v=>v.id===selectedEffectiveFlow.target_id)?.name||selectedEffectiveFlow.target_id}
+   {tool==='flow'&&selectedExistingFlow&&selectedEffectiveFlow&&<ExistingFlowEditor ref={flowDraftRef} key={'flow-editor:'+selectedExistingFlow.id} original={flowValues(selectedExistingFlow)} current={flowValues(selectedEffectiveFlow)}
+     sourceId={from} targetId={to} currentSourceId={selectedEffectiveFlow.source_id} currentTargetId={selectedEffectiveFlow.target_id}
+     endpointOptions={allVMs}
+     onSourceChange={setFrom} onTargetChange={setTo}
      staged={Boolean(selectedExistingChange)}
-     onStage={values=>stageExistingFlowEdit(selectedExistingFlow,values,selectedEffectiveFlow.source_id,selectedEffectiveFlow.target_id)} onUndo={discardExistingFlowEdit}
-     onClose={()=>{setSelectedExistingFlowId('');setSelectedEdgeFlowIds([])}}/>}
+     onStage={(values,sourceId,targetId)=>{
+       stageExistingFlowEdit(selectedExistingFlow,values,sourceId,targetId)
+       if(sourceId!==selectedEffectiveFlow.source_id||targetId!==selectedEffectiveFlow.target_id){
+         setFlowAnchors(previous=>({...previous,[selectedExistingFlow.id]:automaticPorts(sourceId,targetId)}))
+       }
+     }} onUndo={discardExistingFlowEdit}
+     onClose={closeExistingFlow}/>}
    {tool==='flow'&&selectedExistingFlow&&
      <FlowAttributeMap key={'flow-data-map:'+selectedExistingFlow.id} flowId={selectedExistingFlow.id} request={request}/>}
    {selectedNoteId&&tool==='move'&&notes.some(n=>n.id===selectedNoteId)&&<div className="boardToolFields" aria-label="Редактирование заметки"><h3>Заметка</h3><textarea aria-label="Текст выбранной заметки" onFocus={recordUndo} maxLength={2000} value={notes.find(n=>n.id===selectedNoteId)?.text||''} onChange={e=>{setNotes(previous=>previous.map(note=>note.id===selectedNoteId?{...note,text:e.target.value}:note));setLayoutDirty(true)}}/><button type="button" onClick={()=>setSelectedNoteId('')}>Закрыть заметку</button></div>}
@@ -1537,6 +1568,10 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
        </div>
      </div>
    </div>}
+   {pendingFlowExit&&<UnsavedFlowDecision canSave={!busy&&!layoutBusy} saveLabel="Сохранить в черновик"
+     onContinue={()=>setPendingFlowExit(null)}
+     onDiscard={()=>{flowDraftRef.current?.discard();setPendingFlowExit(null);pendingFlowExit()}}
+     onSave={()=>{setPendingFlowExit(null);if(flowDraftRef.current?.stage())pendingFlowExit()}}/>}
    {showHistory&&<div className="boardConfirm" role="dialog" aria-modal="true" aria-label="Журнал изменений архитектуры"><div className="boardConfirmInner"><h3>Журнал изменений схемы</h3><div className="boardHistoryScope" role="group" aria-label="Область истории"><button type="button" aria-pressed={!showAllHistory} onClick={()=>{setShowAllHistory(false);void openHistory(false)}}>Текущая ИС</button><button type="button" aria-pressed={showAllHistory} onClick={()=>{setShowAllHistory(true);void openHistory(true)}}>Весь журнал</button></div><ol>{history.map(entry=><li key={entry.id}><strong>{new Date(entry.timestamp).toLocaleString('ru-RU')}</strong> – {entry.reason} · {entry.changes.length} операций<details><summary>Посмотреть состав</summary><pre>{JSON.stringify(entry.changes,null,2)}</pre></details></li>)}</ol>{!history.length&&<p>{showAllHistory?'Записей пока нет.':'По этой ИС изменений пока нет.'}</p>}<button type="button" onClick={()=>{setShowHistory(false);setTool('move');setReviewOpen(changes.length>0)}}>Вернуться к редактированию</button></div></div>}
    {preview&&<div className="boardConfirm" role="dialog" aria-modal="true" aria-label="Подтверждение изменений архитектуры"><div className="boardConfirmInner"><h3>Подтверждение изменений</h3><p>Причина: {reason}. Будет сохранено {preview.count} операций. Для существующих интерфейсов сверяется прежняя сеть.</p><ol>{preview.changes.map((change,i)=>{
       const original=changes.find(item=>item.id===change.id)

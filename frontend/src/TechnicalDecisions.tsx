@@ -235,6 +235,20 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,systemN
   const flowFormDirty=tool==='flow'&&(editingFlow?JSON.stringify({...emptyFlow,...editingFlow})!==JSON.stringify({...emptyFlow,...draft}):Boolean(draft.name||draft.source_id||draft.target_id||draft.protocol||draft.port||draft.data_description||draft.security||draft.schedule))
   const newVMFormDirty=tool==='vm'&&Boolean(name.trim()||newVM.parent_id||newVM.kind!=='vm'||newVM.description.trim()||newVM.environment.trim())
   const hasUnsavedForm=vmFormDirty||flowFormDirty||newVMFormDirty||existingFormDirty
+  function canDiscardForm(){
+    return !busy&&(!hasUnsavedForm||window.confirm('Отбросить несохранённые изменения?'))
+  }
+  function clearSelection(){
+    setTool(null);setSelectedVMId('');setViewFlowId('')
+  }
+  function selectTool(){
+    if(!canDiscardForm())return
+    setMenu(null);clearSelection()
+  }
+  function planExistingChange(kind:'vm'|'flow',id:string){
+    if(!canDiscardForm())return
+    clearSelection();setChangeFocus({kind,id});setTab('changes');setMenu(null)
+  }
   function exitEditor(){
     if(hasUnsavedForm&&!window.confirm('Есть несохранённые изменения. Закрыть без сохранения?'))return
     close()
@@ -403,7 +417,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,systemN
         onEdgeClick={(_,edge)=>{const f=lines.find(f=>f.id===edge.id);if(f)inspectFlow(f)}}
         isValidConnection={c=>c.source!==c.target} fitView><AutoFit layoutKey={id} settleDelayMs={0} suspended={drawing}/><Background gap={20}/><Controls showInteractive={false}/></ReactFlow>:<p>В этой системе пока нет компонентов.</p>}
         {editable&&<div role="toolbar" aria-label="Инструменты решения" className="decisionTools">
-          <button type="button" disabled={busy} title="Выбрать объект" aria-label="Выбрать объект" onClick={()=>{setMenu(null);setTool(null);setSelectedVMId('');setViewFlowId('')}}><MousePointer2 size={16}/> Выбрать</button>
+          <button type="button" disabled={busy} title="Выбрать объект" aria-label="Выбрать объект" onClick={selectTool}><MousePointer2 size={16}/> Выбрать</button>
           <button type="button" disabled={busy} onClick={()=>{
             if(hasUnsavedForm&&!window.confirm('Отбросить несохранённые изменения?'))return
             setSelectedVMId('');setViewFlowId('');setTool('vm');setTab('items');setName('');setNewVM(blankVM())
@@ -421,10 +435,10 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,systemN
           }}>{menu.kind==='vm'?'Открыть карточку':'Открыть поток'}</button>
           {editable&&menu.kind==='vm'&&proposedVmIds.has(menu.id)&&<button type="button" role="menuitem" onClick={()=>deleteProposedVM(menu.id)}>Удалить проектируемую ВМ</button>}
           {editable&&menu.kind==='vm'&&!proposedVmIds.has(menu.id)&&localIds.has(menu.id)&&<button type="button" role="menuitem" onClick={()=>{
-            setChangeFocus({kind:'vm',id:menu.id});setTab('changes');setTool(null);setMenu(null)
+            planExistingChange('vm',menu.id)
           }}>Запланировать изменение ВМ</button>}
           {editable&&menu.kind==='flow'&&!proposedIds.has(menu.id)&&baseFlows.some(f=>f.id===menu.id)&&<button type="button" role="menuitem" onClick={()=>{
-            setChangeFocus({kind:'flow',id:menu.id});setTab('changes');setTool(null);setMenu(null)
+            planExistingChange('flow',menu.id)
           }}>Запланировать изменение потока</button>}
           {editable&&menu.kind==='flow'&&proposedIds.has(menu.id)&&<button type="button" role="menuitem" onClick={()=>{
             if(window.confirm('Удалить проектируемый поток?'))persist(row.proposed_vms,row.proposed_flows.filter(flow=>flow.id!==menu.id))
@@ -438,8 +452,8 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,systemN
       <DrawerHeader context="Техническое решение" title={row.title} busy={busy} onClose={exitEditor} closeLabel="Закрыть решение"/>
       <small>Версия {row.revision} · Автор: {row.author_name||row.author}</small>
       <nav aria-label="Сведения о решении">{(['items','changes','review'] as const).map(t=><button key={t} aria-pressed={tab===t} onClick={()=>{
-          if(hasUnsavedForm&&!window.confirm('Отбросить несохранённые изменения?'))return
-          setTab(t);setTool(null);setSelectedVMId('');setViewFlowId('')
+          if(!canDiscardForm())return
+          setTab(t);clearSelection()
         }}>{t==='items'?'Состав':t==='changes'?'Изменения':'Согласование'}</button>)}</nav>
       {row.base_changed&&<p role="status">Исходная архитектура изменилась после отправки на согласование. Для подписи требуется пересогласование обновлённой версии.</p>}
       {tab==='items'?<>

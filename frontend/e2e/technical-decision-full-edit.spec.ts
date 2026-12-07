@@ -1,5 +1,5 @@
 import {readFile} from 'node:fs/promises'
-import {test,expect, type Page, type APIRequestContext} from '@playwright/test'
+import {test,expect, type Page, type APIRequestContext, type Dialog} from '@playwright/test'
 
 const api='http://127.0.0.1:8001/api'
 type Vm={id:string;system_id:string;kind:string;name:string;x:number;y:number;description?:string;environment?:string}
@@ -195,4 +195,86 @@ test('mixed VM placement persists in a proposal and rejects a missing host atomi
     expect(change.status(),await change.text()).toBe(expected)
   }
   expect((await (await request.get(api+'/infra')).json()).some((item:Vm)=>item.id===queue.id)).toBeFalsy()
+})
+
+test('QA-WORK: select tool asks before discarding a new flow form',async({page,request})=>{
+  const {title,url}=await build(request,'SelectDraftGuard')
+  await open(page,title)
+  const before=await (await request.get(url)).json() as Decision
+  const writes:string[]=[]
+  page.on('request',r=>{if(r.method()==='PUT')writes.push(r.url())})
+  const toolbar=page.getByRole('toolbar',{name:'Инструменты решения'})
+  await toolbar.getByRole('button',{name:'＋ Поток'}).click()
+  const name=page.getByRole('textbox',{name:'Название потока'})
+  await name.fill('QA-WORK-UnsavedFlow')
+  const select=toolbar.getByRole('button',{name:'Выбрать объект',exact:true})
+  await decideDiscard(page,()=>select.click(),false)
+  await expect(name).toHaveValue('QA-WORK-UnsavedFlow')
+  expect(((await (await request.get(url)).json()) as Decision).revision).toBe(before.revision)
+  await decideDiscard(page,()=>select.click(),true)
+  await expect(name).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'Состав',exact:true})).toHaveAttribute('aria-pressed','true')
+  expect(((await (await request.get(url)).json()) as Decision).revision).toBe(before.revision)
+  expect(writes).toEqual([])
+})
+
+async function decideDiscard(page:Page,action:()=>Promise<void>,accept:boolean){
+  const messages:string[]=[]
+  const handle=async(dialog:Dialog)=>{
+    messages.push(dialog.message())
+    await (accept?dialog.accept():dialog.dismiss())
+  }
+  page.on('dialog',handle)
+  try{await action()}finally{page.off('dialog',handle)}
+  expect(messages).toEqual(['Отбросить несохранённые изменения?'])
+}
+
+for(const target of ['vm','flow'] as const)test('QA-WORK: context plan for '+target+' asks before discarding VM properties',async({page,request})=>{
+  const {title,url,vm,liveId}=await build(request,'ContextDraftGuard-'+target,true)
+  const before=await (await request.get(url)).json() as Decision
+  let baselineFlow=''
+  if(target==='flow'){
+    const record=await (await request.get(api+'/infra')).json() as Vm[]
+    const system_id=record.find(item=>item.id===liveId)!.system_id
+    const extra=await request.post(api+'/infra',{data:{kind:'vm',name:'QA-WORK-ExistingPeer',system_id}})
+    expect(extra.status()).toBe(201)
+    const flow=await request.post(api+'/flows',{data:{
+      name:'QA-WORK-BaselineFlow',source_id:liveId,target_id:(await extra.json()).id,protocol:'HTTPS',port:'443',
+    }})
+    expect(flow.status(),await flow.text()).toBe(201)
+    baselineFlow=(await flow.json()).id
+  }
+  await open(page,title)
+  const writes:string[]=[]
+  page.on('request',r=>{if(r.method()==='PUT')writes.push(r.url())})
+  const node=(id:string)=>page.locator(`.decisionCanvas .react-flow__node[data-id="${id}"]`)
+  await node(vm.id).click()
+  const form=page.getByRole('region',{name:'Паспорт выбранной ВМ'})
+  await form.getByRole('textbox',{name:'Имя проектируемой ВМ'}).fill('QA-WORK-UnsavedVM')
+  const openMenu=async()=>{
+    if(target==='vm'){await node(liveId).click({button:'right'});return}
+    const edge=page.locator(`.decisionCanvas .react-flow__edge[data-id="${baselineFlow}"] .react-flow__edge-path`)
+    await expect(edge).toBeAttached()
+    const point=await edge.evaluate((element:SVGPathElement)=>{
+      const p=element.getPointAtLength(element.getTotalLength()/2)
+      const v=p.matrixTransform(element.getScreenCTM()!)
+      return {x:v.x,y:v.y}
+    })
+    await page.mouse.click(point.x,point.y,{button:'right'})
+  }
+  const menu=page.getByRole('menu',{name:'Действия с объектом'})
+  const plan=menu.getByRole('menuitem',{name:target==='vm'?'Запланировать изменение ВМ':'Запланировать изменение потока'})
+  await openMenu()
+  await decideDiscard(page,()=>plan.click(),false)
+  await expect(form).toBeVisible()
+  await expect(form.getByRole('textbox',{name:'Имя проектируемой ВМ'})).toHaveValue('QA-WORK-UnsavedVM')
+  expect(((await (await request.get(url)).json()) as Decision).revision).toBe(before.revision)
+  await expect(plan).toBeVisible()
+  await decideDiscard(page,()=>plan.click(),true)
+  await expect(menu).toHaveCount(0)
+  await expect(form).toHaveCount(0)
+  await expect(page.getByRole('region',{name:'Изменения технического решения'})).toBeVisible()
+  await expect(page.getByRole('combobox',{name:'Действующий объект для изменения'})).toHaveValue(target==='vm'?liveId:baselineFlow)
+  expect(((await (await request.get(url)).json()) as Decision).revision).toBe(before.revision)
+  expect(writes).toEqual([])
 })

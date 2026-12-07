@@ -278,3 +278,58 @@ for(const target of ['vm','flow'] as const)test('QA-WORK: context plan for '+tar
   expect(((await (await request.get(url)).json()) as Decision).revision).toBe(before.revision)
   expect(writes).toEqual([])
 })
+
+test('QA-WORK: verification alone is an unsaved change in a new flow',async({page,request})=>{
+  const {title,url}=await build(request,'VerificationOnly')
+  await open(page,title)
+  const before=await (await request.get(url)).json() as Decision
+  const writes:string[]=[]
+  page.on('request',r=>{if(r.method()==='PUT')writes.push(r.url())})
+  const toolbar=page.getByRole('toolbar',{name:'Инструменты решения'})
+  const select=toolbar.getByRole('button',{name:'Выбрать объект',exact:true})
+  const verification=page.getByRole('combobox',{name:'Достоверность проектируемого потока'})
+  await toolbar.getByRole('button',{name:'＋ Поток'}).click()
+  await expect(verification).toHaveValue('draft')
+  await verification.selectOption('assumed')
+  await decideDiscard(page,()=>select.click(),false)
+  await expect(verification).toHaveValue('assumed')
+  await decideDiscard(page,()=>select.click(),true)
+  await expect(verification).toHaveCount(0)
+  expect(writes).toEqual([])
+  expect(await (await request.get(url)).json()).toEqual(before)
+})
+
+for(const withHost of [false,true])test('QA-WORK: component opening values are not edits, selected host '+withHost,async({page,request})=>{
+  const {title,url,liveId,vm}=await build(request,'ComponentDefaults-'+withHost)
+  await open(page,title)
+  const before=await (await request.get(url)).json() as Decision
+  const writes:string[]=[]
+  page.on('request',r=>{if(r.method()==='PUT')writes.push(r.url())})
+  const openComponent=async()=>{
+    if(withHost)await page.locator(`.decisionCanvas .react-flow__node[data-id="${liveId}"]`).click()
+    await page.getByRole('button',{name:'Компонент',exact:true}).click()
+    await expect(page.getByRole('combobox',{name:'Тип новой ВМ'})).toHaveValue('application')
+  }
+  const select=page.getByRole('button',{name:'Выбрать объект',exact:true})
+  const placement=page.getByRole('combobox',{name:'Размещение',exact:true})
+  const noDiscard=async()=>{
+    const messages:string[]=[]
+    const handle=async(dialog:Dialog)=>{messages.push(dialog.message());await dialog.dismiss()}
+    page.on('dialog',handle)
+    try{await select.click()}finally{page.off('dialog',handle)}
+    expect(messages).toEqual([])
+    await expect(placement).toHaveCount(0)
+  }
+  const openingParent=withHost?liveId:''
+  await openComponent()
+  await expect(placement).toHaveValue(openingParent)
+  await noDiscard()
+  await openComponent()
+  await placement.selectOption(vm.id)
+  await decideDiscard(page,()=>select.click(),false)
+  await expect(placement).toHaveValue(vm.id)
+  await placement.selectOption(openingParent)
+  await noDiscard()
+  expect(writes).toEqual([])
+  expect(await (await request.get(url)).json()).toEqual(before)
+})

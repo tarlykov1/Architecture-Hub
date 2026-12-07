@@ -123,6 +123,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,systemN
   const [tool,setTool]=useState<'vm'|'flow'|null>(null)
   const [name,setName]=useState('')
   const [newVM,setNewVM]=useState<VMForm>(blankVM)
+  const [initialNewVM,setInitialNewVM]=useState<VMForm>(blankVM)
   const [selectedVMId,setSelectedVMId]=useState('')
   const [vmForm,setVmForm]=useState<VMForm>(blankVM)
   const [menu,setMenu]=useState<null|{kind:'vm'|'flow';id:string;x:number;y:number}>(null)
@@ -232,14 +233,21 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,systemN
   const selectedProposedVM=loaded.proposed_vms.find(vm=>vm.id===selectedVMId)
   const vmFormDirty=!!selectedProposedVM&&(vmForm.parent_id!==(selectedProposedVM.parent_id||'')||vmForm.name!==selectedProposedVM.name||vmForm.kind!==selectedProposedVM.kind||vmForm.description!==(selectedProposedVM.description||'')||vmForm.environment!==(selectedProposedVM.environment||''))
   const editingFlow=loaded.proposed_flows.find(flow=>flow.id===draft.id)
-  const flowFormDirty=tool==='flow'&&(editingFlow?JSON.stringify({...emptyFlow,...editingFlow})!==JSON.stringify({...emptyFlow,...draft}):Boolean(draft.name||draft.source_id||draft.target_id||draft.protocol||draft.port||draft.data_description||draft.security||draft.schedule))
-  const newVMFormDirty=tool==='vm'&&Boolean(name.trim()||newVM.parent_id||newVM.kind!=='vm'||newVM.description.trim()||newVM.environment.trim())
+  const flowFormDirty=tool==='flow'&&JSON.stringify({...emptyFlow,...editingFlow})!==JSON.stringify({...emptyFlow,...draft})
+  const newVMFormDirty=tool==='vm'&&Boolean(name.trim()||newVM.parent_id!==initialNewVM.parent_id
+    ||newVM.kind!==initialNewVM.kind||newVM.description.trim()!==initialNewVM.description.trim()
+    ||newVM.environment.trim()!==initialNewVM.environment.trim())
   const hasUnsavedForm=vmFormDirty||flowFormDirty||newVMFormDirty||existingFormDirty
   function canDiscardForm(){
     return !busy&&(!hasUnsavedForm||window.confirm('Отбросить несохранённые изменения?'))
   }
   function clearSelection(){
     setTool(null);setSelectedVMId('');setViewFlowId('')
+  }
+  function openNewVM(defaults:VMForm){
+    if(!canDiscardForm())return
+    clearSelection();setTool('vm');setTab('items');setName(defaults.name)
+    setInitialNewVM(defaults);setNewVM(defaults)
   }
   function selectTool(){
     if(!canDiscardForm())return
@@ -386,11 +394,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,systemN
     }
   }
   return <>
-    {schema&&<div className="decisionDrawing"><header><button aria-label="Вернуться к списку" disabled={busy} onClick={exitEditor}><ArrowLeft size={16}/></button><h2>{row.title}</h2><Status value={row.status}/>{editable&&<button type="button" disabled={busy} onClick={()=>{
-            if(hasUnsavedForm&&!window.confirm('Отбросить несохранённые изменения?'))return
-            setSelectedVMId('');setViewFlowId('');setTool('vm');setTab('items');setName('')
-            setNewVM({...blankVM(),kind:'application',parent_id:availableHosts.find(host=>host.id===selectedVMId)?.id||''})
-          }}><Plus size={15}/> Компонент</button>}</header>
+    {schema&&<div className="decisionDrawing"><header><button aria-label="Вернуться к списку" disabled={busy} onClick={exitEditor}><ArrowLeft size={16}/></button><h2>{row.title}</h2><Status value={row.status}/>{editable&&<button type="button" disabled={busy} onClick={()=>openNewVM({...blankVM(),kind:'application',parent_id:availableHosts.find(host=>host.id===selectedVMId)?.id||''})}><Plus size={15}/> Компонент</button>}</header>
       <div className="decisionCanvas">{nodes.length?<ReactFlow nodes={measurements.apply(nodes)} edges={edges} onNodesChange={changes=>{
         measurements.record(changes)
         if(!editable||busy)return
@@ -418,10 +422,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,systemN
         isValidConnection={c=>c.source!==c.target} fitView><AutoFit layoutKey={id} settleDelayMs={0} suspended={drawing}/><Background gap={20}/><Controls showInteractive={false}/></ReactFlow>:<p>В этой системе пока нет компонентов.</p>}
         {editable&&<div role="toolbar" aria-label="Инструменты решения" className="decisionTools">
           <button type="button" disabled={busy} title="Выбрать объект" aria-label="Выбрать объект" onClick={selectTool}><MousePointer2 size={16}/> Выбрать</button>
-          <button type="button" disabled={busy} onClick={()=>{
-            if(hasUnsavedForm&&!window.confirm('Отбросить несохранённые изменения?'))return
-            setSelectedVMId('');setViewFlowId('');setTool('vm');setTab('items');setName('');setNewVM(blankVM())
-          }}><Monitor size={15}/> ＋ ВМ</button>
+          <button type="button" disabled={busy} onClick={()=>openNewVM(blankVM())}><Monitor size={15}/> ＋ ВМ</button>
           <button type="button" disabled={busy} onClick={()=>openFlow(emptyFlow)}><GitBranch size={15}/> ＋ Поток</button>
           <button type="button" data-decision-undo title="Отменить последнее изменение черновика (Ctrl+Z)" aria-label="Отменить изменение черновика" disabled={busy||!undoStack.length} onClick={undoProposal}><Undo2 size={16}/></button>
           <button type="button" data-decision-redo title="Повторить изменение черновика (Ctrl+Shift+Z)" aria-label="Повторить изменение черновика" disabled={busy||!redoStack.length} onClick={redoProposal}><Redo2 size={16}/></button>

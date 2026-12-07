@@ -4,6 +4,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.password_auth import PasswordAuthConfig, make_password_hash
 
 ADMIN = {"Authorization": "Bearer ci-admin-token-123456789012345678901234"}
 
@@ -305,3 +306,233 @@ def test_proposed_vm_retirement_can_reroute_existing_flow_without_live_mutation(
         )
         assert review.status_code == 200, review.text
         assert review.json()["status"] == "in_review"
+
+
+def test_staged_system_properties_are_scoped_server_authored_and_never_applied_on_publish(monkeypatch):
+    monkeypatch.setitem(app.state._state, "arch_hub_password_auth",
+                        PasswordAuthConfig(make_password_hash("local-qa-fixture-only"), b"x" * 48))
+    with TestClient(app, headers=ADMIN) as client:
+        system, remote, _, _, _, decision = infrastructure(client)
+        suffix = uuid4().hex[:8]
+        category = created(client, "/api/business/categories", {"name": "QA-WORK-System category " + suffix})
+        process = created(client, "/api/business/processes", {
+            "category_id": category["id"], "name": "QA-WORK-linked process " + suffix,
+        })
+        created(client, "/api/business/system-links", {
+            "process_id": process["id"], "system_id": system["id"],
+        })
+        staged_edit = {
+            "kind": "system", "action": "update", "id": system["id"],
+            "fields": {"name": "QA-WORK-RenamedIS", "description": "Planned purpose"},
+            "before": {"name": "Client text is not registered data"},
+            "after": {"name": "Client text is not canonical"},
+        }
+        for invalid in (
+            {**staged_edit, "id": remote["id"]},
+            {**staged_edit, "action": "remove", "fields": {}},
+            {**staged_edit, "fields": {"status": "inactive"}},
+            {**staged_edit, "fields": {"name": "  "}},
+        ):
+            response = put(client, decision, [invalid])
+            assert response.status_code == 422, response.text
+        staged = put(client, decision, [staged_edit], required_services=["engineer"])
+        assert staged.status_code == 200, staged.text
+        saved = staged.json()
+        change = saved["existing_changes"][0]
+        assert change["kind"] == "system"
+        assert change["before"] == {"name": system["name"], "description": system["description"]}
+        assert change["after"] == staged_edit["fields"]
+        assert change["impacts"] == ["БП: " + process["name"]]
+        assert next(row for row in client.get("/api/objects").json() if row["id"] == system["id"]) == system
+        uri = "/api/technical-decisions/" + decision["id"]
+        comment = client.post(uri + "/comments", json={
+            "anchor_kind": "system", "anchor_id": system["id"], "body": "QA-WORK proposed IS rename",
+        })
+        assert comment.status_code == 201, comment.text
+        blocked_comment = client.post(uri + "/comments", json={
+            "anchor_kind": "system", "anchor_id": remote["id"], "body": "Outside this decision",
+        })
+        assert blocked_comment.status_code == 422
+        submitted = client.post(uri + "/submit", json={"expected_revision": saved["revision"]})
+        assert submitted.status_code == 200, submitted.text
+
+        def identity(role):
+            username = role + uuid4().hex[:12]
+            password = "Local-QA-only!" + uuid4().hex
+            created(client, "/api/auth/users", {
+                "username": username, "password": password, "role": role, "display_name": "QA decision user",
+            })
+            login = client.post("/api/auth/login", json={"username": username, "password": password})
+            assert login.status_code == 200, login.text
+            return {"Authorization": "Bearer " + login.json()["access_token"]}
+
+        reviewed = client.post(uri + "/review", headers=identity("engineer"), json={
+            "expected_revision": submitted.json()["revision"], "verdict": "approved",
+        })
+        assert reviewed.status_code == 200, reviewed.text
+        published = client.post(uri + "/publish", headers=identity("architect"), json={
+            "expected_revision": reviewed.json()["revision"],
+        })
+        assert published.status_code == 200, published.text
+        assert published.json()["status"] == "published"
+        assert published.json()["existing_changes"][0] == change
+        rows = client.get("/api/objects").json()
+        assert next(row for row in rows if row["id"] == system["id"]) == system
+        assert next(row for row in rows if row["id"] == remote["id"]) == remote
+
+
+def test_staged_system_snapshot_rejects_reuse_after_registered_name_changes():
+    with TestClient(app, headers=ADMIN) as client:
+        system, _, _, _, _, decision = infrastructure(client)
+        change = {"kind": "system", "id": system["id"], "action": "update",
+                  "fields": {"description": "Proposal text"}}
+        staged = put(client, decision, [change])
+        assert staged.status_code == 200, staged.text
+        saved = staged.json()
+        changed = client.put("/api/objects/" + system["id"], json={
+            "name": system["name"] + " changed", "kind": "system", "description": system["description"],
+        })
+        assert changed.status_code == 200, changed.text
+        conflict = put(client, saved, [change])
+        assert conflict.status_code == 409, conflict.text
+        result = client.get("/api/technical-decisions/" + decision["id"]).json()
+        assert result["revision"] == saved["revision"]
+        assert result["existing_changes"] == saved["existing_changes"]
+
+
+def network_scope(client):
+    system, _, vm, other, _, decision = infrastructure(client)
+    segments = {}
+    for kind in ("zone", "vrf", "vlan", "remote", "layout"):
+        segments[kind] = created(client, "/api/networks", {
+            "name": f"QA-WORK-{kind}-{uuid4().hex[:8]}",
+            "kind": kind if kind in ("zone", "vrf", "vlan") else "vlan",
+            "description": "Original description",
+        })
+    nic = created(client, "/api/network-interfaces", {
+        "item_id": vm["id"], "name": "local test",
+        **{f"{kind}_id": segments[kind]["id"] for kind in ("zone", "vrf", "vlan")},
+    })
+    created(client, "/api/network-interfaces", {
+        "item_id": other["id"], "name": "remote test", "vlan_id": segments["remote"]["id"],
+    })
+    layout = client.put("/api/board/layout/" + system["id"], json={
+        "positions": {"network:" + segments["layout"]["id"]: {"x": 0, "y": 0, "width": 360, "height": 240}},
+    })
+    assert layout.status_code == 200, layout.text
+    return decision, nic, segments
+
+
+def test_segment_change_is_description_only_for_typed_local_interfaces(monkeypatch):
+    monkeypatch.setitem(app.state._state, "arch_hub_password_auth",
+                        PasswordAuthConfig(make_password_hash("local-qa-fixture-only"), b"x" * 48))
+    with TestClient(app, headers=ADMIN) as client:
+        decision, nic, segments = network_scope(client)
+        network = segments["vlan"]
+        segment = {"kind": "segment", "id": network["id"], "action": "update",
+                   "fields": {"description": "Description proposed for review"},
+                   "before": {"description": "Fabricated input"}, "after": {"kind": "zone"}}
+        uri = "/api/technical-decisions/" + decision["id"]
+        assert {s["id"] for s in client.get(uri).json()["eligible_segments"]} == {
+            segments[k]["id"] for k in ("zone", "vrf", "vlan")
+        }
+        for invalid in (
+            {**segment, "id": segments["remote"]["id"]},
+            {**segment, "id": segments["layout"]["id"]},
+            {**segment, "action": "remove", "fields": {}},
+            *({**segment, "fields": {f: "changed"}} for f in ("name", "kind", "cidr", "vlan_id", "verification")),
+            {**segment, "fields": {"description": "я" * 2001}},
+        ):
+            rejected = put(client, decision, [invalid])
+            assert rejected.status_code == 422, rejected.text
+        staged = put(client, decision, [segment], required_services=["engineer"])
+        assert staged.status_code == 200, staged.text
+        saved = staged.json()
+        diff = saved["existing_changes"][0]
+        assert diff["before"] == {k: network[k] for k in ("name", "description", "kind", "verification")}
+        assert diff["after"] == {**diff["before"], **segment["fields"]}
+        assert client.get(uri).json()["existing_changes"] == [diff]
+        for target, code in ((network["id"], 201), (segments["remote"]["id"], 422)):
+            comment = client.post(uri + "/comments", json={
+                "anchor_kind": "segment", "anchor_id": target, "body": "Review description only",
+            })
+            assert comment.status_code == code, comment.text
+
+        def identity(role):
+            username = role + uuid4().hex[:12]
+            password = "Local-QA-only!" + uuid4().hex
+            created(client, "/api/auth/users", {
+                "username": username, "password": password, "role": role, "display_name": "QA decision user",
+            })
+            login = client.post("/api/auth/login", json={"username": username, "password": password})
+            assert login.status_code == 200, login.text
+            return {"Authorization": "Bearer " + login.json()["access_token"]}
+
+        submitted = client.post(uri + "/submit", json={"expected_revision": saved["revision"]})
+        assert submitted.status_code == 200, submitted.text
+        reviewed = client.post(uri + "/review", headers=identity("engineer"), json={
+            "expected_revision": submitted.json()["revision"], "verdict": "approved",
+        })
+        assert reviewed.status_code == 200, reviewed.text
+        published = client.post(uri + "/publish", headers=identity("architect"), json={
+            "expected_revision": reviewed.json()["revision"],
+        })
+        assert published.status_code == 200, published.text
+        assert published.json()["status"] == "published"
+        assert published.json()["existing_changes"] == [diff]
+        current = {s["id"]: s for s in client.get("/api/networks").json()}
+        assert all(current[s["id"]] == s for s in segments.values())
+        assert next(x for x in client.get("/api/network-interfaces").json() if x["id"] == nic["id"]) == nic
+
+
+def test_segment_change_detects_description_drift_and_detached_interface():
+    for drift in ("description", "detached"):
+        with TestClient(app, headers=ADMIN) as client:
+            decision, nic, segments = network_scope(client)
+            network = segments["vlan"]
+            segment = {"kind": "segment", "id": network["id"], "action": "update",
+                       "fields": {"description": "Proposal text"}}
+            saved = put(client, decision, [segment])
+            assert saved.status_code == 200, saved.text
+            if drift == "description":
+                edited = client.put("/api/networks/" + network["id"], json={
+                    **network, "description": "Registry edited separately",
+                })
+            else:
+                edited = client.delete("/api/network-interfaces/" + nic["id"])
+            assert edited.status_code in (200, 204), edited.text
+            uri = "/api/technical-decisions/" + decision["id"]
+            edit = put(client, saved.json(), [segment])
+            assert edit.status_code == 409, edit.text
+            submit = client.post(uri + "/submit", json={"expected_revision": saved.json()["revision"]})
+            assert submit.status_code == 409, submit.text
+            assert client.get(uri).json()["existing_changes"] == saved.json()["existing_changes"]
+
+
+def test_segment_candidates_do_not_bypass_network_permissions(monkeypatch):
+    from app.access import ROLE_ACCESS
+    with TestClient(app, headers=ADMIN) as client:
+        decision, _, segments = network_scope(client)
+        token = "local-architect-role-regression-fixture-only"
+        monkeypatch.setitem(app.state.arch_hub_keys, token, "architect")
+        headers = {"Authorization": "Bearer " + token}
+        draft = client.post("/api/technical-decisions", headers=headers, json={
+            "title": "QA-WORK-Network authorization", "system_id": decision["system_id"],
+        })
+        assert draft.status_code == 201, draft.text
+        assert draft.json()["eligible_segments"]
+        uri = "/api/technical-decisions/" + draft.json()["id"]
+        viewer = client.get(uri, headers={
+            "Authorization": "Bearer ci-viewer-token-123456789012345678901234",
+        })
+        assert viewer.status_code == 200 and "eligible_segments" not in viewer.json()
+        # Simulate an existing author losing network access after creating the draft.
+        monkeypatch.setitem(ROLE_ACCESS, "architect", {
+            k: v for k, v in ROLE_ACCESS["architect"].items() if k != "networks"
+        })
+        body = {"title": draft.json()["title"], "expected_revision": draft.json()["revision"],
+                "existing_changes": [{"kind": "segment", "action": "update", "id": segments["vlan"]["id"],
+                                      "fields": {"description": "Should not be accepted"}}]}
+        rejected = client.put(uri, headers=headers, json=body)
+        assert rejected.status_code == 403, rejected.text
+        assert "eligible_segments" not in client.get(uri, headers=headers).json()

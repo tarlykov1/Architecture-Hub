@@ -4018,7 +4018,7 @@ app.include_router(monitoring_router)
 # "Published" publishes an approved document/diagram, never deploys a VM or flow.
 REVIEW_SERVICES = {"engineer", "security", "business_owner", "architect"}
 from .decision_change_plans import (
-    ExistingChangeInput, compare_registered_change, read_staged,
+    ExistingChangeInput, compare_registered_change, eligible_segments, read_staged,
     staged_architecture_stale, verify_staged_architecture, write_staged,
 )
 
@@ -4078,7 +4078,7 @@ class TechnicalDecisionTransition(BaseModel):
 
 class TechnicalDecisionCommentInput(BaseModel):
     body: str = Field(min_length=1, max_length=2000)
-    anchor_kind: Literal["decision", "vm", "flow"] = "decision"
+    anchor_kind: Literal["decision", "vm", "flow", "system", "segment"] = "decision"
     anchor_id: str = Field(default="", max_length=100)
 
 
@@ -4273,7 +4273,12 @@ def _decision_validate_draft(row: TechnicalDecision, payload: TechnicalDecisionD
         raise HTTPException(422, "At least one flow endpoint must belong to the selected IS")
 
 
-def _decision_response(row: TechnicalDecision, db: Session, include_details: bool = False):
+def _can_read_decision_networks(request: Request) -> bool:
+    role = getattr(request.state, "role", None)
+    return role is None or ROLE_ACCESS.get(role, {}).get("networks") in ("read", "write")
+
+
+def _decision_response(row: TechnicalDecision, db: Session, request: Request | None = None):
     def actor_name(actor: str) -> str:
         if actor.startswith("user:"):
             try:
@@ -4309,13 +4314,20 @@ def _decision_response(row: TechnicalDecision, db: Session, include_details: boo
         "updated_at": row.updated_at.isoformat(),
         "published_at": row.published_at.isoformat() if row.published_at else None,
     }
-    if include_details:
+    if request is not None:
         comments = db.scalars(select(TechnicalDecisionComment).where(
             TechnicalDecisionComment.decision_id == row.id
         ).order_by(TechnicalDecisionComment.created_at)).all()
         result["proposed_vms"] = row.proposed_vms
         result["proposed_flows"] = row.proposed_flows
         result["existing_changes"] = read_staged(row, db)
+        can_edit = board_actor(request) == row.author or getattr(request.state, "role", None) in ("admin", "architect")
+        if can_edit and row.status in ("draft", "changes_requested") and _can_read_decision_networks(request):
+            result["eligible_segments"] = [
+                {"id": str(segment.id), "name": segment.name, "kind": segment.kind,
+                 "description": segment.description or ""}
+                for segment in eligible_segments(row.system_id, db)
+            ]
         result["review_history"] = [{
             "revision": item.revision, "service": item.service,
             "actor": item.actor, "actor_name": actor_name(item.actor),
@@ -4355,12 +4367,12 @@ def create_technical_decision(payload: TechnicalDecisionCreate, request: Request
                       {"title": row.title, "system_id": str(row.system_id)},
                       "Создано техническое решение " + row.title)
     db.commit()
-    return _decision_response(row, db, True)
+    return _decision_response(row, db, request)
 
 
 @app.get("/api/technical-decisions/{decision_id}")
-def get_technical_decision(decision_id: UUID, db: Session = Depends(db_session)):
-    return _decision_response(_decision_item(decision_id, db), db, True)
+def get_technical_decision(decision_id: UUID, request: Request, db: Session = Depends(db_session)):
+    return _decision_response(_decision_item(decision_id, db), db, request)
 
 
 @app.put("/api/technical-decisions/{decision_id}")
@@ -4374,6 +4386,8 @@ def edit_technical_decision(decision_id: UUID, payload: TechnicalDecisionDraftIn
     _decision_validate_draft(row, payload, db)
     staged_before = read_staged(row, db)
     if payload.existing_changes is not None:
+        if any(c.kind == "segment" for c in payload.existing_changes) and not _can_read_decision_networks(request):
+            raise HTTPException(403, "Network registry access is required to plan a segment edit")
         planned = compare_registered_change(
             row, payload.existing_changes, db, payload.proposed_vms, payload.proposed_flows
         )
@@ -4400,7 +4414,7 @@ def edit_technical_decision(decision_id: UUID, payload: TechnicalDecisionDraftIn
                        "existing_changes": len(planned), "affected_ids": [c["id"] for c in planned]},
                       "Изменён проект технического решения " + row.title)
     db.commit()
-    return _decision_response(row, db, True)
+    return _decision_response(row, db, request)
 
 
 @app.post("/api/technical-decisions/{decision_id}/submit")
@@ -4422,7 +4436,7 @@ def submit_technical_decision(decision_id: UUID, payload: TechnicalDecisionTrans
                       {"status": "draft"}, {"status": "in_review", "revision": row.revision},
                       "Направлено на согласование: " + row.title)
     db.commit()
-    return _decision_response(row, db, True)
+    return _decision_response(row, db, request)
 
 
 @app.post("/api/technical-decisions/{decision_id}/withdraw")
@@ -4440,7 +4454,7 @@ def withdraw_technical_decision(decision_id: UUID, payload: TechnicalDecisionTra
                       {"status": "in_review"}, {"status": "draft", "revision": row.revision},
                       "Техническое решение отозвано с согласования: " + row.title)
     db.commit()
-    return _decision_response(row, db, True)
+    return _decision_response(row, db, request)
 
 
 @app.post("/api/technical-decisions/{decision_id}/comments", status_code=201)
@@ -4453,13 +4467,11 @@ def comment_on_technical_decision(decision_id: UUID, payload: TechnicalDecisionC
     if payload.anchor_kind == "decision" and payload.anchor_id:
         raise HTTPException(422, "Decision comments do not have an object ID")
     if payload.anchor_kind != "decision":
-        ids = (
-            {str(vm["id"]) for vm in row.proposed_vms} |
-            {c["id"] for c in read_staged(row, db) if c["kind"] == "vm"}
-            if payload.anchor_kind == "vm" else
-            {str(flow["id"]) for flow in row.proposed_flows} |
-            {c["id"] for c in read_staged(row, db) if c["kind"] == "flow"}
-        )
+        ids = {c["id"] for c in read_staged(row, db) if c["kind"] == payload.anchor_kind}
+        if payload.anchor_kind == "vm":
+            ids.update(str(vm["id"]) for vm in row.proposed_vms)
+        elif payload.anchor_kind == "flow":
+            ids.update(str(flow["id"]) for flow in row.proposed_flows)
         if payload.anchor_id not in ids:
             raise HTTPException(422, "Comment anchor must belong to this proposal")
     body = payload.body.strip()
@@ -4475,7 +4487,7 @@ def comment_on_technical_decision(decision_id: UUID, payload: TechnicalDecisionC
                       {"comment_id": str(comment.id), "anchor_id": comment.anchor_id},
                       "Комментарий к техническому решению " + row.title)
     db.commit()
-    return _decision_response(row, db, True)
+    return _decision_response(row, db, request)
 
 
 @app.post("/api/technical-decisions/{decision_id}/review")
@@ -4526,7 +4538,7 @@ def review_technical_decision(decision_id: UUID, payload: TechnicalDecisionRevie
                       {"service": role, "verdict": payload.verdict},
                       "Согласование ТР: " + row.title)
     db.commit()
-    return _decision_response(row, db, True)
+    return _decision_response(row, db, request)
 
 
 @app.post("/api/technical-decisions/{decision_id}/publish")
@@ -4549,4 +4561,4 @@ def publish_technical_decision(decision_id: UUID, payload: TechnicalDecisionTran
                       {"status": "approved"}, {"status": "published"},
                       "Опубликовано согласованное техническое решение " + row.title)
     db.commit()
-    return _decision_response(row, db, True)
+    return _decision_response(row, db, request)

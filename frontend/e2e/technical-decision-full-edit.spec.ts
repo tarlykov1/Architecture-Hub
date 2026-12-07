@@ -418,3 +418,52 @@ test('QA-WORK: toolbar and keyboard history respect an unrelated unsaved flow',a
   expect(redone.proposed_flows).toEqual(before.proposed_flows)
   expect(writes).toHaveLength(2)
 })
+
+test('AH-05: plan a change to the selected IS and export the original and proposed values',async({page,request})=>{
+  const title='QA-WORK-System change '+crypto.randomUUID()
+  const make=async(path:string,data:object)=>{
+    const response=await request.post(api+path,{data})
+    expect(response.status(),await response.text()).toBe(201)
+    return await response.json()
+  }
+  const system=await make('/objects',{kind:'system',name:title+' original',description:'Original description'})
+  const unrelated=await make('/objects',{kind:'system',name:title+' unrelated'})
+  const decision=await make('/technical-decisions',{title,system_id:system.id})
+  await page.addInitScript(()=>sessionStorage.setItem('architecture-hub:access-token:session','browser-ci-development-token'))
+  const openChanges=async()=>{
+    await page.goto('/decisions')
+    await page.getByRole('button',{name:title,exact:true}).click()
+    await page.getByRole('button',{name:'Изменения',exact:true}).click()
+  }
+  await openChanges()
+  const panel=page.getByRole('region',{name:'Изменения действующей архитектуры'})
+  await panel.getByLabel('Тип изменяемого объекта').selectOption('system')
+  const target=panel.getByLabel('Действующий объект для изменения')
+  await expect(target).toHaveValue(system.id)
+  await expect(target.locator('option[value="'+unrelated.id+'"]')).toHaveCount(0)
+  await expect(panel.getByLabel('Планируемое действие').locator('option[value="remove"]')).toHaveCount(0)
+  await expect(panel.getByLabel('Новое значение: Описание')).toHaveValue('Original description')
+  const rename=title+' planned'
+  await panel.getByLabel('Новое значение: Название').fill(rename)
+  await panel.getByLabel('Новое значение: Описание').fill('Planned description')
+  await panel.getByRole('button',{name:'Сохранить в черновик'}).click()
+  await expect(panel.getByRole('cell',{name:'После: Название'})).toHaveText(rename)
+  await expect(panel.getByRole('cell',{name:'После: Описание'})).toHaveText('Planned description')
+  await expect(panel.getByRole('button',{name:'На схеме'})).toHaveCount(0)
+  await openChanges()
+  await expect(panel.getByRole('cell',{name:'После: Название'})).toHaveText(rename)
+  const [file]=await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button',{name:'Скачать техническое решение (.md)'}).click(),
+  ])
+  const markdown=await readFile((await file.path())!,'utf8')
+  expect(markdown).toContain('ИС · '+system.name)
+  expect(markdown).toContain('| Original description | Planned description |')
+  expect(markdown).toContain('| '+system.name+' | '+rename+' |')
+  const record=await (await request.get(api+'/technical-decisions/'+decision.id)).json()
+  expect(record.existing_changes).toHaveLength(1)
+  expect(record.existing_changes[0]).toMatchObject({kind:'system',id:system.id,before:{name:system.name},after:{name:rename}})
+  const registry=await (await request.get(api+'/objects')).json() as Array<{id:string}>
+  expect(registry.find(row=>row.id===system.id)).toEqual(system)
+  expect(registry.find(row=>row.id===unrelated.id)).toEqual(unrelated)
+})

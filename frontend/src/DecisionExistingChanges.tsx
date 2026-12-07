@@ -1,9 +1,11 @@
 import {useEffect,useMemo,useState} from 'react'
 import './decisionExistingChanges.css'
 
+export type ExistingKind='system'|'vm'|'flow'
+type System={id:string;name:string;description?:string}
 export type ExistingChange={
   id:string
-  kind:'vm'|'flow'
+  kind:ExistingKind
   action:'update'|'remove'
   fields:Record<string,string>
   before:Record<string,string>
@@ -21,6 +23,8 @@ const labels:Record<string,string>={
   port:'Порт',data_description:'Состав данных',security:'Защита',
   schedule:'Периодичность',verification:'Достоверность',
 }
+const SYSTEM_KEYS=['name','description']
+const kindLabels:Record<ExistingKind,string>={system:'ИС',vm:'ВМ',flow:'Поток'}
 const VM_KEYS=['name','kind','description','environment']
 const FLOW_KEYS=['name','source_id','target_id','protocol','port','data_description','security','schedule','verification']
 
@@ -39,10 +43,11 @@ export function existingSummary(changes:ExistingChange[]){
 }
 
 export function DecisionExistingChanges({
-  systemId,items,flows,changes,editable,busy,onSave,onFocus,onDirtyChange,
+  systemId,system,items,flows,changes,editable,busy,onSave,onFocus,onDirtyChange,
   initialTarget,
 }:{
   systemId:string
+  system?:System
   items:Vm[]
   flows:Flow[]
   changes:ExistingChange[]
@@ -56,7 +61,7 @@ export function DecisionExistingChanges({
   const local=useMemo(()=>items.filter(i=>i.system_id===systemId),[items,systemId])
   const localIds=useMemo(()=>new Set(local.map(i=>i.id)),[local])
   const localFlows=useMemo(()=>flows.filter(f=>localIds.has(f.source_id)||localIds.has(f.target_id)),[flows,localIds])
-  const [kind,setKind]=useState<'vm'|'flow'>('vm')
+  const [kind,setKind]=useState<ExistingKind>('vm')
   const [id,setId]=useState('')
   const [action,setAction]=useState<'update'|'remove'>('update')
   const [values,setValues]=useState<Record<string,string>>({})
@@ -65,8 +70,9 @@ export function DecisionExistingChanges({
   const selectedVM=local.find(x=>x.id===id)
   const selectedFlow=localFlows.find(x=>x.id===id)
   const selectedChange=changes.find(c=>c.id===id&&c.kind===kind)
-  const currentIds=kind==='vm'?local:localFlows
-  const registered=kind==='vm'&&selectedVM?{
+  const selectedSystem=system?.id===systemId?system:undefined
+  const candidates=kind==='system'?(selectedSystem?[selectedSystem]:[]):kind==='vm'?local:localFlows
+  const registered=kind==='system'&&selectedSystem?.id===id?{name:selectedSystem.name,description:selectedSystem.description||''}:kind==='vm'&&selectedVM?{
     name:selectedVM.name,kind:selectedVM.kind,description:selectedVM.description||'',
     environment:String(selectedVM.details?.environment||''),
   }:kind==='flow'&&selectedFlow?{
@@ -75,7 +81,7 @@ export function DecisionExistingChanges({
     data_description:selectedFlow.data_description||'',security:selectedFlow.security||'',
     schedule:selectedFlow.schedule||'',verification:selectedFlow.verification||'draft',
   }:{}
-  const keys=kind==='vm'?VM_KEYS:FLOW_KEYS
+  const keys=kind==='system'?SYSTEM_KEYS:kind==='vm'?VM_KEYS:FLOW_KEYS
   const expectedValues={...registered,...(selectedChange?.after||{})}
   const unsaved=editing&&!!id&&(
     action!==(selectedChange?.action||'update')||
@@ -90,14 +96,16 @@ export function DecisionExistingChanges({
     (key==='source_id'||key==='target_id')?names.get(value)||value:value
   )
 
-  function choose(nextKind:'vm'|'flow',nextId:string){
+  function choose(nextKind:ExistingKind,nextId:string){
     if(unsaved&&(nextId!==id||nextKind!==kind)&&
       !window.confirm('Есть несохранённые изменения действующего объекта. Отбросить их?'))return
     setKind(nextKind);setId(nextId);setError('')
     const entry=changes.find(c=>c.kind===nextKind&&c.id===nextId)
     setAction(entry?.action||'update')
     const v=nextKind==='vm'?local.find(x=>x.id===nextId):localFlows.find(x=>x.id===nextId)
-    if(nextKind==='vm'&&v){
+    if(nextKind==='system'&&selectedSystem?.id===nextId){
+      setValues({name:selectedSystem.name,description:selectedSystem.description||'',...(entry?.after||{})})
+    }else if(nextKind==='vm'&&v){
       const vm=v as Vm
       setValues({...{
         name:vm.name,kind:vm.kind,description:vm.description||'',
@@ -152,14 +160,14 @@ export function DecisionExistingChanges({
     </header>
     <div className="decisionExistingList">
       {changes.map(change=>{
-        const target=change.kind==='vm'?items.find(i=>i.id===change.id):flows.find(i=>i.id===change.id)
+        const target=change.kind==='system'?selectedSystem:change.kind==='vm'?items.find(i=>i.id===change.id):flows.find(i=>i.id===change.id)
         return <article key={change.kind+':'+change.id} className={'decisionExistingCard '+change.action}>
           <header>
-            <span>{change.action==='update'?'Изменится':'Планируется удаление'} · {change.kind==='vm'?'ВМ':'Поток'}</span>
+            <span>{change.action==='update'?'Изменится':'Планируется удаление'} · {kindLabels[change.kind]}</span>
             <strong>{change.before.name||target?.name||change.id}</strong>
             {editable&&<button type="button" disabled={busy} onClick={()=>choose(change.kind,change.id)}>Изменить план</button>}
           </header>
-          <table><tbody>{existingDiff(change).map(diff=><tr key={diff.key}>
+          <table><thead><tr><th>Поле</th><th>Было</th><th>Планируется</th></tr></thead><tbody>{existingDiff(change).map(diff=><tr key={diff.key}>
             <th scope="row">{diff.label}</th><td>{fieldName(diff.key,diff.before)}</td>
             <td aria-label={'После: '+diff.label}>{change.action==='remove'?'Удалить':fieldName(diff.key,diff.after)}</td>
           </tr>)}</tbody></table>
@@ -168,9 +176,9 @@ export function DecisionExistingChanges({
             {change.impacts.map(x=><span key={x}>{x}</span>)}
           </div>}
           <div className="decisionExistingActions">
-            {onFocus&&<button type="button" onClick={()=>{
+            {onFocus&&change.kind!=='system'&&<button type="button" onClick={()=>{
               if(unsaved&&!window.confirm('Отбросить несохранённые изменения перед переходом на схему?'))return
-              onFocus(change.kind,change.id)
+              if(change.kind!=='system')onFocus(change.kind,change.id)
             }}>На схеме</button>}
             {editable&&<button type="button" disabled={busy} onClick={()=>{
               if(!window.confirm('Убрать запланированное изменение? Действующий объект останется без изменений.'))return
@@ -186,18 +194,19 @@ export function DecisionExistingChanges({
     {editable&&<div className="decisionExistingEditor">
       <h4>Запланировать изменение</h4>
       <label>Тип объекта<select aria-label="Тип изменяемого объекта" value={kind}
-        onChange={e=>choose(e.target.value as 'vm'|'flow','')}>
+        onChange={e=>{const next=e.target.value as ExistingKind;choose(next,next==='system'?selectedSystem?.id||'':'')}}>
+        {selectedSystem&&<option value="system">Информационная система решения</option>}
         <option value="vm">Компонент / ВМ</option>
         <option value="flow">Технический поток</option>
       </select></label>
       <label>Объект<select aria-label="Действующий объект для изменения" value={id} onChange={e=>choose(kind,e.target.value)}>
         <option value="">Выберите объект</option>
-        {currentIds.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
+        {candidates.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>
       {id&&editing&&<form onSubmit={stage}>
         <label>Действие<select aria-label="Планируемое действие" value={action} onChange={e=>setAction(e.target.value as 'update'|'remove')}>
           <option value="update">Изменить параметры</option>
-          <option value="remove">Запланировать удаление</option>
+          {kind!=='system'&&<option value="remove">Запланировать удаление</option>}
         </select></label>
         {action==='update'?<div className="decisionExistingFields">
           {keys.map(key=><label key={key}>{labels[key]}

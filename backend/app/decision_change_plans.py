@@ -1,4 +1,4 @@
-"""Isolated plans to modify/remove existing VMs and technical flows.
+"""Isolated plans to modify/remove existing information systems, VMs and technical flows.
 
 All edits stay in technical_decisions.existing_changes until a separate,
 explicitly verified implementation workflow. Publishing an approved decision
@@ -40,6 +40,7 @@ def write_staged(row: Any, changes: list[dict[str, Any]], db: Session) -> None:
     db.flush()
 
 
+SYSTEM_FIELDS = frozenset({"name", "description"})
 VM_FIELDS = frozenset({"name", "kind", "description", "environment"})
 FLOW_FIELDS = frozenset({
     "name", "source_id", "target_id", "data_description",
@@ -56,7 +57,7 @@ LENGTHS = {
 class ExistingChangeInput(BaseModel):
     """Client sends desired changes; the backend owns original fact snapshots."""
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["vm", "flow"]
+    kind: Literal["system", "vm", "flow"]
     action: Literal["update", "remove"]
     id: UUID
     fields: dict[str, str] = Field(default_factory=dict, max_length=10)
@@ -67,7 +68,9 @@ class ExistingChangeInput(BaseModel):
 
     @model_validator(mode="after")
     def validate_fields(self):
-        allowed = VM_FIELDS if self.kind == "vm" else FLOW_FIELDS
+        allowed = {"system": SYSTEM_FIELDS, "vm": VM_FIELDS, "flow": FLOW_FIELDS}[self.kind]
+        if self.kind == "system" and self.action == "remove":
+            raise ValueError("Information system removal is not supported in a decision draft")
         if self.action == "remove" and self.fields:
             raise ValueError("Removal must not include update fields")
         if self.action == "update" and not self.fields:
@@ -87,7 +90,12 @@ class ExistingChangeInput(BaseModel):
 
 
 def snapshot(kind: str, item_id: UUID, db: Session) -> dict[str, str] | None:
-    from .main import InfrastructureItem, DataFlow
+    from .main import ArchitectureObject, InfrastructureItem, DataFlow
+    if kind == "system":
+        item = db.get(ArchitectureObject, item_id)
+        if item is None or item.kind != "system":
+            return None
+        return {"name": item.name, "description": item.description or ""}
     if kind == "vm":
         item = db.get(InfrastructureItem, item_id)
         if item is None:
@@ -112,10 +120,15 @@ def snapshot(kind: str, item_id: UUID, db: Session) -> dict[str, str] | None:
 
 def linked_business_impacts(kind: str, item_id: UUID, db: Session) -> list[str]:
     """Expose affected documented processes/scenarios without inventing traffic."""
-    from .main import BusinessProcess, DataAttribute, FlowDataUse
+    from .main import BusinessProcess, DataAttribute, FlowDataUse, ProcessSystem
     from .process_passports import ProcessStep
     from .flow_scenarios import FlowScenario, FlowScenarioStep
     impact: set[str] = set()
+    if kind == "system":
+        names = db.scalars(select(BusinessProcess.name).join(
+            ProcessSystem, ProcessSystem.process_id == BusinessProcess.id
+        ).where(ProcessSystem.system_id == item_id)).all()
+        return sorted({"БП: " + name for name in names})
     if kind == "vm":
         steps = db.scalars(select(ProcessStep).where(
             ProcessStep.component_id == item_id
@@ -183,7 +196,10 @@ def compare_registered_change(
         original = existing.get((change.kind, str(change.id)))
         if original and original.get("before") != before:
             raise HTTPException(409, "Registered architecture changed since the edit was staged")
-        if change.kind == "vm":
+        if change.kind == "system":
+            if change.id != row.system_id:
+                raise HTTPException(422, "Only the selected information system can be modified")
+        elif change.kind == "vm":
             if change.id not in local:
                 raise HTTPException(422, "Only existing VMs of the selected IS can be modified")
             if change.action == "remove":

@@ -4078,7 +4078,7 @@ class TechnicalDecisionTransition(BaseModel):
 
 class TechnicalDecisionCommentInput(BaseModel):
     body: str = Field(min_length=1, max_length=2000)
-    anchor_kind: Literal["decision", "vm", "flow"] = "decision"
+    anchor_kind: Literal["decision", "vm", "flow", "system"] = "decision"
     anchor_id: str = Field(default="", max_length=100)
 
 
@@ -4453,13 +4453,11 @@ def comment_on_technical_decision(decision_id: UUID, payload: TechnicalDecisionC
     if payload.anchor_kind == "decision" and payload.anchor_id:
         raise HTTPException(422, "Decision comments do not have an object ID")
     if payload.anchor_kind != "decision":
-        ids = (
-            {str(vm["id"]) for vm in row.proposed_vms} |
-            {c["id"] for c in read_staged(row, db) if c["kind"] == "vm"}
-            if payload.anchor_kind == "vm" else
-            {str(flow["id"]) for flow in row.proposed_flows} |
-            {c["id"] for c in read_staged(row, db) if c["kind"] == "flow"}
-        )
+        ids = {c["id"] for c in read_staged(row, db) if c["kind"] == payload.anchor_kind}
+        if payload.anchor_kind == "vm":
+            ids.update(str(vm["id"]) for vm in row.proposed_vms)
+        elif payload.anchor_kind == "flow":
+            ids.update(str(flow["id"]) for flow in row.proposed_flows)
         if payload.anchor_id not in ids:
             raise HTTPException(422, "Comment anchor must belong to this proposal")
     body = payload.body.strip()

@@ -17,6 +17,7 @@ import {DecisionExistingChanges,type ExistingChange,type ExistingInput,existingS
 import './technicalDecisions.css'
 
 type Api = <T>(url: string, init?: RequestInit) => Promise<T>
+type System = {id:string;name:string;kind:string;description?:string}
 type Item = {id: string; name: string; system_id: string; kind: string;parent_id?:string|null;description?:string;details?:Record<string,unknown>}
 type Link = {id: string; name: string; source_id: string; target_id: string; protocol: string; port: string; source_handle?:string; target_handle?:string; data_description?:string;security?:string;schedule?:string;verification?:string}
 type ProposedVM = Item & {x: number; y: number; description?:string; environment?:string}
@@ -32,7 +33,7 @@ const services = {architect:'Архитектура', engineer:'Инфрастр
 type Service = keyof typeof services
 type Decision = {id:string; title:string; system_id:string; status:keyof typeof states; author:string; author_name?:string; updated_at:string; revision:number; required_services:Service[]; approvals:Review[]}
 type Review = {service:Service; verdict:'approved'|'changes_requested'; note:string; actor:string; actor_name?:string; created_at:string; revision?:number}
-type DecisionComment = {id:string; actor:string; actor_name?:string; body:string; anchor_kind:'decision'|'vm'|'flow';anchor_id:string;created_at:string}
+type DecisionComment = {id:string; actor:string; actor_name?:string; body:string; anchor_kind:'decision'|'vm'|'flow'|'system';anchor_id:string;created_at:string}
 type Details = Decision & {description:string; review_history:Review[]; comments:DecisionComment[]; proposed_vms:ProposedVM[]; proposed_flows:Link[]; existing_changes:ExistingChange[]; base_changed:boolean}
 const path = '/api/technical-decisions'
 const dateFormat = new Intl.DateTimeFormat('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric'})
@@ -44,7 +45,7 @@ function Status({value}:{value:Decision['status']}) {
   return <span className={'decisionStatus '+value}>{states[value]}</span>
 }
 
-export default function TechnicalDecisions({request, profile, systems, items, flows}:{request:Api; profile:AuthProfile|null; systems:{id:string; name:string; kind:string}[]; items:Item[]; flows:Link[]}) {
+export default function TechnicalDecisions({request, profile, systems, items, flows}:{request:Api; profile:AuthProfile|null; systems:System[]; items:Item[]; flows:Link[]}) {
   const [rows,setRows] = useState<Decision[]>([])
   const [selection,select] = useState('')
   const [openReview,setOpenReview] = useState(false)
@@ -107,13 +108,13 @@ export default function TechnicalDecisions({request, profile, systems, items, fl
       <label>Информационная система<select aria-label="Информационная система" required value={system} onChange={e=>setSystem(e.target.value)}><option value="">Выберите систему</option>{systems.filter(s=>s.kind==='system').map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
       <button className="primary" disabled={saving||!title.trim()||!system}>Создать черновик</button>
     </form>}
-    {selection&&!creating&&<DecisionInspector key={selection+':'+openReview} initialReview={openReview} id={selection} request={request} profile={profile} items={items} flows={flows} systemName={systems.find(s=>s.id===rows.find(x=>x.id===selection)?.system_id)?.name||''} schema={schema} openSchema={()=>setSchema(true)} close={close} update={update}/>}
+    {selection&&!creating&&<DecisionInspector key={selection+':'+openReview} initialReview={openReview} id={selection} request={request} profile={profile} items={items} flows={flows} system={systems.find(s=>s.id===rows.find(x=>x.id===selection)?.system_id)} schema={schema} openSchema={()=>setSchema(true)} close={close} update={update}/>}
     {error&&<div className="decisionError" role="alert">{error} <button onClick={()=>retry(v=>v+1)}>Обновить список</button></div>}
     </div>
   </section>
 }
 
-function DecisionInspector({id,initialReview,request,profile,items,flows,systemName,schema,openSchema,close,update}:{id:string;initialReview:boolean;request:Api;profile:AuthProfile|null;items:Item[];flows:Link[];systemName:string;schema:boolean;openSchema:()=>void;close:()=>void;update:(row:Decision)=>void}) {
+function DecisionInspector({id,initialReview,request,profile,items,flows,system,schema,openSchema,close,update}:{id:string;initialReview:boolean;request:Api;profile:AuthProfile|null;items:Item[];flows:Link[];system?:System;schema:boolean;openSchema:()=>void;close:()=>void;update:(row:Decision)=>void}) {
  const measurements=useDiagramMeasurements()
   const [row,setRow]=useState<Details|null>(null)
   const [tab,setTab]=useState<'items'|'changes'|'review'>(initialReview?'review':'items')
@@ -199,7 +200,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,systemN
     void change('/comments',{body:discussion.trim(),anchor_kind,anchor_id})
   }
   function downloadDocument(){
-    const markdown=buildTechnicalDecisionMarkdown(loaded,systemName,items)
+    const markdown=buildTechnicalDecisionMarkdown(loaded,system?.name||'',items)
     const blob=new Blob([markdown],{type:'text/markdown;charset=utf-8'})
     const uri=URL.createObjectURL(blob)
     const element=document.createElement('a')
@@ -560,7 +561,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,systemN
           <small>{flow.data_description||'Состав данных не описан'} · {flow.security||'Защита не указана'}</small>
         </div>)}
         {!row.proposed_vms.length&&!row.proposed_flows.length&&!row.existing_changes.length&&<small>Изменений пока нет.</small>}
-        <DecisionExistingChanges systemId={row.system_id} items={items} flows={flows}
+        <DecisionExistingChanges systemId={row.system_id} system={system} items={items} flows={flows}
           changes={row.existing_changes} editable={editable} busy={busy}
           initialTarget={changeFocus} onDirtyChange={setExistingFormDirty}
           onSave={existing=>writeProposal(row.proposed_vms,row.proposed_flows,'edit',existing)}
@@ -636,7 +637,8 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,systemN
             <strong>{message.actor_name||message.actor}</strong>
             <small>{dateFormat.format(new Date(message.created_at))}
               {message.anchor_kind==='vm'?' · ВМ: '+(row.proposed_vms.find(vm=>vm.id===message.anchor_id)?.name||row.existing_changes.find(c=>c.kind==='vm'&&c.id===message.anchor_id)?.before.name||'ВМ')
-                :message.anchor_kind==='flow'?' · Поток: '+(row.proposed_flows.find(flow=>flow.id===message.anchor_id)?.name||row.existing_changes.find(c=>c.kind==='flow'&&c.id===message.anchor_id)?.before.name||'Поток'):''}
+                :message.anchor_kind==='flow'?' · Поток: '+(row.proposed_flows.find(flow=>flow.id===message.anchor_id)?.name||row.existing_changes.find(c=>c.kind==='flow'&&c.id===message.anchor_id)?.before.name||'Поток')
+                :message.anchor_kind==='system'?' · ИС: '+(row.existing_changes.find(c=>c.kind==='system'&&c.id===message.anchor_id)?.before.name||'Информационная система'):''}
             </small><p>{message.body}</p>
           </li>)}</ol>:<p>Замечаний пока нет.</p>}
           {canComment&&<form onSubmit={event=>{event.preventDefault();sendComment()}}>

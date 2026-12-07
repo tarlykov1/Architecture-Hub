@@ -1,10 +1,16 @@
 import {randomUUID} from 'node:crypto'
-import {expect,test} from '@playwright/test'
+import {expect,test,type APIRequestContext} from '@playwright/test'
 
 const api='http://127.0.0.1:8001/api'
 type Link={id:string;source_id:string;target_id:string}
 type Relation=Link & {kind:string;description:string}
 type Flow=Link & {name:string;protocol:string;port:string}
+
+async function create<T extends {id:string}>(request:APIRequestContext,path:string,data:Record<string,unknown>){
+  const response=await request.post(api+path,{data})
+  expect(response.status(),await response.text()).toBe(201)
+  return await response.json() as T
+}
 
 test('AH-01-05: logical relationships and technical flows keep distinct IDs and endpoints',async({page,request})=>{
   await page.addInitScript(()=>sessionStorage.setItem('architecture-hub:access-token:session','browser-ci-development-token'))
@@ -12,11 +18,6 @@ test('AH-01-05: logical relationships and technical flows keep distinct IDs and 
   const from=stem+' ИС-источник',to=stem+' ИС-получатель'
   const fromVm=stem+' ВМ-источник',toVm=stem+' ВМ-получатель'
   const linkName=stem+' обмен'
-  const create=async<T extends {id:string}>(path:string,data:Record<string,unknown>)=>{
-    const response=await request.post(api+path,{data})
-    expect(response.status(),await response.text()).toBe(201)
-    return await response.json() as T
-  }
   const read=async<T extends {id:string}>(path:string,id:string)=>{
     const response=await request.get(api+path)
     expect(response.ok(),await response.text()).toBe(true)
@@ -24,14 +25,14 @@ test('AH-01-05: logical relationships and technical flows keep distinct IDs and 
     expect(row,path+' must retain '+id).toBeDefined()
     return row!
   }
-  const {id:source}=await create('/objects',{kind:'system',name:from})
-  const {id:target}=await create('/objects',{kind:'system',name:to})
-  const {id:sourceVm}=await create('/infra',{kind:'vm',system_id:source,name:fromVm})
-  const {id:targetVm}=await create('/infra',{kind:'vm',system_id:target,name:toVm})
-  const relation=await create<Relation>('/relations',{
+  const {id:source}=await create(request,'/objects',{kind:'system',name:from})
+  const {id:target}=await create(request,'/objects',{kind:'system',name:to})
+  const {id:sourceVm}=await create(request,'/infra',{kind:'vm',system_id:source,name:fromVm})
+  const {id:targetVm}=await create(request,'/infra',{kind:'vm',system_id:target,name:toVm})
+  const relation=await create<Relation>(request,'/relations',{
     kind:'depends_on',source_id:source,target_id:target,description:linkName,
   })
-  const flow=await create<Flow>('/flows',{
+  const flow=await create<Flow>(request,'/flows',{
     name:linkName,source_id:sourceVm,target_id:targetVm,protocol:'HTTPS',port:'443',
   })
   expect(new Set([source,target,sourceVm,targetVm,relation.id,flow.id]).size).toBe(6)
@@ -83,4 +84,70 @@ test('AH-01-05: logical relationships and technical flows keep distinct IDs and 
   await page.goto(logical)
   await expect(logicalEdge(relation.id)).toHaveCount(1)
   await expect(logicalEdge(flow.id)).toHaveCount(0)
+})
+
+test('AH-01-02: recover from a duplicate logical relation without losing the draft',async({page,request})=>{
+  await page.addInitScript(()=>sessionStorage.setItem('architecture-hub:access-token:session','browser-ci-development-token'))
+  const stem='QA-WORK-RelationConflict-'+randomUUID().slice(0,8)
+  const left=stem+' · Первая ИС',right=stem+' · Вторая ИС'
+  const {id:source}=await create(request,'/objects',{kind:'system',name:left})
+  const {id:target}=await create(request,'/objects',{kind:'system',name:right})
+  const vm=await create(request,'/infra',{kind:'vm',system_id:source,name:stem+' · ВМ'})
+  const existing=await create<Relation>(request,'/relations',{
+    kind:'depends_on',source_id:source,target_id:target,description:'Уже сохранённая зависимость',
+  })
+  const readPair=async()=>{
+    const res=await request.get(api+'/relations')
+    expect(res.ok(),await res.text()).toBe(true)
+    return (await res.json() as Relation[]).filter(row=>
+      [source,target].includes(row.source_id)&&[source,target].includes(row.target_id))
+  }
+
+  await page.goto('/flows?map=logical&view=register&system='+source)
+  const map=page.getByRole('region',{name:'Главная карта архитектуры'})
+  const register=map.getByRole('table',{name:'Реестр логических связей'})
+  const row=(from:string,to:string)=>register.getByRole('button',{name:'Изменить связь: '+from+' → '+to,exact:true})
+  await expect(row(left,right)).toBeVisible()
+  await map.getByRole('button',{name:'Создать связь',exact:true}).click()
+  const editor=page.getByRole('dialog',{name:'Создать логическую связь'})
+  const from=editor.getByRole('combobox',{name:/^ИС-источник/})
+  const to=editor.getByRole('combobox',{name:/^Целевая ИС/})
+  for(const field of [from,to])await expect(field.locator('option[value="'+vm.id+'"]')).toHaveCount(0)
+  await from.selectOption(source)
+  await to.selectOption(target)
+  const comment='Черновик: сохранить этот комментарий'
+  const description=editor.getByRole('textbox',{name:'Комментарий',exact:true})
+  await description.fill(comment)
+  const save=editor.getByRole('button',{name:'Сохранить связь',exact:true})
+  const response=()=>page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/relations')
+  const duplicate=response()
+  await save.click()
+  expect((await duplicate).status()).toBe(409)
+  await expect(editor).toBeVisible()
+  await expect(editor.getByRole('alert')).toHaveText('Такая направленная связь ИС уже существует')
+  await expect(from).toHaveValue(source)
+  await expect(to).toHaveValue(target)
+  await expect(description).toHaveValue(comment)
+  expect(await readPair()).toEqual([existing])
+
+  await editor.getByRole('button',{name:'Развернуть направление',exact:true}).click()
+  await expect(from).toHaveValue(target)
+  await expect(to).toHaveValue(source)
+  await expect(description).toHaveValue(comment)
+  const corrected=response()
+  await save.click()
+  const saved=await corrected
+  expect(saved.status(),await saved.text()).toBe(201)
+  const added=await saved.json() as Relation
+  expect(added).toMatchObject({source_id:target,target_id:source,kind:'depends_on',description:comment})
+  expect(added.id).not.toBe(existing.id)
+  await expect(editor).toHaveCount(0)
+  await expect(row(left,right)).toHaveCount(1)
+  await expect(row(right,left)).toHaveCount(1)
+  await page.reload()
+  await expect(row(left,right)).toHaveCount(1)
+  await expect(row(right,left)).toHaveCount(1)
+  const persisted=await readPair()
+  expect(persisted).toHaveLength(2)
+  expect(persisted).toEqual(expect.arrayContaining([existing,added]))
 })

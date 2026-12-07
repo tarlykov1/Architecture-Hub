@@ -1,5 +1,5 @@
 import {DrawerHeader} from './DrawerHeader'
-import React,{useCallback,useEffect,useState} from 'react'
+import React,{useCallback,useEffect,useRef,useState} from 'react'
 
 import {assetKinds as kinds, emptyEquipment, emptyPlace, placeName, placeLabels, placeKeys, type Asset, type Place, type Request} from './equipment'
 
@@ -21,6 +21,11 @@ export default function NetworkPathCatalog({initialAssetId='',request,flows,comp
   const [usage,setUsage]=useState<Usage[]>([])
   const [hops,setHops]=useState<Hop[]>([])
   const [loading,setLoading]=useState(true)
+  const [routeError,setRouteError]=useState('')
+  const [routeWriteError,setRouteWriteError]=useState('')
+  const [declaredOnly,setDeclaredOnly]=useState(false)
+  const [usageWarning,setUsageWarning]=useState('')
+  const usageGeneration=useRef(0)
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const [notice,setNotice]=useState('')
@@ -48,19 +53,19 @@ export default function NetworkPathCatalog({initialAssetId='',request,flows,comp
   useEffect(()=>{
     if(!loadRoute||!flowId){setHops([]);setLoading(false);return}
     let active=true
-    setLoading(true)
+    setLoading(true);setRouteError('');setRouteWriteError('');setDeclaredOnly(false)
     request<FlowPath>('/api/flows/'+flowId+'/network-path')
       .then(path=>{if(active){
         if(!path||!Array.isArray(path.hops)){
-          setHops([]);setError('Маршрут пока недоступен: сервер вернул неожиданный формат данных.');return
+          setHops([]);setRouteError('Маршрут пока недоступен: сервер вернул неожиданный формат данных.');return
         }
-        setHops(path.hops);setDirty(false);setError('')
+        setHops(path.hops);setDirty(false);setDeclaredOnly(path.declared_only===true)
       }})
-      .catch(e=>{if(active){setError('Не удалось загрузить маршрут: '+String(e));setHops([])}})
+      .catch(e=>{if(active){setRouteError('Не удалось загрузить маршрут: '+String(e));setHops([])}})
       .finally(()=>{if(active)setLoading(false)})
     return()=>{active=false}
   },[request,flowId,loadRoute])
-  function close(){if((dirty||assetForm&&assetDraft.name.trim())&&!window.confirm('Закрыть без сохранения изменений?'))return;onClose()}
+  function close(){if(busy)return;if((dirty||assetForm&&assetDraft.name.trim())&&!window.confirm('Закрыть без сохранения изменений?'))return;onClose()}
   const entries=[...segments.map(s=>({value:'segment:'+s.id,label:s.name,kind:s.kind})),...assets.map(a=>({value:'asset:'+a.id,label:a.name,kind:a.kind}))]
   function addHop(){
     const match=entries.find(e=>e.value===newTarget)
@@ -74,13 +79,21 @@ export default function NetworkPathCatalog({initialAssetId='',request,flows,comp
   function moveHop(i:number,direction:number){const j=i+direction;if(j<0||j>=hops.length)return;setHops(prev=>{const next=[...prev];[next[i],next[j]]=[next[j],next[i]];return next.map((hop,k)=>({...hop,position:k}))});setDirty(true)}
   function removeHop(i:number){setHops(prev=>prev.filter((_,j)=>i!==j).map((hop,k)=>({...hop,position:k})));setDirty(true)}
   async function savePath(){
-    if(!flowId)return
-    setBusy(true);setError('')
+    if(!flowId||!dirty||busy||loading||routeError)return
+    const generation=++usageGeneration.current
+    setBusy(true);setError('');setRouteWriteError('');setNotice('');setUsageWarning('')
+    const payload=hops.map((h,i)=>({asset_id:h.asset_id,segment_id:h.segment_id,position:i,notes:h.notes,verification:h.verification}))
     try{
-      const payload=hops.map((h,i)=>({asset_id:h.asset_id,segment_id:h.segment_id,position:i,notes:h.notes,verification:h.verification}))
       await request('/api/flows/'+flowId+'/network-path',{method:'PUT',body:JSON.stringify(payload)})
-      setDirty(false);setNotice('Маршрут сохранён как заявленная техническая модель');setUsage(await request<Usage[]>('/api/network-paths/usage'))
-    }catch(e){setError('Не удалось сохранить маршрут: '+String(e))}finally{setBusy(false)}
+    }catch(e){setRouteWriteError('Не удалось сохранить маршрут: '+String(e));return}
+    finally{setBusy(false)}
+    setDirty(false);setNotice('Маршрут сохранён как заявленная техническая модель')
+    try{
+      const current=await request<Usage[]>('/api/network-paths/usage')
+      if(generation===usageGeneration.current)setUsage(current)
+    }catch{
+      if(generation===usageGeneration.current)setUsageWarning('Список использований не обновился.')
+    }
   }
   function editAsset(asset?:Asset){setNewPlace(false);setPlace(emptyPlace);setAssetEditId(asset?.id||'');setAssetDraft(asset?{equipment:asset.equipment||emptyEquipment,name:asset.name,kind:asset.kind,description:asset.description,address:asset.address,verification:asset.verification}:{...emptyAsset,kind:inventory?'server':'firewall'});setAssetForm(true);setTab('assets')}
   async function saveAsset(event:React.FormEvent){
@@ -103,31 +116,35 @@ export default function NetworkPathCatalog({initialAssetId='',request,flows,comp
     const label=(id:string|null)=>segments.find(s=>s.id===id)?.name||'—'
     return nic.length?nic.map(n=>n.name+': '+(n.ip_address||'IP не задан')+' · '+['VRF '+label(n.vrf_id),'VLAN '+label(n.vlan_id),'зона '+label(n.zone_id)].join(' · ')).join('; '):'Сетевые интерфейсы не описаны'
   }
-  function openUsage(flow:string){if(dirty&&!window.confirm('Отменить несохранённые изменения маршрута?'))return;setTab('path');setFlowId(flow);setDirty(false);setNotice('')}
+  function openUsage(flow:string){if(busy)return;if(dirty&&!window.confirm('Отменить несохранённые изменения маршрута?'))return;setTab('path');setFlowId(flow);setDirty(false);setNotice('')}
   function hopName(h:Hop){return assets.find(a=>a.id===h.asset_id)?.name||segments.find(s=>s.id===h.segment_id)?.name||h.name||'Неизвестный объект'}
   const visibleAssets=assets.filter(a=>{const p=places.find(p=>p.id===a.equipment?.location_id);return (!placeFilter||placeFilter===(p?.id||'unassigned'))&&[a.name,kinds[a.kind],a.description,a.equipment?.model,a.equipment?.serial_number,a.equipment?.inventory_number,p&&placeName(p)].join(' ').toLowerCase().includes(assetQuery.toLowerCase())})
-  return <div className={inventory?'equipmentWorkspace':'architectureDrawerBackdrop'} data-workspace-draft={Boolean(dirty||assetForm&&assetDraft.name.trim())} onMouseDown={e=>{if(!inventory&&e.target===e.currentTarget)close()}}>
+  return <div className={inventory?'equipmentWorkspace':'architectureDrawerBackdrop'} data-workspace-draft={Boolean(dirty||assetForm&&assetDraft.name.trim())} data-workspace-save-pending={busy} onMouseDown={e=>{if(!inventory&&e.target===e.currentTarget)close()}}>
     <section className={inventory?'equipmentRegistry':'architectureDrawer networkPathDrawer'} role={inventory?'region':'dialog'} aria-modal={inventory?undefined:true} aria-label={inventory?'Оборудование':'Технический маршрут потока'}>
       {!inventory&&<DrawerHeader context={flows.find(flow=>flow.id===flowId)?.name||'Поток данных'}
         title={tab==='security'?'СЗИ потока':'Маршрут потока'} onClose={close} closeLabel="Закрыть маршрут"/>}
       {!inventory&&<p className="hint">Здесь фиксируется заявленная последовательность сетевых объектов. Она не доказывает фактическую доступность и прохождение трафика.</p>}
       {error&&<p role="alert" className="kisError">{error}</p>}{notice&&<p role="status" className="hint">{notice}</p>}
+      {usageWarning&&<p role="status">{usageWarning}</p>}
+      {tab!=='assets'&&routeWriteError&&<p role="alert" className="kisError">{routeWriteError}</p>}
+      {tab!=='assets'&&routeError&&<p role="alert" className="kisError">{routeError}</p>}
+      {tab!=='assets'&&flow&&!loading&&!routeError&&declaredOnly&&<p role="status" className="hint"><strong>Маршрут не подтверждён</strong>: указанная последовательность не доказывает прохождение трафика.</p>}
       {(!inventory||tab==='path')&&<div className="networkPathTabs" role="tablist" aria-label="Инфраструктурные данные">
-        <button type="button" role="tab" aria-selected={tab==='path'} className={tab==='path'?'current':''} onClick={()=>setTab('path')}>Маршрут данных</button>
-        <button type="button" role="tab" aria-selected={tab==='assets'} className={tab==='assets'?'current':''} onClick={()=>setTab('assets')}>Справочник объектов ({assets.length})</button>
-        {!inventory&&<button type="button" role="tab" aria-selected={tab==='security'} onClick={()=>setTab('security')}>СЗИ потока</button>}
+        <button type="button" role="tab" disabled={busy} aria-selected={tab==='path'} className={tab==='path'?'current':''} onClick={()=>setTab('path')}>Маршрут данных</button>
+        <button type="button" role="tab" disabled={busy} aria-selected={tab==='assets'} className={tab==='assets'?'current':''} onClick={()=>{if(inventory&&dirty){if(!window.confirm('Отменить несохранённые изменения маршрута?'))return;setDirty(false)}setTab('assets')}}>Справочник объектов ({assets.length})</button>
+        {!inventory&&<button type="button" role="tab" disabled={busy} aria-selected={tab==='security'} onClick={()=>setTab('security')}>СЗИ потока</button>}
       </div>}
-      {tab==='security'&&<section><h3>Средства защиты в маршруте</h3><label>Поток<select value={flowId} onChange={e=>{if(!dirty||window.confirm('Отменить изменения маршрута?')){setDirty(false);setFlowId(e.target.value)}}}>{flows.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>{loading?<p>Загрузка…</p>:hops.some(h=>['firewall','waf','ptaf','vpn'].includes(assets.find(a=>a.id===h.asset_id)?.kind||''))?<ol>{hops.filter(h=>['firewall','waf','ptaf','vpn'].includes(assets.find(a=>a.id===h.asset_id)?.kind||'')).map(h=><li key={h.asset_id}>{hopName(h)}</li>)}</ol>:<p>Для этого маршрута средства защиты не указаны.</p>}<button onClick={()=>setTab('path')}>Открыть маршрут</button></section>}
+      {tab==='security'&&<section><h3>Средства защиты в маршруте</h3><label>Поток<select value={flowId} onChange={e=>{if(!dirty||window.confirm('Отменить изменения маршрута?')){setDirty(false);setFlowId(e.target.value)}}}>{flows.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>{loading?<p>Загрузка…</p>:routeError?null:hops.some(h=>['firewall','waf','ptaf','vpn'].includes(assets.find(a=>a.id===h.asset_id)?.kind||''))?<ol>{hops.filter(h=>['firewall','waf','ptaf','vpn'].includes(assets.find(a=>a.id===h.asset_id)?.kind||'')).map(h=><li key={h.asset_id}>{hopName(h)}</li>)}</ol>:<p>Для этого маршрута средства защиты не указаны.</p>}<button onClick={()=>setTab('path')}>Открыть маршрут</button></section>}
       {tab==='path'&&<>
-        <label className="networkPathField">Поток<select aria-label="Поток для сетевого маршрута" value={flowId} onChange={e=>{if(dirty&&!window.confirm('Отменить изменения текущего маршрута?'))return;setFlowId(e.target.value);setDirty(false);setNotice('')}}><option value="">Выберите поток</option>{flows.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
+        <label className="networkPathField">Поток<select disabled={busy} aria-label="Поток для сетевого маршрута" value={flowId} onChange={e=>{if(dirty&&!window.confirm('Отменить изменения текущего маршрута?'))return;setFlowId(e.target.value);setDirty(false);setNotice('')}}><option value="">Выберите поток</option>{flows.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
         {flow&&<div className="networkPathEndpoints"><div><strong>{source?.name||'Источник не указан'}</strong><small>{endpoint(source)}</small></div><span>→</span><div><strong>{target?.name||'Получатель не указан'}</strong><small>{endpoint(target)}</small></div></div>}
-        {loading?<p role="status">Загрузка маршрута…</p>:flow&&<>
+        {loading?<p role="status">Загрузка маршрута…</p>:!routeError&&flow&&<>
           <div className="networkPathSteps" role="region" aria-label="Шаги технического маршрута">
-            {hops.map((hop,i)=><article className="networkPathStep" key={(hop.asset_id||hop.segment_id||'')+i}><div className="networkPathStepHeader"><strong>{i+1}. {hopName(hop)}</strong><span>{hop.kind||entries.find(e=>e.value.endsWith(hop.asset_id||hop.segment_id||''))?.kind||'объект'}</span></div><label>Примечание<input aria-label={'Примечание шага '+(i+1)} value={hop.notes} onChange={e=>updateHop(i,{notes:e.target.value})}/></label><label>Достоверность<select aria-label={'Достоверность шага '+(i+1)} value={hop.verification} onChange={e=>updateHop(i,{verification:e.target.value})}>{Object.entries(status).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label><div className="networkPathStepActions"><button type="button" disabled={i===0} onClick={()=>moveHop(i,-1)}>↑ Выше</button><button type="button" disabled={i===hops.length-1} onClick={()=>moveHop(i,1)}>↓ Ниже</button><button type="button" onClick={()=>removeHop(i)}>Удалить из маршрута</button></div></article>)}
+            {hops.map((hop,i)=><article className="networkPathStep" key={(hop.asset_id||hop.segment_id||'')+i}><div className="networkPathStepHeader"><strong>{i+1}. {hopName(hop)}</strong><span>{hop.kind||entries.find(e=>e.value.endsWith(hop.asset_id||hop.segment_id||''))?.kind||'объект'}</span></div><label>Примечание<input disabled={busy} aria-label={'Примечание шага '+(i+1)} value={hop.notes} onChange={e=>updateHop(i,{notes:e.target.value})}/></label><label>Достоверность<select disabled={busy} aria-label={'Достоверность шага '+(i+1)} value={hop.verification} onChange={e=>updateHop(i,{verification:e.target.value})}>{Object.entries(status).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label><div className="networkPathStepActions"><button type="button" disabled={busy||i===0} onClick={()=>moveHop(i,-1)}>↑ Выше</button><button type="button" disabled={busy||i===hops.length-1} onClick={()=>moveHop(i,1)}>↓ Ниже</button><button type="button" disabled={busy} onClick={()=>removeHop(i)}>Удалить из маршрута</button></div></article>)}
             {!hops.length&&<p className="hint">Промежуточные объекты не описаны. Это не означает прямое сетевое соединение.</p>}
           </div>
-          <div className="networkPathAdd"><label>Добавить участок<select aria-label="Добавить объект в маршрут" value={newTarget} onChange={e=>setNewTarget(e.target.value)}><option value="">Выберите VRF, VLAN, зону или средство защиты</option>{entries.map(entry=><option key={entry.value} value={entry.value}>{entry.kind.toUpperCase()} · {entry.label}</option>)}</select></label><button type="button" disabled={!newTarget} onClick={addHop}>+ Добавить</button></div>
-          <div className="networkPathSave"><button type="button" onClick={()=>{editAsset()}}>+ Новый сетевой объект</button><button type="button" className="primary" disabled={!dirty||busy} onClick={()=>void savePath()}>{busy?'Сохранение…':dirty?'Сохранить маршрут':'Изменений нет'}</button></div>
+          <div className="networkPathAdd"><label>Добавить участок<select disabled={busy} aria-label="Добавить объект в маршрут" value={newTarget} onChange={e=>setNewTarget(e.target.value)}><option value="">Выберите VRF, VLAN, зону или средство защиты</option>{entries.map(entry=><option key={entry.value} value={entry.value}>{entry.kind.toUpperCase()} · {entry.label}</option>)}</select></label><button type="button" disabled={busy||!newTarget} onClick={addHop}>+ Добавить</button></div>
+          <div className="networkPathSave"><button type="button" disabled={busy} onClick={()=>{if(!inventory||!dirty||window.confirm('Отменить несохранённые изменения маршрута?'))editAsset()}}>+ Новый сетевой объект</button><button type="button" className="primary" disabled={!dirty||busy} onClick={()=>void savePath()}>{busy?'Сохранение…':dirty?'Сохранить маршрут':'Изменений нет'}</button></div>
         </>}
       </>}
       {tab==='assets'&&<>

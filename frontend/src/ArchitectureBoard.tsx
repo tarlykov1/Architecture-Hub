@@ -923,9 +923,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
    setPreview(null);setError('');setReviewOpen(hasChanges||remaining.length>0)
    setLayoutMessage(demoMode?'Изменение потока добавлено в локальный черновик.':'Проверьте изменения потока и подтвердите запись в журнал.')
  }
- /** Direct reassignment works for every flow, including crowded or grouped arrows.
-  * The change is staged in the same review/confirmation flow as endpoint dragging. */
- const reassignSelectedFlow=()=>{
+ const reassignDraftFlow=()=>{
    if(!selectedFlow||!from||!to||from===to){
      setError('Выберите разные ВМ-источник и ВМ-получатель.');return
    }
@@ -934,19 +932,13 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
      setError('Источник или получатель отсутствует на открытой схеме.');return
    }
    const draft=changes.find(c=>c.action==='create_flow'&&c.id===selectedFlow.id)
-   if(draft){
-     recordUndo()
-     setChanges(previous=>previous.map(c=>c.action==='create_flow'&&c.id===draft.id?{...c,source_id:from,target_id:to}:c))
-     setPreview(null);setReviewOpen(true)
-   }else{
-     const original=flows.find(f=>f.id===selectedFlow.id)
-     if(!original){setError('Поток не найден в реестре. Обновите схему.');return}
-     stageExistingFlowEdit(original,flowValues(selectedFlow),from,to)
-   }
+   if(!draft)return
+   recordUndo()
+   setChanges(previous=>previous.map(c=>c.action==='create_flow'&&c.id===draft.id?{...c,source_id:from,target_id:to}:c))
+   setPreview(null);setReviewOpen(true)
    setSelectedEdgeFlowIds([selectedFlow.id])
    setFlowAnchors(previous=>({...previous,[selectedFlow.id]:automaticPorts(from,to)}))
-   // Staged reassignment is saved with the flow, not as a geometry-only edit.
-   setLayoutMessage('Новое подключение потока добавлено в черновик. Проверьте и подтвердите изменения через «Сохранить всё».')
+   setLayoutMessage('Новое подключение потока добавлено в черновик.')
    setError('')
  }
  const discardExistingFlowEdit=()=>{
@@ -961,8 +953,8 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
        else delete next[id]
        return next
      })
-     setFrom(selectedExistingFlow.source_id);setTo(selectedExistingFlow.target_id)
    }
+   setFrom(selectedExistingFlow.source_id);setTo(selectedExistingFlow.target_id)
    const remaining=changes.filter(c=>!(c.action==='update_flow'&&c.id===id))
    setChanges(remaining);setPreview(null);setReviewOpen(remaining.length>0)
    setLayoutMessage('Правка потока удалена из черновика.')
@@ -1461,7 +1453,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
        </select>
      </label>
      {outOfScopeFlowCount>0&&<small className="boardFlowScopeHint" title="Чтобы увидеть потоки других ИС, выберите нужную систему сверху">Вне схемы: {outOfScopeFlowCount}</small>}
-     {selectedFlow&&<div className="boardFlowReassign" role="group" aria-label="Переподключить выбранный поток">
+     {selectedFlow&&selectedDraftFlow&&<div className="boardFlowReassign" role="group" aria-label="Переподключить выбранный поток">
        <strong>Переподключить: {selectedFlow.name||'Поток без названия'}</strong>
 
        <label>Источник выбранного потока
@@ -1475,7 +1467,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
          </select>
        </label>
        <button type="button" disabled={!from||!to||from===to||(from===selectedFlow.source_id&&to===selectedFlow.target_id)}
-         onClick={reassignSelectedFlow}>Изменить подключение выбранного потока</button>
+         onClick={reassignDraftFlow}>Изменить подключение выбранного потока</button>
      </div>}
    </section>}
    {tool==='flow'&&!selectedFlow&&!activeEdgeFlowIds.length&&<div className="boardToolFields"><small className="boardToolHelp" title="Создайте поток двумя кликами по ВМ или протяните линию между точками подключения. Для изменения потока перетащите его маркер.">Источник → получатель</small><label>Откуда <select aria-label="Откуда" value={from} onChange={e=>setFrom(e.target.value)}><option value="">Выберите</option>{allVMs.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></label><label>Куда <select aria-label="Куда" value={to} onChange={e=>setTo(e.target.value)}><option value="">Выберите</option>{allVMs.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></label><label>Направление (при выборе вручную) <select value={direction} onChange={e=>setDirection(e.target.value as typeof direction)}><option value="forward">→</option><option value="reverse">←</option><option value="both">↔ (два потока)</option></select></label><label>Протокол <input value={protocol} onChange={e=>setProtocol(e.target.value)}/></label><label>Порт <input value={port} onChange={e=>setPort(e.target.value)}/></label><label>Защита <input value={security} onChange={e=>setSecurity(e.target.value)}/></label><button onClick={()=>{addFlow()}}>Добавить поток по выбранным компонентам</button></div>}
@@ -1493,10 +1485,16 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
      })}
    </section>}
    {tool==='flow'&&selectedExistingFlow&&selectedEffectiveFlow&&<ExistingFlowEditor ref={flowDraftRef} key={'flow-editor:'+selectedExistingFlow.id} original={flowValues(selectedExistingFlow)} current={flowValues(selectedEffectiveFlow)}
-     sourceName={allVMs.find(v=>v.id===selectedEffectiveFlow.source_id)?.name||selectedEffectiveFlow.source_id}
-     targetName={allVMs.find(v=>v.id===selectedEffectiveFlow.target_id)?.name||selectedEffectiveFlow.target_id}
+     sourceId={from} targetId={to} currentSourceId={selectedEffectiveFlow.source_id} currentTargetId={selectedEffectiveFlow.target_id}
+     endpointOptions={allVMs}
+     onSourceChange={setFrom} onTargetChange={setTo}
      staged={Boolean(selectedExistingChange)}
-     onStage={values=>stageExistingFlowEdit(selectedExistingFlow,values,selectedEffectiveFlow.source_id,selectedEffectiveFlow.target_id)} onUndo={discardExistingFlowEdit}
+     onStage={(values,sourceId,targetId)=>{
+       stageExistingFlowEdit(selectedExistingFlow,values,sourceId,targetId)
+       if(sourceId!==selectedEffectiveFlow.source_id||targetId!==selectedEffectiveFlow.target_id){
+         setFlowAnchors(previous=>({...previous,[selectedExistingFlow.id]:automaticPorts(sourceId,targetId)}))
+       }
+     }} onUndo={discardExistingFlowEdit}
      onClose={closeExistingFlow}/>}
    {tool==='flow'&&selectedExistingFlow&&
      <FlowAttributeMap key={'flow-data-map:'+selectedExistingFlow.id} flowId={selectedExistingFlow.id} request={request}/>}

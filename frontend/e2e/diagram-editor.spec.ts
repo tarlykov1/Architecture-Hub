@@ -652,6 +652,13 @@ test('saved flow edits are reviewed from VM passport and survive reloading the d
   }})
   expect(created.status()).toBe(201)
   const flowId=(await created.json()).id as string
+  const layoutUrl='http://127.0.0.1:8001/api/board/layout/'+systemId
+  const manual={source_handle:'out-bottom-2',target_handle:'in-top-2'}
+  const layout=await page.request.put(layoutUrl,{data:{
+    positions:{[source.id]:{x:60,y:60},[target.id]:{x:440,y:60}},
+    flow_anchors:{[flowId]:manual},
+  }})
+  expect(layout.ok(),await layout.text()).toBe(true)
   await page.goto('/')
   await openWorkspace(page,'Компоненты')
   await page.getByRole('group',{name:'Представление компонентов'}).getByRole('button',{name:'Схема',exact:true}).click()
@@ -688,6 +695,7 @@ test('saved flow edits are reviewed from VM passport and survive reloading the d
   const updated=(await (await page.request.get('http://127.0.0.1:8001/api/flows')).json()).find((x:{id:string})=>x.id===flowId)
   expect(updated).toMatchObject({name:'HR data verified',protocol:'HTTPS',port:'8443',
     security:'TLS',data_description:'Employee identifier and workplace',schedule:'hourly',verification:'verified'})
+  expect((await (await page.request.get(layoutUrl)).json()).flow_anchors[flowId]).toEqual(manual)
   await page.reload()
   await openWorkspace(page,'Компоненты')
   await page.getByRole('group',{name:'Представление компонентов'}).getByRole('button',{name:'Схема',exact:true}).click()
@@ -720,6 +728,13 @@ test('reconnecting one grouped flow preserves its sibling, labels and audit iden
   }
   const selected=await flow('Payroll','443','daily')
   const sibling=await flow('Work schedule','8443','hourly')
+  const layoutUrl=api+'/board/layout/'+systemId
+  const manual={source_handle:'out-bottom-2',target_handle:'in-top-2'}
+  const layout=await page.request.put(layoutUrl,{data:{
+    positions:{[source.id]:{x:60,y:60},[target.id]:{x:440,y:60},[third.id]:{x:440,y:310}},
+    flow_anchors:{[selected.id]:manual,[sibling.id]:manual},
+  }})
+  expect(layout.ok(),await layout.text()).toBe(true)
   const readPair=async()=>{
     const response=await page.request.get(api+'/flows')
     expect(response.ok()).toBe(true)
@@ -748,11 +763,17 @@ test('reconnecting one grouped flow preserves its sibling, labels and audit iden
   await expect(form.getByRole('textbox',{name:'Название потока'})).toHaveValue('Payroll')
   await expect(form.getByRole('textbox',{name:'Протокол'})).toHaveValue('HTTPS')
 
-  const reconnect=editor.getByRole('group',{name:'Переподключить выбранный поток'})
+  const reconnect=form.getByRole('group',{name:'Переподключить выбранный поток'})
+  await expect(form.locator('button[type=submit]')).toHaveCount(1)
   const receiver=reconnect.getByRole('combobox',{name:'Получатель выбранного потока',exact:true})
   await expect(receiver).toHaveValue(target.id)
+  await receiver.selectOption(source.id)
+  await form.getByLabel('Порт',{exact:true}).fill('7443')
+  await form.getByRole('button',{name:'Добавить изменение в черновик',exact:true}).click()
+  await expect(form.getByRole('alert')).toHaveText('Выберите разные компоненты отправителя и получателя.')
+  await expect(editor.getByRole('button',{name:'Черновик: 0 изменений'})).toBeDisabled()
   await receiver.selectOption(third.id)
-  await reconnect.getByRole('button',{name:'Изменить подключение выбранного потока',exact:true}).click()
+  await form.getByRole('button',{name:'Добавить изменение в черновик',exact:true}).click()
   await expect(editor.locator('.react-flow__edge')).toHaveCount(2)
   expect(await readPair()).toEqual([selected,sibling])
 
@@ -764,6 +785,7 @@ test('reconnecting one grouped flow preserves its sibling, labels and audit iden
   await expect(review).toContainText('Изменение потока: Payroll')
   await expect(review).toContainText('Было: '+source.name+' → '+target.name)
   await expect(review).toContainText('Станет: '+source.name+' → '+third.name)
+  await expect(review).toContainText('Порт: 443 → 7443')
   await expect(review).not.toContainText('Изменение потока: Work schedule')
   await review.getByRole('button',{name:'Подтвердить и записать в журнал'}).click()
   await expect(review).toHaveCount(0)
@@ -780,7 +802,11 @@ test('reconnecting one grouped flow preserves its sibling, labels and audit iden
   await label('Work schedule').click()
   await expect(selector).toHaveValue(sibling.id)
   await expect(savedReceiver).toHaveValue(target.id)
-  expect(await readPair()).toEqual([{...selected,target_id:third.id},sibling])
+  expect(await readPair()).toEqual([{...selected,target_id:third.id,port:'7443'},sibling])
+  const anchors=(await (await page.request.get(layoutUrl)).json()).flow_anchors
+  expect(anchors[sibling.id]).toEqual(manual)
+  expect(anchors[selected.id]).toMatchObject({source_handle:expect.stringMatching(/^out-/),target_handle:expect.stringMatching(/^in-/)})
+  expect(anchors[selected.id]).not.toEqual(manual)
   const response=await page.request.get(api+'/board/audit?system_id='+systemId)
   expect(response.ok()).toBe(true)
   const entries=(await response.json() as Array<{reason:string;changes:object[]}>).filter(row=>row.reason===reason)
@@ -788,7 +814,7 @@ test('reconnecting one grouped flow preserves its sibling, labels and audit iden
   expect(entries[0].changes).toHaveLength(1)
   expect(entries[0].changes[0]).toMatchObject({
     action:'update_flow',id:selected.id,
-    before:{source_id:source.id,target_id:target.id},after:{source_id:source.id,target_id:third.id},
+    before:{source_id:source.id,target_id:target.id,port:'443'},after:{source_id:source.id,target_id:third.id,port:'7443'},
   })
 })
 

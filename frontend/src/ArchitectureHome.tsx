@@ -72,7 +72,17 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
  const mapMode=sequence?'flows':mode
  const logicalMode=mapMode==='logical'
  const [fitRequest,setFitRequest]=useState(0)
- const [manualLayout,setManualLayout]=useState(false)
+ // Keep the chosen view across reloads in this tab; a new tab starts with the readable grid.
+ const [manualLayout,setManualLayout]=useState(()=>{
+  try{return sessionStorage.getItem('architecture-hub:logical-layout')==='manual'}catch{return false}
+ })
+ function chooseManualLayout(manual:boolean){
+  setManualLayout(manual)
+  try{
+   if(manual)sessionStorage.setItem('architecture-hub:logical-layout','manual')
+   else sessionStorage.removeItem('architecture-hub:logical-layout')
+  }catch{/* The current view still works if browser storage is unavailable. */}
+ }
  const editingSystems=logicalMode&&logical.editing&&canEditLayers
  const showLogicalRegister=logicalMode&&logical.register&&!editingSystems
  const [showChains,setShowChains]=useState(false)
@@ -394,7 +404,7 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
  {editAction}
  {showLogicalRegister&&logical.saveRelation&&<button type="button" className="primary" onClick={()=>setRelationEditor({})}>Создать связь</button>}
   {logicalMode&&!showLogicalRegister&&<div className="relationLayoutTools" role="group" aria-label="Раскладка логических связей">{logical.controls}
-    {Object.keys(logical.positions).length>0&&<label><input type="checkbox" disabled={editingSystems} checked={manualLayout} onChange={event=>setManualLayout(event.target.checked)}/> Ручная раскладка</label>}
+    {Object.keys(logical.positions).length>0&&<label><input type="checkbox" disabled={editingSystems} checked={manualLayout} onChange={event=>chooseManualLayout(event.target.checked)}/> Ручная раскладка</label>}
     {canEditLayers&&<button type="button" aria-pressed={editingSystems} onClick={logical.toggleEdit}>{editingSystems?'Завершить редактирование':'Редактировать схему'}</button>}
   </div>}
   {!logicalMode&&!sequence&&<div className="homeLayerToolbar" role="group" aria-label="Бизнес-области">
@@ -476,7 +486,7 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
       if(change.type!=='position'||!change.position||!shownIds.has(change.id))continue
       logical.move(change.id,change.position,baseline)
       baseline=undefined
-      setManualLayout(true)
+      if(!manualLayout)chooseManualLayout(true)
     }
    }} fitView fitViewOptions={{padding:0.15,minZoom:0.3,maxZoom:1}} nodesConnectable={editingSystems} onConnect={logical.onConnect} deleteKeyCode={null} onEdgeClick={(_,edge)=>{if(mapMode==='business')selectBusinessPair(edge.source+'|'+edge.target)}} onNodeClick={(_,node)=>{if(node.id.startsWith('component:')){onOpenComponent(node.id.slice('component:'.length));return}selectSystem(node.id)}} onPaneClick={()=>{setBusinessPair('');setProcessMenu('');setSelectedSystem('');onCloseSystem()}}><AutoFit mobileAnchorId={fittedScope===fitScope||shownIds.size<5?undefined:selectedSystem||shownSystems[0]?.id} trackNodeBounds layoutKey={fitRequest+mapMode+dependencyDirection+(chainsActive?'-chains':'')+(manualLayout?'-manual':'-grid')+(inspectorOpen?'-open':'-closed')} ignoreNodePrefixes="overlay:,component:" focusIds={compactAreas||logicalFocus?[...shownIds]:selectedSystemInfo?(mapMode==='business'?[...selectedNeighbors]:[selectedSystemInfo.id]):mapSystems.map(s=>s.id)} suspended={editingLayers||editingSystems}/><Background gap={20}/><Controls showInteractive={false} onFitView={()=>{setFittedScope(fitScope);setFitRequest(n=>n+1)}} fitViewOptions={{padding:0.2,maxZoom:1}}/>
    </ReactFlow></div>

@@ -1,4 +1,5 @@
 import {DrawerHeader} from './DrawerHeader'
+import {UnsavedFlowDecision} from './UnsavedFlowDecision'
 import {ActionBar, ActionButton, ActionIcon} from './ActionButton'
 import {WorkspaceScrollTop} from './WorkspaceScrollTop'
 import {BusinessAreaFilter,processInBusinessAreas} from './BusinessAreaFilter'
@@ -422,7 +423,7 @@ function App() {
       // Modal passport editing must not dismiss the underlying IS drawer.
       if(passportEditId)return
       const target=event.target
-      if(!(target instanceof Element)||target.closest('.details, .workspaceFilters, .homeLayerToolbar, .systemSecurityFilterBar, .architectureDrawerBackdrop, .editorBackdrop, .homeMapSearchMatches button, .react-flow__node, .systemNameLink, .systemRowActions button, .knowledgeWorkspaceList button'))return
+      if(!(target instanceof Element)||target.closest('.details, .workspaceFilters, .homeLayerToolbar, .systemSecurityFilterBar, .architectureDrawerBackdrop, .editorBackdrop, .unsavedFlowDecision, .homeMapSearchMatches button, .react-flow__node, .systemNameLink, .systemRowActions button, .knowledgeWorkspaceList button'))return
       setInspectorOpen(false)
       setInspectorExpanded(false)
     }
@@ -453,6 +454,8 @@ function App() {
   },[editorOpen])
   const [registryOpen,setRegistryOpen] = useState<'network'|'flow'|null>(null)
   const [registryDirty,setRegistryDirty] = useState(false)
+  const [flowClosePending,setFlowClosePending]=useState(false)
+  const registryFormRef=React.useRef<HTMLFormElement>(null)
   const [networkFilter,setNetworkFilter] = useState('')
   const [networkTypeFilter,setNetworkTypeFilter] = useState('all')
   const [networkDetailId,setNetworkDetailId] = useState('')
@@ -471,10 +474,14 @@ function App() {
   const [registryBusy,setRegistryBusy] = useState(false)
   const [registryError,setRegistryError] = useState('')
   const [networkDeleteBlockers,setNetworkDeleteBlockers] = useState<string[]>([])
+  const closeRegistryEditor=()=>{
+    setFlowClosePending(false);setRegistryOpen(null);setRegistryDirty(false)
+  }
   const dismissRegistryEditor=()=>{
-    if(registryBusy)return
+    if(registryBusy||flowClosePending)return
+    if(registryDirty&&registryOpen==='flow'){setFlowClosePending(true);return}
     if(registryDirty&&!window.confirm('Закрыть редактор и отменить несохранённые изменения?'))return
-    setRegistryOpen(null);setRegistryDirty(false)
+    closeRegistryEditor()
   }
   const editNetwork = (n?: Segment) => {
     setPassportEditId('');setComponentInspectId('');setCreateObjectOpen(false);setKisOpen(false)
@@ -515,7 +522,9 @@ function App() {
     setNotice('Заполните параметры потока и нажмите «Сохранить» – только после этого связь появится на схеме.')
   }
   async function saveRegistry(event: React.FormEvent) {
-    event.preventDefault();setRegistryBusy(true);setRegistryError('')
+    event.preventDefault()
+    if(!tokenReady||registryBusy||!registryOpen)return
+    setRegistryBusy(true);setRegistryError('')
     try {
       if(registryOpen==='network'){
         const uri='/api/networks'+(networkEditId?'/'+networkEditId:'')
@@ -1378,7 +1387,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     setSelected('');setSelectedFlow('');setLinkedFlowCard('');setNetworkDetailId('');setProcessDetailId('')
     setBusinessPassportId('');setBusinessEditorOpen(false);setSystemDataId('')
     setFlowDataOpen(false);setNetworkPathOpen(false);setComponentInspectId('')
-    setComponentEditing(false);setPassportEditId('');setRegistryOpen(null);setRegistryDirty(false)
+    setComponentEditing(false);setPassportEditId('');closeRegistryEditor()
     setKisOpen(false);setCreateObjectOpen(false);setEditorOpen(false);setResourceCreateSystem('');setInventoryAssetId('');setViewsMenuOpen(false);setRegistrySelected([])
     setExpandedFlowPair('');setFlowFocusOnly(false);setFlowComponentFocus('');setHighlightedFlowComponent('')
     setDiagramEditMode(false);setFlowEditMode(false);setBoardHasPendingChanges(false)
@@ -2058,7 +2067,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
         <DrawerHeader context={(registryOpen==='network'?'Сеть':'Поток данных')+(registryEditName?' · '+registryEditName:'')}
           title={registryOpen==='network'?(networkEditId?'Редактировать сеть':'Создать сеть'):(flowEditId?'Редактировать поток':'Создать поток')}
           onClose={dismissRegistryEditor} closeLabel="Закрыть редактор"/>
-        <form className="detailForm" onSubmit={saveRegistry}>
+        <form ref={registryFormRef} className="detailForm" onSubmit={saveRegistry}>
           {registryOpen==='network'?<>
             <label>Название<input required maxLength={250} value={networkName} onChange={e=>setNetworkName(e.target.value)}/></label>
             <label>Тип сети<select value={networkKind} onChange={e=>setNetworkKind(e.target.value)}><option value="zone">Зона</option><option value="vlan">VLAN</option><option value="vrf">VRF</option></select></label>
@@ -2090,6 +2099,11 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
         </form>
       </div>
     </div>}
+    {registryOpen==='flow'&&flowClosePending&&<UnsavedFlowDecision
+      canSave={tokenReady&&!registryBusy}
+      onContinue={()=>setFlowClosePending(false)}
+      onDiscard={closeRegistryEditor}
+      onSave={()=>{setFlowClosePending(false);registryFormRef.current?.requestSubmit()}}/>}
     {editorOpen&&<div className="editorBackdrop" onClick={closeInfrastructureEditor}>
       <div className="editorDialog" role="dialog" aria-modal="true" aria-label={resourceCreateSystem?'Добавить компонент':'Создание компонента и потока'} onClick={e=>e.stopPropagation()}>
         <div className="dialogHead"><h2>{resourceCreateSystem?'Добавить компонент':'Добавление объектов и потоков'}</h2><button onClick={closeInfrastructureEditor}>Закрыть ×</button></div>

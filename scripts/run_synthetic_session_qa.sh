@@ -28,9 +28,21 @@ then
 fi
 # actions/setup-python uses a tool-cache libpython outside the system loader
 # paths; carry that runtime path without forwarding application environment.
-env -i PATH="$PATH" HOME="$temp/home" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" \
-  PYTHONPATH="$root/backend" \
-  DATABASE_URL="sqlite:///$temp/session.sqlite3" ARCH_HUB_ACCESS_KEYS="{\"$key\":\"viewer\"}" \
+local_py=(env -i PATH="$PATH" HOME="$temp/home" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"
+  PYTHONPATH="$root/backend" DATABASE_URL="sqlite:///$temp/session.sqlite3")
+qa_password="$("$py" -c 'import secrets; print("synthetic-pass-" + secrets.token_hex(24))')"
+qa_secret="$("$py" -c 'import secrets; print(secrets.token_hex(32))')"
+if ! qa_hash="$("${local_py[@]}" "$py" -c 'import secrets; from app.password_auth import make_password_hash; print(make_password_hash(secrets.token_hex(24)))' 2>/dev/null)"; then
+  echo 'Synthetic session QA: password fixture setup failed.'
+  exit 1
+fi
+if ! "${local_py[@]}" ARCH_HUB_QA_FIXTURE_DIR="$temp" ARCH_HUB_QA_PASSWORD="$qa_password" \
+  "$py" "$root/scripts/seed_synthetic_qa_roles.py" >/dev/null 2>&1; then
+  echo 'Synthetic session QA: named fixture setup failed.'
+  exit 1
+fi
+"${local_py[@]}" ARCH_HUB_ACCESS_KEYS="{\"$key\":\"viewer\"}" \
+  ARCH_HUB_LOGIN_PASSWORD_HASH="$qa_hash" ARCH_HUB_SESSION_SECRET="$qa_secret" \
   "$py" -m uvicorn app.main:app --host 127.0.0.1 --port 8012 >/dev/null 2>&1 &
 api_pid=$!
 env -i PATH="$PATH" HOME="$temp/home" VITE_API_TARGET=http://127.0.0.1:8012 \
@@ -56,7 +68,7 @@ for _ in {1..30}; do
     # Clean environment, with only the local browser install forwarded.
     env -i PATH="$PATH" HOME="$HOME" CI=1 \
       PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" \
-      ARCH_HUB_QA_VIEWER_KEY="$key" ARCH_HUB_QA_OUTPUT="$temp/output" \
+      ARCH_HUB_QA_VIEWER_KEY="$key" ARCH_HUB_QA_PASSWORD="$qa_password" ARCH_HUB_QA_OUTPUT="$temp/output" \
       node node_modules/@playwright/test/cli.js test --config=playwright.synthetic-auth.config.ts 2>/dev/null
     exit $?
   fi

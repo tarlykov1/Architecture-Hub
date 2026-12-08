@@ -1,5 +1,5 @@
 import {BusinessAreaFilter,processInBusinessAreas} from './BusinessAreaFilter'
-import React, {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
+import React, {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react'
 import {architectureIcon,DiagramNodeLabel,diagramCardStyle} from './DiagramVisual'
 import {OverviewFlowEdge, type OverviewFlow} from './OverviewFlowEdge'
 import type {DependencyDirection,OverviewMode} from './workspaceRoutes'
@@ -290,6 +290,12 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
  const shownIds=new Set(shownSystems.map(system=>system.id))
  const [fittedScope,setFittedScope]=useState<string|null>(null)
  const fitScope=JSON.stringify([mode,dependencyDirection,...shownIds,selectedSystem])
+ // Preserve a deliberate viewport through late card/panel measurements. New
+ // scopes and the explicit Fit control still start with an automatic fit.
+ const manualViewportScope=useRef<string|null>(null)
+ const autoFitScope=JSON.stringify([fitScope,fitRequest,mapMode,chainsActive,manualLayout,inspectorOpen])
+ const pauseAutoFit=useCallback(()=>{manualViewportScope.current=autoFitScope},[autoFitScope])
+ const isFitPaused=useCallback(()=>manualViewportScope.current===autoFitScope,[autoFitScope])
  const graphRef=useRef<HTMLDivElement>(null)
  const [pane,setPane]=useState({width:0,height:0})
  useLayoutEffect(()=>{
@@ -489,7 +495,7 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
       baseline=undefined
       if(!manualLayout)chooseManualLayout(true)
     }
-   }} fitView fitViewOptions={{padding:0.15,minZoom:0.3,maxZoom:1}} nodesConnectable={editingSystems} onConnect={logical.onConnect} deleteKeyCode={null} onEdgeClick={(_,edge)=>{if(mapMode==='business')selectBusinessPair(edge.source+'|'+edge.target)}} onNodeClick={(_,node)=>{if(node.id.startsWith('component:')){onOpenComponent(node.id.slice('component:'.length));return}selectSystem(node.id)}} onPaneClick={()=>{setBusinessPair('');setProcessMenu('');setSelectedSystem('');onCloseSystem()}}><AutoFit mobileAnchorId={fittedScope===fitScope||shownIds.size<5?undefined:selectedSystem||shownSystems[0]?.id} trackNodeBounds layoutKey={fitRequest+mapMode+dependencyDirection+(chainsActive?'-chains':'')+(manualLayout?'-manual':'-grid')+(inspectorOpen?'-open':'-closed')} ignoreNodePrefixes="overlay:,component:" focusIds={compactAreas||logicalFocus?[...shownIds]:selectedSystemInfo?(mapMode==='business'?[...selectedNeighbors]:[selectedSystemInfo.id]):mapSystems.map(s=>s.id)} suspended={editingLayers||editingSystems}/><Background gap={20}/><Controls showInteractive={false} onFitView={()=>{setFittedScope(fitScope);setFitRequest(n=>n+1)}} fitViewOptions={{padding:0.2,maxZoom:1}}/>
+   }} onMoveStart={event=>{if(event)pauseAutoFit()}} fitView fitViewOptions={{padding:0.15,minZoom:0.3,maxZoom:1}} nodesConnectable={editingSystems} onConnect={logical.onConnect} deleteKeyCode={null} onEdgeClick={(_,edge)=>{if(mapMode==='business')selectBusinessPair(edge.source+'|'+edge.target)}} onNodeClick={(_,node)=>{if(node.id.startsWith('component:')){onOpenComponent(node.id.slice('component:'.length));return}selectSystem(node.id)}} onPaneClick={()=>{setBusinessPair('');setProcessMenu('');setSelectedSystem('');onCloseSystem()}}><AutoFit mobileAnchorId={fittedScope===fitScope||shownIds.size<5?undefined:selectedSystem||shownSystems[0]?.id} trackNodeBounds isFitPaused={isFitPaused} layoutKey={autoFitScope} ignoreNodePrefixes="overlay:,component:" focusIds={compactAreas||logicalFocus?[...shownIds]:selectedSystemInfo?(mapMode==='business'?[...selectedNeighbors]:[selectedSystemInfo.id]):mapSystems.map(s=>s.id)} suspended={editingLayers||editingSystems}/><Background gap={20}/><Controls showInteractive={false} onZoomIn={pauseAutoFit} onZoomOut={pauseAutoFit} onFitView={()=>{manualViewportScope.current=null;setFittedScope(fitScope);setFitRequest(n=>n+1)}} fitViewOptions={{padding:0.2,maxZoom:1}}/>
    </ReactFlow></div>
 
    {editingLayers&&<aside className="homeLayerDock" role="complementary" aria-label="Свойства архитектурной области">

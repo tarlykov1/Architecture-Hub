@@ -81,3 +81,29 @@ test('matrix never offers an empty export when its data could not be loaded',asy
  await alert.getByRole('button',{name:'Повторить загрузку'}).click()
  await expect(dialog.getByRole('region',{name:'Матрица потоков и атрибутов'})).toBeVisible()
 })
+
+for(const width of [1440,390]){
+ test(`flow registry opens the matrix directly without selecting a flow at ${width}px`,async({page})=>{
+  await page.setViewportSize({width,height:900})
+  await page.addInitScript(()=>sessionStorage.setItem('architecture-hub:access-token:session','browser-ci-development-token'))
+  const writes:string[]=[]
+  page.on('request',r=>{if(r.url().includes('/api/')&&!['GET','HEAD','OPTIONS'].includes(r.method()))writes.push(r.url())})
+  await page.goto('/')
+  await openWorkspace(page,'Потоки')
+  const registry=page.getByRole('region',{name:'Реестр технических потоков'})
+  await expect(registry).toBeVisible()
+  await expect(registry.getByRole('button',{pressed:true})).toHaveCount(0)
+  const matrixButton=page.getByRole('button',{name:'Матрица потоков и атрибутов',exact:true})
+  await expect(matrixButton).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+2)
+  await matrixButton.click()
+  const plane=page.getByRole('dialog',{name:'Атрибуты потоков данных'})
+  await expect(plane.getByRole('tab',{name:'Матрица',exact:true})).toHaveAttribute('aria-selected','true')
+  await expect(plane.getByRole('region',{name:'Матрица потоков и атрибутов'})).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+2)
+  await page.keyboard.press('Escape')
+  await expect(plane).toHaveCount(0)
+  await expect(registry.getByRole('button',{pressed:true})).toHaveCount(0)
+  expect(writes).toEqual([])
+ })
+}

@@ -70,6 +70,8 @@ jobs:
         working-directory: frontend
         env:
           E2E_BASE_URL: ${{ vars.E2E_BASE_URL || secrets.E2E_BASE_URL || 'https://test.web-tie.ru' }}
+          # Only a completed deployment promises that its SHA is on the server.
+          E2E_EXPECTED_REVISION: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
         run: npx playwright test --config=playwright.live.config.ts
       - name: Setup Python for failure diagnostics
         if: failure() && steps.live_test.outcome == 'failure'

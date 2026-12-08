@@ -26,17 +26,33 @@ then
   echo 'Synthetic session QA: loopback fixture ports unavailable.'
   exit 1
 fi
-env -i PATH="$PATH" HOME="$temp/home" PYTHONPATH="$root/backend" \
+# actions/setup-python uses a tool-cache libpython outside the system loader
+# paths; carry that runtime path without forwarding application environment.
+env -i PATH="$PATH" HOME="$temp/home" LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" \
+  PYTHONPATH="$root/backend" \
   DATABASE_URL="sqlite:///$temp/session.sqlite3" ARCH_HUB_ACCESS_KEYS="{\"$key\":\"viewer\"}" \
   "$py" -m uvicorn app.main:app --host 127.0.0.1 --port 8012 >/dev/null 2>&1 &
 api_pid=$!
 env -i PATH="$PATH" HOME="$temp/home" VITE_API_TARGET=http://127.0.0.1:8012 \
   node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5182 --strictPort >/dev/null 2>&1 &
 web_pid=$!
+probe() { curl --noproxy '*' -fsS --max-time 2 -o /dev/null "$1" 2>/dev/null; }
+api_ready=0
+web_ready=0
 for _ in {1..30}; do
-  if ! kill -0 "$api_pid" "$web_pid" 2>/dev/null; then break; fi
-  if curl --noproxy '*' -fsS --max-time 1 -o /dev/null http://127.0.0.1:8012/api/health 2>/dev/null &&
-     curl --noproxy '*' -fsS --max-time 1 -o /dev/null http://127.0.0.1:5182/ 2>/dev/null; then
+  if ! kill -0 "$api_pid" 2>/dev/null; then
+    echo 'Synthetic session QA: API fixture exited before readiness.'
+    exit 1
+  fi
+  if ! kill -0 "$web_pid" 2>/dev/null; then
+    echo 'Synthetic session QA: UI fixture exited before readiness.'
+    exit 1
+  fi
+  api_ready=0
+  web_ready=0
+  probe http://127.0.0.1:8012/api/health && api_ready=1
+  probe http://127.0.0.1:5182/ && web_ready=1
+  if (( api_ready && web_ready )); then
     # Clean environment, with only the local browser install forwarded.
     env -i PATH="$PATH" HOME="$HOME" CI=1 \
       PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" \
@@ -46,5 +62,5 @@ for _ in {1..30}; do
   fi
   sleep 1
 done
-echo 'Synthetic session QA: isolated fixture did not start.'
+printf 'Synthetic session QA: fixture readiness timed out (API=%d, UI=%d).\n' "$api_ready" "$web_ready"
 exit 1

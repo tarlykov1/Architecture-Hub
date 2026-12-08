@@ -18,7 +18,7 @@ async function setup(request:APIRequestContext){
  const vm2=await created(request,'/infra',{name:'QA-WORK-Directory-VM-'+suffix,kind:'vm',system_id:other.id})
  const flow=await created(request,'/flows',{name:'QA-WORK-EmployeeFlow-'+suffix,source_id:vm.id,target_id:vm2.id,protocol:'HTTPS',port:'443'})
  const attribute=await created(request,'/data-attributes',{code:'qa.work.proc.'+suffix,name:'Employee reference '+suffix,sensitivity:'internal'})
- return {suffix,main,parent,system,other,vm,vm2,flow,attribute}
+ return {suffix,category,main,parent,system,other,vm,vm2,flow,attribute}
 }
 async function open(page:Page,name:string){
  await page.addInitScript(()=>sessionStorage.setItem('architecture-hub:access-token:session','browser-ci-development-token'))
@@ -167,3 +167,70 @@ test('QA-WORK: business-process matrices and versioned Markdown export use canon
  expect(markdown).toContain('Версия паспорта: 1')
  expect(markdown).toContain('не подтверждает фактическое прохождение трафика')
 })
+
+for(const width of [1440,390]){
+ test(`business dependency matrix keeps registry roles distinct from steps, and exports the visible scope (${width}px)`,async({page,request})=>{
+  await page.setViewportSize({width,height:900})
+  const {category,main,system,other,flow}=await setup(request)
+  const outsideArea=await created(request,'/business/categories',{name:'QA-MATRIX-Area-'+main.id})
+  const parent=await created(request,'/business/processes',{name:'QA-MATRIX-Process-'+main.id,category_id:outsideArea.id})
+  const outside=await created(request,'/objects',{name:'QA-MATRIX-Outside-'+main.id,kind:'system'})
+  const role='  =Роль "ИС"; чтение'
+  const link=await created(request,'/business/system-links',{process_id:main.id,system_id:system.id,role})
+  await created(request,'/business/system-links',{process_id:parent.id,system_id:outside.id,role:'Не включать'})
+  const saved=await request.put(api+'/business/process-passports/'+main.id,{data:{
+   expected_revision:0,owner:'Владелец '+main.name,
+   steps:[
+    {name:'Один',system_id:system.id,flow_id:flow.id},
+    {name:'Два',system_id:system.id,flow_id:flow.id},
+    {name:'Три',system_id:other.id}
+   ]
+  }})
+  expect(saved.status(),await saved.text()).toBe(200)
+  const writes:string[]=[]
+  page.on('request',req=>{if(req.url().includes('/api/')&&!['GET','HEAD','OPTIONS'].includes(req.method()))writes.push(req.url())})
+  await page.addInitScript(()=>sessionStorage.setItem('architecture-hub:access-token:session','browser-ci-development-token'))
+  await page.goto('/')
+  await page.getByRole('navigation',{name:'Разделы архитектуры'}).getByRole('button',{name:'Бизнес-процессы',exact:true}).click()
+  await page.getByRole('button',{name:'Матрица зависимостей',exact:true}).click()
+  const section=page.getByRole('region',{name:'Матрица бизнес-процессов',exact:true})
+  const search=section.getByRole('textbox',{name:'Поиск процесса в матрице'})
+  await search.fill('  ВЛАДЕЛЕЦ '+main.name.toUpperCase()+'  ')
+  const grid=section.getByRole('region',{name:'Таблица зависимостей БП'})
+  const linked=grid.getByRole('button',{name:'Открыть БП '+main.name+' для объекта '+system.name,exact:true})
+  await expect(linked).toContainText('=Роль "ИС"; чтение')
+  await expect(linked).toContainText('Реестр и шаги БП · 2')
+  await expect(grid.getByRole('button',{name:'Открыть БП '+main.name+' для объекта '+other.name,exact:true})).toContainText('В шагах БП')
+  await expect(grid.getByRole('columnheader',{name:outside.name,exact:true})).toHaveCount(0)
+  await expect(section.getByText('1 БП · 2 объектов · 2 отметок',{exact:true})).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+2)
+  const download=async()=>{
+   const event=page.waitForEvent('download')
+   await section.getByRole('button',{name:'Скачать CSV'}).click()
+   const file=await event
+   return {name:file.suggestedFilename(),csv:await readFile((await file.path())!,'utf8')}
+  }
+  const systems=await download()
+  expect(systems.name).toBe('architecture-hub-process-systems.csv')
+  expect(systems.csv.charCodeAt(0)).toBe(0xfeff)
+  expect(systems.csv.trimEnd().split('\r\n')).toHaveLength(3)
+  expect(systems.csv).toContain(`"Реестр и шаги БП";"${link.id}";"'  =Роль ""ИС""; чтение";"2"`)
+  expect(systems.csv).toContain(`"${other.id}";"${other.name}";"Шаги БП";"";"";"1"`)
+  expect(systems.csv).not.toContain(parent.id)
+  expect(systems.csv).not.toContain(outside.id)
+  await section.getByRole('button',{name:'БП × Потоки',exact:true}).click()
+  const flows=await download()
+  expect(flows.name).toBe('architecture-hub-process-flows.csv')
+  expect(flows.csv.trimEnd().split('\r\n')).toHaveLength(2)
+  expect(flows.csv).toContain(`"${flow.id}";"${flow.name}";"Шаги БП";"";"";"2"`)
+  await section.getByRole('button',{name:'БП × ИС',exact:true}).click()
+  const areas=page.getByRole('group',{name:'Выбор бизнес-областей'})
+  await areas.getByRole('button',{name:category.name,exact:true}).click()
+  await search.clear()
+  await expect(grid.getByRole('columnheader',{name:outside.name,exact:true})).toHaveCount(0)
+  expect((await download()).csv).not.toContain(parent.id)
+  await search.fill('NO_MATCH_'+main.id)
+  await expect(section.getByRole('button',{name:'Скачать CSV'})).toBeDisabled()
+  expect(writes).toEqual([])
+ })
+}

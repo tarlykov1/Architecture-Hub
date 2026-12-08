@@ -10,7 +10,7 @@ import re
 import ipaddress
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Literal
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
@@ -4388,14 +4388,89 @@ def get_technical_decision(decision_id: UUID, request: Request, db: Session = De
     return _decision_response(_decision_item(decision_id, db), db, request)
 
 
+# Stable audit ID makes confirmation idempotent without adding a column/table.
+_DECISION_IMPLEMENTATION_NAMESPACE = UUID("3c29d4ca-cce2-4ac4-9aff-cb75a04547ed")
+
+
+def _decision_implementation_audit_id(row: TechnicalDecision) -> UUID:
+    return uuid5(_DECISION_IMPLEMENTATION_NAMESPACE, f"{row.id}:{row.revision}")
+
+
+def _can_confirm_implementation(request: Request) -> bool:
+    return (getattr(request.state, "auth_kind", None) == "named_user"
+            and getattr(request.state, "role", None) in ("admin", "architect"))
+
+
+def _implementation_matches(row: TechnicalDecision, db: Session, checks: list[dict[str, Any]]) -> bool:
+    # Hidden or unsupported items must not disappear from the acceptance scope.
+    return (not row.proposed_vms and not row.proposed_flows and bool(checks)
+            and len(checks) == len(read_staged(row, db))
+            and all(check["result"] in ("matches", "absent") for check in checks))
+
+
+def _implementation_receipt(db: Session, event: BoardAudit) -> dict:
+    actor = event.actor
+    user = db.get(AuthUser, UUID(actor.removeprefix("user:"))) if actor.startswith("user:") else None
+    timestamp = event.timestamp
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    return {
+        "audit_id": str(event.id),
+        "confirmed_at": timestamp.isoformat(),
+        "confirmed_by": (user.display_name or user.username) if user else actor,
+    }
+
+
 @app.get("/api/technical-decisions/{decision_id}/reconciliation")
 def get_decision_reconciliation(decision_id: UUID, request: Request, db: Session = Depends(db_session)):
     row = _decision_item(decision_id, db)
     if row.status != "published":
         raise HTTPException(409, "Сверка доступна после публикации документа")
     checks = reconcile_existing_changes(row, db, lambda layer: _can_read_decision_layer(request, layer))
-    return JSONResponse({"revision": row.revision, "checks": checks},
-                        headers={"Cache-Control": "private, no-store"})
+    result: dict[str, Any] = {"revision": row.revision, "checks": checks}
+    if _can_confirm_implementation(request):
+        event = db.get(BoardAudit, _decision_implementation_audit_id(row))
+        matches = _implementation_matches(row, db, checks)
+        result["implementation"] = {
+            "can_confirm": matches and event is None,
+            "matches_now": matches,
+            "receipt": _implementation_receipt(db, event) if event else None,
+        }
+    return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
+
+
+@app.post("/api/technical-decisions/{decision_id}/implementation-confirmation")
+def confirm_decision_implementation(decision_id: UUID, payload: TechnicalDecisionTransition,
+                                    request: Request, db: Session = Depends(db_session)):
+    if not _can_confirm_implementation(request):
+        raise HTTPException(403, "Требуется персональный вход архитектора или администратора")
+    row = _decision_item(decision_id, db)
+    if row.status != "published" or row.revision != payload.expected_revision:
+        raise HTTPException(409, "Откройте актуальную опубликованную версию решения")
+    event_id = _decision_implementation_audit_id(row)
+    event = db.get(BoardAudit, event_id)
+    if event is None:
+        # Re-read the registry at confirmation; never trust a result from the browser.
+        checks = reconcile_existing_changes(row, db, lambda layer: _can_read_decision_layer(request, layer))
+        if not _implementation_matches(row, db, checks):
+            raise HTTPException(409, "Не все изменения можно сверить или они не совпадают с реестром")
+        event = BoardAudit(
+            id=event_id, actor=board_actor(request),
+            reason="Подтверждена сверка внедрения технического решения",
+            changes=[{
+                "action": "confirm_technical_decision_implementation", "id": str(row.id),
+                "system_id": str(row.system_id), "before": None, "after": {"revision": row.revision, "checks_count": len(checks)},
+            }],
+        )
+        db.add(event)
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            event = db.get(BoardAudit, event_id)
+            if event is None:
+                raise
+    return JSONResponse(_implementation_receipt(db, event), headers={"Cache-Control": "private, no-store"})
 
 
 @app.put("/api/technical-decisions/{decision_id}")

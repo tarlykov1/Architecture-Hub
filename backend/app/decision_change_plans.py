@@ -1,6 +1,6 @@
-"""Isolated plans to modify/remove existing information systems, VMs, flows, network metadata and business links.
+"""Isolated plans for registered objects and proposed business links.
 
-All edits stay in technical_decisions.existing_changes until a separate,
+All edits stay in the decision change-plan JSON until a separate,
 explicitly verified implementation workflow. Publishing an approved decision
 never updates registered infrastructure or flow records.
 """
@@ -58,8 +58,8 @@ LENGTHS = {
 class ExistingChangeInput(BaseModel):
     """Client sends desired changes; the backend owns original fact snapshots."""
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["system", "vm", "flow", "segment", "business_link"]
-    action: Literal["update", "remove"]
+    kind: Literal["system", "vm", "flow", "segment", "business_link", "new_business_link"]
+    action: Literal["update", "remove", "create"]
     id: UUID
     fields: dict[str, str] = Field(default_factory=dict, max_length=10)
     # Snapshots are read-only echo fields; clients cannot decide what is true.
@@ -72,7 +72,12 @@ class ExistingChangeInput(BaseModel):
         allowed = {
             "system": SYSTEM_FIELDS, "vm": VM_FIELDS,
             "flow": FLOW_FIELDS, "segment": SEGMENT_FIELDS, "business_link": {"role"},
+            "new_business_link": {"role"},
         }[self.kind]
+        if (self.kind == "new_business_link") != (self.action == "create"):
+            raise ValueError("Create is only supported for a proposed business link")
+        if self.action == "create" and set(self.fields) != {"role"}:
+            raise ValueError("Choose a role for the proposed business link")
         if self.kind == "business_link" and self.action == "remove":
             raise ValueError("Business link removal is not supported in a decision draft")
         if self.kind == "segment" and self.action == "remove":
@@ -122,6 +127,31 @@ def eligible_business_links(system_id: UUID, db: Session):
     return db.execute(select(ProcessSystem, BusinessProcess.name).join(
         BusinessProcess, BusinessProcess.id == ProcessSystem.process_id
     ).where(ProcessSystem.system_id == system_id).order_by(BusinessProcess.name, ProcessSystem.id)).all()
+
+
+def eligible_business_processes(system_id: UUID, db: Session):
+    from .main import BusinessProcess, ProcessSystem
+    linked = select(ProcessSystem.process_id).where(ProcessSystem.system_id == system_id)
+    return db.scalars(select(BusinessProcess).where(
+        BusinessProcess.id.not_in(linked)
+    ).order_by(BusinessProcess.name, BusinessProcess.id)).all()
+
+
+def proposed_business_link(system_id: UUID, process_id: UUID, role: str, db: Session):
+    # The proposal ID is the canonical process ID; the system is always
+    # derived from the decision, never supplied by a client snapshot.
+    from .main import ArchitectureObject, BusinessProcess, ProcessSystem
+    process = db.get(BusinessProcess, process_id)
+    system = db.get(ArchitectureObject, system_id)
+    if process is None or system is None or system.kind != "system":
+        raise HTTPException(422, "Выберите действующий бизнес-процесс и ИС")
+    present = db.scalar(select(ProcessSystem.id).where(
+        ProcessSystem.process_id == process_id, ProcessSystem.system_id == system_id
+    ).limit(1))
+    if present is not None:
+        raise HTTPException(409, "Связь этой ИС с бизнес-процессом уже есть в реестре")
+    return {"name": process.name, "process_id": str(process.id),
+            "system_id": str(system_id), "role": role}
 
 
 def snapshot(kind: str, item_id: UUID, db: Session) -> dict[str, str] | None:
@@ -246,6 +276,14 @@ def compare_registered_change(
     ) else set()
     output: list[dict[str, Any]] = []
     for change in changes:
+        if change.kind == "new_business_link":
+            after = proposed_business_link(row.system_id, change.id, change.fields["role"], db)
+            output.append({
+                "kind": change.kind, "id": str(change.id), "action": "create",
+                "fields": change.fields, "before": {}, "after": after,
+                "impacts": ["БП: " + after["name"]],
+            })
+            continue
         if change.kind == "segment" and change.id not in segment_ids:
             if (change.kind, str(change.id)) in existing:
                 raise HTTPException(409, "Network segment is no longer linked to selected system interfaces")
@@ -348,6 +386,14 @@ def staged_architecture_stale(row: Any, db: Session) -> bool:
     ) else set()
     for changed in changes:
         item_id = UUID(str(changed["id"]))
+        if changed["kind"] == "new_business_link":
+            try:
+                after = proposed_business_link(row.system_id, item_id, changed["fields"]["role"], db)
+            except HTTPException:
+                return True
+            if after != changed.get("after"):
+                return True
+            continue
         if changed["kind"] == "segment" and item_id not in segment_ids:
             return True
         if snapshot(changed["kind"], item_id, db) != changed.get("before"):

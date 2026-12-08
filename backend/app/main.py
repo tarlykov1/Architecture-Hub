@@ -4018,7 +4018,8 @@ app.include_router(monitoring_router)
 # "Published" publishes an approved document/diagram, never deploys a VM or flow.
 REVIEW_SERVICES = {"engineer", "security", "business_owner", "architect"}
 from .decision_change_plans import (
-    ExistingChangeInput, compare_registered_change, eligible_business_links, eligible_segments, read_staged,
+    ExistingChangeInput, compare_registered_change, eligible_business_links, eligible_business_processes,
+    eligible_segments, read_staged,
     staged_architecture_stale, verify_staged_architecture, write_staged,
 )
 
@@ -4278,7 +4279,7 @@ def _can_read_decision_layer(request: Request, layer: str) -> bool:
     return role is None or ROLE_ACCESS.get(role, {}).get(layer) in ("read", "write")
 
 
-def _decision_response(row: TechnicalDecision, db: Session, request: Request | None = None):
+def _decision_response(row: TechnicalDecision, db: Session, request: Request, *, details: bool = True):
     def actor_name(actor: str) -> str:
         if actor.startswith("user:"):
             try:
@@ -4299,13 +4300,16 @@ def _decision_response(row: TechnicalDecision, db: Session, request: Request | N
         "service": item.service, "actor": item.actor, "actor_name": actor_name(item.actor),
         "verdict": item.verdict, "note": item.note, "created_at": item.created_at.isoformat(),
     } for item in review_rows if item.revision == row.revision}
+    can_read_business = _can_read_decision_layer(request, "business")
+    visible_staged = [change for change in read_staged(row, db)
+                      if can_read_business or change["kind"] != "new_business_link"]
     result = {
         "id": str(row.id), "title": row.title, "description": row.description,
         "system_id": str(row.system_id), "status": row.status,
         "author": row.author, "author_name": actor_name(row.author), "revision": row.revision,
         "required_services": row.required_services,
         "approvals": list(current_reviews.values()),
-        "existing_changes_count": len(read_staged(row, db)),
+        "existing_changes_count": len(visible_staged),
         "base_changed": bool(row.base_hash) and (
             _decision_current_baseline(row, db) != row.base_hash
             or staged_architecture_stale(row, db)
@@ -4314,13 +4318,13 @@ def _decision_response(row: TechnicalDecision, db: Session, request: Request | N
         "updated_at": row.updated_at.isoformat(),
         "published_at": row.published_at.isoformat() if row.published_at else None,
     }
-    if request is not None:
+    if details:
         comments = db.scalars(select(TechnicalDecisionComment).where(
             TechnicalDecisionComment.decision_id == row.id
         ).order_by(TechnicalDecisionComment.created_at)).all()
         result["proposed_vms"] = row.proposed_vms
         result["proposed_flows"] = row.proposed_flows
-        result["existing_changes"] = read_staged(row, db)
+        result["existing_changes"] = visible_staged
         can_edit = board_actor(request) == row.author or getattr(request.state, "role", None) in ("admin", "architect")
         if can_edit and row.status in ("draft", "changes_requested") and _can_read_decision_layer(request, "networks"):
             result["eligible_segments"] = [
@@ -4328,10 +4332,14 @@ def _decision_response(row: TechnicalDecision, db: Session, request: Request | N
                  "description": segment.description or ""}
                 for segment in eligible_segments(row.system_id, db)
             ]
-        if can_edit and row.status in ("draft", "changes_requested") and _can_read_decision_layer(request, "business"):
+        if can_edit and row.status in ("draft", "changes_requested") and can_read_business:
             result["eligible_business_links"] = [
                 {"id": str(link.id), "name": process_name, "role": link.role}
                 for link, process_name in eligible_business_links(row.system_id, db)
+            ]
+            result["eligible_business_processes"] = [
+                {"id": str(process.id), "name": process.name}
+                for process in eligible_business_processes(row.system_id, db)
             ]
         result["review_history"] = [{
             "revision": item.revision, "service": item.service,
@@ -4349,9 +4357,9 @@ def _decision_response(row: TechnicalDecision, db: Session, request: Request | N
 
 
 @app.get("/api/technical-decisions")
-def list_technical_decisions(db: Session = Depends(db_session)):
+def list_technical_decisions(request: Request, db: Session = Depends(db_session)):
     rows = db.scalars(select(TechnicalDecision).order_by(TechnicalDecision.updated_at.desc())).all()
-    return [_decision_response(row, db) for row in rows]
+    return [_decision_response(row, db, request, details=False) for row in rows]
 
 
 @app.post("/api/technical-decisions", status_code=201)
@@ -4393,7 +4401,10 @@ def edit_technical_decision(decision_id: UUID, payload: TechnicalDecisionDraftIn
     if payload.existing_changes is not None:
         if any(c.kind == "segment" for c in payload.existing_changes) and not _can_read_decision_layer(request, "networks"):
             raise HTTPException(403, "Network registry access is required to plan a segment edit")
-        if any(c.kind == "business_link" for c in payload.existing_changes) and not _can_read_decision_layer(request, "business"):
+        if not _can_read_decision_layer(request, "business") and (
+            any(c.kind in ("business_link", "new_business_link") for c in payload.existing_changes)
+            or any(c["kind"] == "new_business_link" for c in staged_before)
+        ):
             raise HTTPException(403, "Business registry access is required to plan a link edit")
         planned = compare_registered_change(
             row, payload.existing_changes, db, payload.proposed_vms, payload.proposed_flows
@@ -4418,7 +4429,7 @@ def edit_technical_decision(decision_id: UUID, payload: TechnicalDecisionDraftIn
     row.updated_at = datetime.now(timezone.utc)
     audit_direct_edit(db, request, "update_technical_decision", row.id, old,
                       {"title": row.title, "vms": len(row.proposed_vms), "flows": len(row.proposed_flows),
-                       "existing_changes": len(planned), "affected_ids": [c["id"] for c in planned]},
+                       "existing_changes": len(planned), "affected_ids": [c["id"] for c in planned if c["kind"] != "new_business_link"]},
                       "Изменён проект технического решения " + row.title)
     db.commit()
     return _decision_response(row, db, request)
@@ -4556,8 +4567,7 @@ def publish_technical_decision(decision_id: UUID, payload: TechnicalDecisionTran
     _decision_editor(row, request)
     if row.status != "approved":
         raise HTTPException(409, "All required services must approve this decision first")
-    if row.revision != payload.expected_revision:
-        raise HTTPException(409, "Decision changed in another session")
+    _lock_decision_version(row, payload.expected_revision, db)
     if _decision_current_baseline(row, db) != row.base_hash:
         raise HTTPException(409, "Live architecture changed after review; rework the proposal")
     verify_staged_architecture(row, db)

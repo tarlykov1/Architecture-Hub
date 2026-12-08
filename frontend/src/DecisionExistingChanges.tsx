@@ -1,14 +1,15 @@
 import {useEffect,useMemo,useState} from 'react'
 import './decisionExistingChanges.css'
 
-export type ExistingKind='system'|'vm'|'flow'|'segment'|'business_link'
+export type ExistingKind='system'|'vm'|'flow'|'segment'|'business_link'|'new_business_link'
+export type DecisionBusinessProcess={id:string;name:string}
 export type DecisionBusinessLink={id:string;name:string;role:string}
 export type DecisionSegment={id:string;name:string;kind:'zone'|'vlan'|'vrf';description:string}
 type System={id:string;name:string;description?:string}
 export type ExistingChange={
   id:string
   kind:ExistingKind
-  action:'update'|'remove'
+  action:'update'|'remove'|'create'
   fields:Record<string,string>
   before:Record<string,string>
   after:Record<string,string>|null
@@ -29,7 +30,7 @@ const SEGMENT_TYPES={zone:'Зона',vlan:'VLAN',vrf:'VRF'}
 const SEGMENT_KEYS=['description']
 const BUSINESS_KEYS=['role']
 const SYSTEM_KEYS=['name','description']
-const kindLabels:Record<ExistingKind,string>={system:'ИС',vm:'ВМ',flow:'Поток',segment:'Сетевой сегмент',business_link:'Связь ИС с БП'}
+const kindLabels:Record<ExistingKind,string>={system:'ИС',vm:'ВМ',flow:'Поток',segment:'Сетевой сегмент',business_link:'Связь ИС с БП',new_business_link:'Связь ИС с БП'}
 const VM_KEYS=['name','kind','description','environment']
 const FLOW_KEYS=['name','source_id','target_id','protocol','port','data_description','security','schedule','verification']
 
@@ -42,13 +43,14 @@ export function existingDiff(change:ExistingChange){
 }
 export function existingSummary(changes:ExistingChange[]){
   return {
+    created:changes.filter(c=>c.action==='create').length,
     changed:changes.filter(c=>c.action==='update').length,
     removed:changes.filter(c=>c.action==='remove').length,
   }
 }
 
 export function DecisionExistingChanges({
-  systemId,system,items,flows,segments,businessLinks,changes,editable,busy,onSave,onFocus,onDirtyChange,
+  systemId,system,items,flows,segments,businessLinks,businessProcesses,changes,editable,busy,onSave,onFocus,onDirtyChange,
   initialTarget,
 }:{
   systemId:string
@@ -57,6 +59,7 @@ export function DecisionExistingChanges({
   flows:Flow[]
   segments?:DecisionSegment[]
   businessLinks?:DecisionBusinessLink[]
+  businessProcesses?:DecisionBusinessProcess[]
   changes:ExistingChange[]
   editable:boolean
   busy:boolean
@@ -70,7 +73,7 @@ export function DecisionExistingChanges({
   const localFlows=useMemo(()=>flows.filter(f=>localIds.has(f.source_id)||localIds.has(f.target_id)),[flows,localIds])
   const [kind,setKind]=useState<ExistingKind>('vm')
   const [id,setId]=useState('')
-  const [action,setAction]=useState<'update'|'remove'>('update')
+  const [action,setAction]=useState<ExistingChange['action']>('update')
   const [values,setValues]=useState<Record<string,string>>({})
   const [error,setError]=useState('')
   const [editing,setEditing]=useState(false)
@@ -80,7 +83,7 @@ export function DecisionExistingChanges({
   const selectedSystem=system?.id===systemId?system:undefined
   const selectedSegment=segments?.find(x=>x.id===id)
   const selectedBusinessLink=businessLinks?.find(x=>x.id===id)
-  const candidates=kind==='system'?(selectedSystem?[selectedSystem]:[]):kind==='vm'?local:kind==='segment'?segments||[]:kind==='business_link'?businessLinks||[]:localFlows
+  const candidates=kind==='system'?(selectedSystem?[selectedSystem]:[]):kind==='vm'?local:kind==='segment'?segments||[]:kind==='business_link'?businessLinks||[]:kind==='new_business_link'?businessProcesses||[]:localFlows
   const registered=kind==='system'&&selectedSystem?.id===id?{name:selectedSystem.name,description:selectedSystem.description||''}:kind==='vm'&&selectedVM?{
     name:selectedVM.name,kind:selectedVM.kind,description:selectedVM.description||'',
     environment:String(selectedVM.details?.environment||''),
@@ -90,11 +93,12 @@ export function DecisionExistingChanges({
     data_description:selectedFlow.data_description||'',security:selectedFlow.security||'',
     schedule:selectedFlow.schedule||'',verification:selectedFlow.verification||'draft',
   }:{}
-  const keys=kind==='system'?SYSTEM_KEYS:kind==='vm'?VM_KEYS:kind==='segment'?SEGMENT_KEYS:kind==='business_link'?BUSINESS_KEYS:FLOW_KEYS
+  const keys=kind==='system'?SYSTEM_KEYS:kind==='vm'?VM_KEYS:kind==='segment'?SEGMENT_KEYS:(kind==='business_link'||kind==='new_business_link')?BUSINESS_KEYS:FLOW_KEYS
+  const defaultAction=(kind:ExistingKind):ExistingChange['action']=>kind==='new_business_link'?'create':'update'
   const expectedValues={...registered,...(selectedChange?.after||{})}
   const unsaved=editing&&!!id&&(
-    action!==(selectedChange?.action||'update')||
-    (action==='update'&&keys.some(key=>
+    action!==(selectedChange?.action||defaultAction(kind))||
+    (action!=='remove'&&keys.some(key=>
       (values[key]||'')!==(expectedValues[key as keyof typeof expectedValues]||'')
     ))
   )
@@ -110,12 +114,14 @@ export function DecisionExistingChanges({
       !window.confirm('Есть несохранённые изменения действующего объекта. Отбросить их?'))return
     setKind(nextKind);setId(nextId);setError('')
     const entry=changes.find(c=>c.kind===nextKind&&c.id===nextId)
-    setAction(entry?.action||'update')
+    setAction(entry?.action||defaultAction(nextKind))
     const businessLink=nextKind==='business_link'?businessLinks?.find(x=>x.id===nextId):undefined
     const segment=nextKind==='segment'?segments?.find(x=>x.id===nextId):undefined
     const v=nextKind==='vm'?local.find(x=>x.id===nextId):localFlows.find(x=>x.id===nextId)
     if(nextKind==='system'&&selectedSystem?.id===nextId){
       setValues({name:selectedSystem.name,description:selectedSystem.description||'',...(entry?.after||{})})
+    }else if(nextKind==='new_business_link'){
+      setValues({role:entry?.after?.role||''})
     }else if(businessLink){
       setValues({role:businessLink.role,...(entry?.after||{})})
     }else if(segment){
@@ -152,6 +158,10 @@ export function DecisionExistingChanges({
         fields[key]=values[key]||''
       }
     }
+    if(action==='create'&&!values.role?.trim()){
+      setError('Укажите роль ИС в процессе.')
+      return
+    }
     if(action==='update'&&!Object.keys(fields).length){
       setError('Изменений нет. Укажите отличающееся значение.')
       return
@@ -168,19 +178,19 @@ export function DecisionExistingChanges({
   const count=existingSummary(changes)
   return <section className="decisionExistingChanges" aria-label="Изменения действующей архитектуры">
     <header className="decisionExistingHeader">
-      <div><h4>Действующие объекты – план изменений</h4>
+      <div><h4>Объекты реестра и новые связи – план изменений</h4>
         <small>Изменения остаются в проекте и не применяются к реестру.</small>
       </div>
-      <span>{count.changed} изменено · {count.removed} к удалению</span>
+      <span>{count.created>0&&count.created+' новых связей · '}{count.changed} изменено · {count.removed} к удалению</span>
     </header>
     <div className="decisionExistingList">
       {changes.map(change=>{
-        const target=change.kind==='system'?selectedSystem:change.kind==='vm'?items.find(i=>i.id===change.id):change.kind==='segment'?segments?.find(i=>i.id===change.id):change.kind==='business_link'?businessLinks?.find(i=>i.id===change.id):flows.find(i=>i.id===change.id)
+        const target=change.kind==='system'?selectedSystem:change.kind==='vm'?items.find(i=>i.id===change.id):change.kind==='segment'?segments?.find(i=>i.id===change.id):change.kind==='business_link'?businessLinks?.find(i=>i.id===change.id):change.kind==='new_business_link'?businessProcesses?.find(i=>i.id===change.id):flows.find(i=>i.id===change.id)
         return <article key={change.kind+':'+change.id} className={'decisionExistingCard '+change.action}>
           <header>
-            <span>{change.action==='update'?'Изменится':'Планируется удаление'} · {kindLabels[change.kind]}</span>
-            <strong>{change.before.name||target?.name||change.id}</strong>
-            {editable&&<button type="button" disabled={busy||((change.kind==='segment'||change.kind==='business_link')&&!target)} onClick={()=>choose(change.kind,change.id)}>Изменить план</button>}
+            <span>{change.action==='create'?'Планируется создание':change.action==='update'?'Изменится':'Планируется удаление'} · {kindLabels[change.kind]}</span>
+            <strong>{change.before.name||change.after?.name||target?.name||change.id}</strong>
+            {editable&&<button type="button" disabled={busy||((change.kind==='segment'||change.kind==='business_link'||change.kind==='new_business_link')&&!target)} onClick={()=>choose(change.kind,change.id)}>Изменить план</button>}
           </header>
           <table><thead><tr><th>Поле</th><th>Было</th><th>Планируется</th></tr></thead><tbody>{existingDiff(change).map(diff=><tr key={diff.key}>
             <th scope="row">{diff.label}</th><td>{fieldName(diff.key,diff.before)}</td>
@@ -215,17 +225,18 @@ export function DecisionExistingChanges({
         <option value="flow">Технический поток</option>
         {segments&&<option value="segment">Сетевой сегмент</option>}
         {businessLinks&&<option value="business_link">Связь ИС с бизнес-процессом</option>}
+        {businessProcesses&&<option value="new_business_link">Новая связь ИС с бизнес-процессом</option>}
       </select></label>
-      <label>Объект<select aria-label="Действующий объект для изменения" value={id} onChange={e=>choose(kind,e.target.value)}>
-        <option value="">Выберите объект</option>
+      <label>{kind==='new_business_link'?'Бизнес-процесс':'Объект'}<select aria-label={kind==='new_business_link'?'Бизнес-процесс':'Действующий объект для изменения'} value={id} onChange={e=>choose(kind,e.target.value)}>
+        <option value="">{kind==='new_business_link'?'Выберите бизнес-процесс':'Выберите объект'}</option>
         {candidates.map(item=><option key={item.id} value={item.id}>{item.name}{kind==='segment'?' · '+SEGMENT_TYPES[(item as DecisionSegment).kind]:''}</option>)}
       </select></label>
       {id&&editing&&<form onSubmit={stage}>
-        <label>Действие<select aria-label="Планируемое действие" value={action} onChange={e=>setAction(e.target.value as 'update'|'remove')}>
+        {kind!=='new_business_link'&&<label>Действие<select aria-label="Планируемое действие" value={action} onChange={e=>setAction(e.target.value as 'update'|'remove')}>
           <option value="update">Изменить параметры</option>
           {(kind==='vm'||kind==='flow')&&<option value="remove">Запланировать удаление</option>}
-        </select></label>
-        {action==='update'?<div className="decisionExistingFields">
+        </select></label>}
+        {action!=='remove'?<div className="decisionExistingFields">
           {keys.map(key=><label key={key}>{labels[key]}
             {(key==='kind'||key==='verification')?<select aria-label={'Новое значение: '+labels[key]} value={values[key]||''}
               onChange={e=>setValues(v=>({...v,[key]:e.target.value}))}>
@@ -250,6 +261,7 @@ export function DecisionExistingChanges({
         </div>
       </form>}
       {kind==='segment'&&<small>{segments?.length?'Доступно только описание. Привязки, маршруты и настройки сети не изменятся.':'У компонентов этой ИС нет интерфейсов, привязанных к сегментам.'}</small>}
+      {kind==='new_business_link'&&<small>{businessProcesses?.length?'Связь с выбранным процессом появится только в проекте.':'Нет доступных процессов без связи с этой ИС.'}</small>}
       {kind==='business_link'&&<small>{businessLinks?.length?'Можно предложить роль ИС в процессе. Связь и её участники в реестре останутся прежними.':'У этой ИС пока нет задокументированных связей с бизнес-процессами.'}</small>}
       {!id&&kind==='vm'&&<small>Для удаления ВМ сначала запланируйте удаление её подключённых потоков и отсоединение сетевых интерфейсов.</small>}
     </div>}

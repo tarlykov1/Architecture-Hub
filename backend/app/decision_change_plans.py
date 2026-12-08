@@ -1,4 +1,4 @@
-"""Isolated plans to modify/remove existing VMs and technical flows.
+"""Isolated plans to modify/remove existing information systems, VMs, flows and network metadata.
 
 All edits stay in technical_decisions.existing_changes until a separate,
 explicitly verified implementation workflow. Publishing an approved decision
@@ -40,6 +40,8 @@ def write_staged(row: Any, changes: list[dict[str, Any]], db: Session) -> None:
     db.flush()
 
 
+SYSTEM_FIELDS = frozenset({"name", "description"})
+SEGMENT_FIELDS = frozenset({"description"})
 VM_FIELDS = frozenset({"name", "kind", "description", "environment"})
 FLOW_FIELDS = frozenset({
     "name", "source_id", "target_id", "data_description",
@@ -56,7 +58,7 @@ LENGTHS = {
 class ExistingChangeInput(BaseModel):
     """Client sends desired changes; the backend owns original fact snapshots."""
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["vm", "flow"]
+    kind: Literal["system", "vm", "flow", "segment"]
     action: Literal["update", "remove"]
     id: UUID
     fields: dict[str, str] = Field(default_factory=dict, max_length=10)
@@ -67,7 +69,14 @@ class ExistingChangeInput(BaseModel):
 
     @model_validator(mode="after")
     def validate_fields(self):
-        allowed = VM_FIELDS if self.kind == "vm" else FLOW_FIELDS
+        allowed = {
+            "system": SYSTEM_FIELDS, "vm": VM_FIELDS,
+            "flow": FLOW_FIELDS, "segment": SEGMENT_FIELDS,
+        }[self.kind]
+        if self.kind == "segment" and self.action == "remove":
+            raise ValueError("Network segment removal is not supported in a decision draft")
+        if self.kind == "system" and self.action == "remove":
+            raise ValueError("Information system removal is not supported in a decision draft")
         if self.action == "remove" and self.fields:
             raise ValueError("Removal must not include update fields")
         if self.action == "update" and not self.fields:
@@ -75,7 +84,8 @@ class ExistingChangeInput(BaseModel):
         for key, value in self.fields.items():
             if key not in allowed:
                 raise ValueError("Unsupported property for this architecture object")
-            if not isinstance(value, str) or len(value) > LENGTHS[key]:
+            limit = 2000 if self.kind == "segment" else LENGTHS[key]
+            if not isinstance(value, str) or len(value) > limit:
                 raise ValueError("Invalid architecture property length")
             if key == "name" and not value.strip():
                 raise ValueError("Architecture object name must not be empty")
@@ -86,8 +96,34 @@ class ExistingChangeInput(BaseModel):
         return self
 
 
+def eligible_segments(system_id: UUID, db: Session):
+    """Only explicit, correctly typed references on the selected system's NICs."""
+    from .main import InfrastructureItem, NetworkInterface, NetworkSegment
+    from sqlalchemy import and_, or_
+    return db.scalars(select(NetworkSegment).join(
+        NetworkInterface, or_(
+            and_(NetworkSegment.kind == "zone", NetworkInterface.zone_id == NetworkSegment.id),
+            and_(NetworkSegment.kind == "vlan", NetworkInterface.vlan_id == NetworkSegment.id),
+            and_(NetworkSegment.kind == "vrf", NetworkInterface.vrf_id == NetworkSegment.id),
+        ),
+    ).join(InfrastructureItem, InfrastructureItem.id == NetworkInterface.item_id).where(
+        InfrastructureItem.system_id == system_id
+    ).distinct().order_by(NetworkSegment.kind, NetworkSegment.name)).all()
+
+
 def snapshot(kind: str, item_id: UUID, db: Session) -> dict[str, str] | None:
-    from .main import InfrastructureItem, DataFlow
+    from .main import ArchitectureObject, InfrastructureItem, DataFlow, NetworkSegment
+    if kind == "segment":
+        item = db.get(NetworkSegment, item_id)
+        if item is None:
+            return None
+        return {"name": item.name, "kind": item.kind,
+                "description": item.description or "", "verification": item.verification}
+    if kind == "system":
+        item = db.get(ArchitectureObject, item_id)
+        if item is None or item.kind != "system":
+            return None
+        return {"name": item.name, "description": item.description or ""}
     if kind == "vm":
         item = db.get(InfrastructureItem, item_id)
         if item is None:
@@ -112,10 +148,17 @@ def snapshot(kind: str, item_id: UUID, db: Session) -> dict[str, str] | None:
 
 def linked_business_impacts(kind: str, item_id: UUID, db: Session) -> list[str]:
     """Expose affected documented processes/scenarios without inventing traffic."""
-    from .main import BusinessProcess, DataAttribute, FlowDataUse
+    if kind == "segment":
+        return []  # This is a description, not a connectivity or traffic claim.
+    from .main import BusinessProcess, DataAttribute, FlowDataUse, ProcessSystem
     from .process_passports import ProcessStep
     from .flow_scenarios import FlowScenario, FlowScenarioStep
     impact: set[str] = set()
+    if kind == "system":
+        names = db.scalars(select(BusinessProcess.name).join(
+            ProcessSystem, ProcessSystem.process_id == BusinessProcess.id
+        ).where(ProcessSystem.system_id == item_id)).all()
+        return sorted({"БП: " + name for name in names})
     if kind == "vm":
         steps = db.scalars(select(ProcessStep).where(
             ProcessStep.component_id == item_id
@@ -175,15 +218,27 @@ def compare_registered_change(
     def get_field(record: Any, key: str):
         return record[key] if isinstance(record, dict) else getattr(record, key)
     proposed_ids = {UUID(str(get_field(vm, "id"))) for vm in proposed_vm_rows}
+    segment_ids = {s.id for s in eligible_segments(row.system_id, db)} if any(
+        c.kind == "segment" for c in changes
+    ) else set()
     output: list[dict[str, Any]] = []
     for change in changes:
+        if change.kind == "segment" and change.id not in segment_ids:
+            if (change.kind, str(change.id)) in existing:
+                raise HTTPException(409, "Network segment is no longer linked to selected system interfaces")
+            raise HTTPException(422, "Only segments on selected system interfaces can be modified")
         before = snapshot(change.kind, change.id, db)
         if before is None:
             raise HTTPException(422, "Referenced existing architecture object not found")
         original = existing.get((change.kind, str(change.id)))
         if original and original.get("before") != before:
             raise HTTPException(409, "Registered architecture changed since the edit was staged")
-        if change.kind == "vm":
+        if change.kind == "system":
+            if change.id != row.system_id:
+                raise HTTPException(422, "Only the selected information system can be modified")
+        elif change.kind == "segment":
+            pass  # Scope checked above; fields are restricted to description.
+        elif change.kind == "vm":
             if change.id not in local:
                 raise HTTPException(422, "Only existing VMs of the selected IS can be modified")
             if change.action == "remove":
@@ -260,8 +315,14 @@ def compare_registered_change(
 
 def staged_architecture_stale(row: Any, db: Session) -> bool:
     """Read-only drift check, also shown on existing decision cards."""
-    for changed in read_staged(row, db):
+    changes = read_staged(row, db)
+    segment_ids = {s.id for s in eligible_segments(row.system_id, db)} if any(
+        c["kind"] == "segment" for c in changes
+    ) else set()
+    for changed in changes:
         item_id = UUID(str(changed["id"]))
+        if changed["kind"] == "segment" and item_id not in segment_ids:
+            return True
         if snapshot(changed["kind"], item_id, db) != changed.get("before"):
             return True
         if changed.get("impacts") is not None and linked_business_impacts(

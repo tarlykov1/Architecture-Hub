@@ -22,6 +22,16 @@ type Flow = {id:string;source_id:string;target_id:string;name:string;protocol:st
 type Change = {action:'create_vm'|'create_network'|'create_flow'|'update_flow'|'create_interface'|'move_interface'|'update_vm';id?:string;system_id?:string;name?:string;kind?:string;description?:string;source_id?:string;target_id?:string;protocol?:string;port?:string;security?:string;data_description?:string;schedule?:string;verification?:string;interface_id?:string;item_id?:string;interface_name?:string;network_id?:string|null;previous_network_id?:string|null;previous_name?:string;previous_description?:string;previous_flow?:FlowValues;previous_source_id?:string;previous_target_id?:string;details_patch?:Record<string,string>;previous_details?:Record<string,unknown>;network_field?:'zone_id'|'vlan_id'|'vrf_id'}
 type Preview = {changes:Array<{action:string;id:string;before:unknown;after:unknown;field?:string;endpoints?:{before:[string,string];after:[string,string]}}>;count:number}
 type Props = {systemId:string;demoMode:boolean;ownerName?:string;ownerBySystemId?:Record<string,string>;items:VM[];networks:Network[];interfaces:NIC[];flows:Flow[];savedPositions?:Record<string,{x:number;y:number}>;onPositionChange?:(node:Node)=>void;request:<T>(url:string,init?:RequestInit)=>Promise<T>;onCommitted:()=>Promise<void>;onEditNetwork?:(id:string)=>void;onDraftStateChange?:(pending:boolean)=>void}
+type HistoryEntry = {id:string;timestamp:string;reason:string;changes:Preview['changes']}
+function confirmationSummary(changes:HistoryEntry['changes']){
+ const change=changes[0]
+ if(changes.length!==1||change.action!=='confirm_technical_decision_implementation'||!change.after||typeof change.after!=='object')return null
+ const {revision,checks_count:checks}=change.after as {revision?:unknown;checks_count?:unknown}
+ if(typeof revision!=='number'||!Number.isSafeInteger(revision)||revision<1||
+    typeof checks!=='number'||!Number.isSafeInteger(checks)||checks<1)return null
+ return {revision,checks}
+}
+
 type Tool = 'move'|'vm'|'flow'|'network'|'note'
 type BoardNote = {id:string;x:number;y:number;text:string}
 // Eight geometrically independent handles per VM, each usable for outgoing
@@ -163,7 +173,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
  const [preview,setPreview]=useState<Preview|null>(null)
  const [error,setError]=useState('')
  const [busy,setBusy]=useState(false)
- const [history,setHistory]=useState<Array<{id:string;timestamp:string;reason:string;changes:Preview['changes']}>>([])
+ const [history,setHistory]=useState<HistoryEntry[]>([])
  const [showHistory,setShowHistory]=useState(false)
  const [showAllHistory,setShowAllHistory]=useState(false)
  const [name,setName]=useState('')
@@ -1140,7 +1150,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
    setError('')
    try{
      const query='/api/board/audit?limit=30'+(allSystems?'':'&system_id='+encodeURIComponent(systemId))
-     setHistory(await request<Array<{id:string;timestamp:string;reason:string;changes:Preview['changes']}>>(query))
+     setHistory(await request<HistoryEntry[]>(query))
      setShowHistory(true)
    }catch(e){setError(String(e))}
  }
@@ -1572,7 +1582,16 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
      onContinue={()=>setPendingFlowExit(null)}
      onDiscard={()=>{flowDraftRef.current?.discard();setPendingFlowExit(null);pendingFlowExit()}}
      onSave={()=>{setPendingFlowExit(null);if(flowDraftRef.current?.stage())pendingFlowExit()}}/>}
-   {showHistory&&<div className="boardConfirm" role="dialog" aria-modal="true" aria-label="Журнал изменений архитектуры"><div className="boardConfirmInner"><h3>Журнал изменений схемы</h3><div className="boardHistoryScope" role="group" aria-label="Область истории"><button type="button" aria-pressed={!showAllHistory} onClick={()=>{setShowAllHistory(false);void openHistory(false)}}>Текущая ИС</button><button type="button" aria-pressed={showAllHistory} onClick={()=>{setShowAllHistory(true);void openHistory(true)}}>Весь журнал</button></div><ol>{history.map(entry=><li key={entry.id}><strong>{new Date(entry.timestamp).toLocaleString('ru-RU')}</strong> – {entry.reason} · {entry.changes.length} операций<details><summary>Посмотреть состав</summary><pre>{JSON.stringify(entry.changes,null,2)}</pre></details></li>)}</ol>{!history.length&&<p>{showAllHistory?'Записей пока нет.':'По этой ИС изменений пока нет.'}</p>}<button type="button" onClick={()=>{setShowHistory(false);setTool('move');setReviewOpen(changes.length>0)}}>Вернуться к редактированию</button></div></div>}
+   {showHistory&&<div className="boardConfirm" role="dialog" aria-modal="true" aria-label="Журнал изменений архитектуры"><div className="boardConfirmInner"><h3>Журнал изменений схемы</h3><div className="boardHistoryScope" role="group" aria-label="Область истории"><button type="button" aria-pressed={!showAllHistory} onClick={()=>{setShowAllHistory(false);void openHistory(false)}}>Текущая ИС</button><button type="button" aria-pressed={showAllHistory} onClick={()=>{setShowAllHistory(true);void openHistory(true)}}>Весь журнал</button></div><ol>{history.map(entry=>{
+    const confirmation=confirmationSummary(entry.changes)
+    return <li key={entry.id}>
+      <strong>{new Date(entry.timestamp).toLocaleString('ru-RU')}</strong> – {entry.reason}
+      {confirmation
+        ? <p>Ревизия решения: {confirmation.revision} · Проверено изменений: {confirmation.checks}</p>
+        : <> · {entry.changes.length} операций</>}
+      <details><summary>Посмотреть состав</summary><pre>{JSON.stringify(entry.changes,null,2)}</pre></details>
+    </li>
+   })}</ol>{!history.length&&<p>{showAllHistory?'Записей пока нет.':'По этой ИС изменений пока нет.'}</p>}<button type="button" onClick={()=>{setShowHistory(false);setTool('move');setReviewOpen(changes.length>0)}}>Вернуться к редактированию</button></div></div>}
    {preview&&<div className="boardConfirm" role="dialog" aria-modal="true" aria-label="Подтверждение изменений архитектуры"><div className="boardConfirmInner"><h3>Подтверждение изменений</h3><p>Причина: {reason}. Будет сохранено {preview.count} операций. Для существующих интерфейсов сверяется прежняя сеть.</p><ol>{preview.changes.map((change,i)=>{
       const original=changes.find(item=>item.id===change.id)
       const objectName=original?.name||allVMs.find(vm=>vm.id===change.id)?.name||flows.find(flow=>flow.id===change.id)?.name||networks.find(net=>net.id===change.id)?.name||'Объект '+change.id.slice(0,8)

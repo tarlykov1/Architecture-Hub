@@ -10,7 +10,7 @@ if (!/^synthetic-qa-[a-f0-9]{48}$/.test(key ?? '') || !/^synthetic-pass-[a-f0-9]
 
 export default defineConfig({
   testDir: './synthetic-auth-qa',
-  testMatch: ['**/session.spec.ts', '**/named-roles.spec.ts'],
+  testMatch: ['**/session.spec.ts', '**/named-roles.spec.ts', '**/decision-audit-receipt.spec.ts'],
   forbidOnly: true,
   timeout: 25000,
   retries: 0,

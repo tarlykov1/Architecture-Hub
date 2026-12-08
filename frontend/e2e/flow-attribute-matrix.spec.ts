@@ -8,12 +8,16 @@ async function create(request:APIRequestContext,path:string,data:object){
  expect(response.status(),await response.text()).toBe(201)
  return await response.json() as {id:string;name:string;code?:string}
 }
-async function openMatrix(page:Page){
+async function openMatrix(page:Page,flowName:string){
  await page.addInitScript(()=>sessionStorage.setItem('architecture-hub:access-token:session','browser-ci-development-token'))
  await page.goto('/')
  await openWorkspace(page,'Потоки')
- await page.getByRole('navigation',{name:'Представления потоков'}).getByRole('button',{name:'Потоки × атрибуты',exact:true}).click()
- return page.getByRole('dialog',{name:'Атрибуты потоков данных'})
+ const registry=page.getByRole('region',{name:'Реестр технических потоков'})
+ await registry.getByRole('button',{name:flowName,exact:true}).click()
+ await page.getByRole('group',{name:'Действия с данными и маршрутом'}).getByRole('button',{name:'Атрибуты',exact:true}).click()
+ const dialog=page.getByRole('dialog',{name:'Атрибуты потоков данных'})
+ await dialog.getByRole('tab',{name:'Матрица',exact:true}).click()
+ return dialog
 }
 for(const width of [1440,390]){
  test(`flow attribute matrix groups canonical contexts, exports filters and stays read-only at ${width}px`,async({page,request})=>{
@@ -33,7 +37,7 @@ for(const width of [1440,390]){
   await create(request,'/flow-data-uses',{flow_id:other.id,attribute_id:extra.id,verification:'draft'})
   const writes:string[]=[]
   page.on('request',r=>{if(r.url().includes('/api/')&&!['GET','HEAD','OPTIONS'].includes(r.method()))writes.push(r.url())})
-  const dialog=await openMatrix(page)
+  const dialog=await openMatrix(page,first.name)
   const matrix=dialog.getByRole('region',{name:'Матрица потоков и атрибутов'})
   const flowSearch=matrix.getByRole('searchbox',{name:'Поиск по потоку в матрице'})
   const attributeSearch=matrix.getByRole('searchbox',{name:'Поиск по атрибуту в матрице'})
@@ -61,10 +65,15 @@ for(const width of [1440,390]){
  })
 }
 
-test('matrix never offers an empty export when its data could not be loaded',async({page})=>{
+test('matrix never offers an empty export when its data could not be loaded',async({page,request})=>{
+ const key='matrix-retry-'+crypto.randomUUID().slice(0,8)
+ const system=await create(request,'/objects',{kind:'system',name:key})
+ const from=await create(request,'/infra',{kind:'vm',system_id:system.id,name:key+'-a'})
+ const to=await create(request,'/infra',{kind:'vm',system_id:system.id,name:key+'-b'})
+ const flow=await create(request,'/flows',{name:key,source_id:from.id,target_id:to.id})
  let fail=true
  await page.route('**/api/flow-data-uses',route=>fail?route.fulfill({status:503,json:{detail:'Fixture temporarily unavailable'}}):route.continue())
- const dialog=await openMatrix(page)
+ const dialog=await openMatrix(page,flow.name)
  const alert=dialog.getByRole('alert')
  await expect(alert).toContainText('Не удалось загрузить определения и привязки')
  await expect(dialog.getByRole('button',{name:'Скачать CSV'})).toHaveCount(0)

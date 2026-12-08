@@ -118,6 +118,11 @@ jobs:
             /tmp/arch-api.log
             /tmp/arch-vite.log
           if-no-files-found: ignore
+      - name: Synthetic session QA (local, counts only)
+        if: success()
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+        run: bash scripts/run_synthetic_session_qa.sh
 
   powershell:
     name: Windows PowerShell 5.1 syntax

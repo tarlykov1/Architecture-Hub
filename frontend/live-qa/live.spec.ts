@@ -29,7 +29,7 @@ async function navigateToTestSite(page:Page,request:APIRequestContext){
       const transient=stage==='HTTP navigation'&&error instanceof Error&&/Timeout|net::ERR_CONNECTION|net::ERR_TIMED_OUT/i.test(error.message)
       if(!transient||attempt===1)break
       // A fresh blank page discards the cancelled navigation without changing
-      // the context, headers or authentication init script for the next try.
+      // the anonymous browser context for the next try.
       await page.goto('about:blank',{waitUntil:'commit',timeout:3000}).catch(()=>{})
     }
   }
@@ -47,16 +47,6 @@ async function navigateToTestSite(page:Page,request:APIRequestContext){
   )
 }
 
-// Authenticate live tests in session storage before the app's first script runs.
-// The token is read from GitHub Actions secrets and must never be logged or committed.
-test.beforeEach(async ({ page }) => {
-  const token = process.env.E2E_AUTH_TOKEN?.trim()
-  if (!token) return // Public demo smoke tests still work without configured secrets.
-  await page.addInitScript((value: string) => {
-    window.sessionStorage.setItem('architecture-hub:access-token:session', value)
-  }, token)
-})
-
 async function checkBuildVersion(page: import('@playwright/test').Page) {
   await expect(page.getByLabel('Версия сборки',{exact:true})).toBeVisible()
 }
@@ -66,7 +56,8 @@ test('test server: navigation, viewport and deployed build revision', async ({ p
   page.on('pageerror', error => errors.push(error.message))
   await navigateToTestSite(page,request)
   await checkBuildVersion(page)
-  // Test servers can use authenticated or open-access mode and need not contain any demo seed.
+  await expect(page.getByRole('button', { name: /^(Выйти|Выйти из авторизованного режима)$/ })).toHaveCount(0)
+  // The test stand must render its public view without injected credentials.
   await expect(page.getByRole('navigation', { name: 'Разделы архитектуры' })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Главная карта архитектуры' })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('01-overview.png'), fullPage: true })

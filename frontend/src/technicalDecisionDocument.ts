@@ -25,7 +25,7 @@ export type DecisionDocument={
   updated_at?: string
   proposed_vms:Array<{id:string;name:string;kind:string;parent_id?:string|null;x:number;y:number;description?:string;environment?:string}>
   existing_changes?:Array<{
-    id:string;kind:'system'|'vm'|'flow'|'segment';action:'update'|'remove'
+    id:string;kind:'system'|'vm'|'flow'|'segment'|'business_link';action:'update'|'remove'
     fields:Record<string,string>;before:Record<string,string>;after:Record<string,string>|null;impacts?:string[]
   }>
   proposed_flows:Array<{
@@ -81,8 +81,8 @@ export function buildTechnicalDecisionMarkdown(decision:DecisionDocument,systemN
     const state=change.action==='remove'?'Запланировано удаление':'Изменение'
     const keys=change.action==='remove'?Object.keys(change.before):Object.keys(change.fields)
     for(const key of keys)rows.push(
-      '| '+(change.kind==='system'?'ИС · ':change.kind==='segment'?'Сетевой сегмент · ':'')+cell(change.before.name||change.id)+' (`'+change.id+'`)'+' | '+
-      state+' | '+cell(change.kind==='segment'&&key==='description'?'Описание':key)+' | '+cell(change.before[key]||'—')+
+      '| '+(change.kind==='system'?'ИС · ':change.kind==='segment'?'Сетевой сегмент · ':change.kind==='business_link'?'Связь ИС с БП · ':'')+cell(change.before.name||change.id)+' (`'+change.id+'`)'+' | '+
+      state+' | '+cell(change.kind==='segment'&&key==='description'?'Описание':change.kind==='business_link'&&key==='role'?'Роль ИС в процессе':key)+' | '+cell(change.before[key]||'—')+
       ' | '+cell(change.after?.[key]||'—')+' |'
     )
   }
@@ -121,8 +121,8 @@ export function buildTechnicalDecisionMarkdown(decision:DecisionDocument,systemN
     rows.push('| Объект | Автор | Дата | Замечание |', '| --- | --- | --- | --- |')
     for (const comment of decision.comments) {
       let target = 'Техническое решение'
-      if (comment.anchor_kind === 'vm' || comment.anchor_kind === 'flow' || comment.anchor_kind === 'system' || comment.anchor_kind === 'segment') {
-        const kind = comment.anchor_kind === 'vm' ? 'ВМ' : comment.anchor_kind === 'flow' ? 'Поток' : comment.anchor_kind === 'segment' ? 'Сегмент' : 'ИС'
+      if (comment.anchor_kind === 'vm' || comment.anchor_kind === 'flow' || comment.anchor_kind === 'system' || comment.anchor_kind === 'segment' || comment.anchor_kind === 'business_link') {
+        const kind = comment.anchor_kind === 'vm' ? 'ВМ' : comment.anchor_kind === 'flow' ? 'Поток' : comment.anchor_kind === 'segment' ? 'Сегмент' : comment.anchor_kind === 'business_link' ? 'Связь ИС с БП' : 'ИС'
         const name = anchors.get(comment.anchor_kind+':'+comment.anchor_id)
         target = [kind, name, comment.anchor_id].filter(Boolean).join(' · ')
       }

@@ -4018,7 +4018,7 @@ app.include_router(monitoring_router)
 # "Published" publishes an approved document/diagram, never deploys a VM or flow.
 REVIEW_SERVICES = {"engineer", "security", "business_owner", "architect"}
 from .decision_change_plans import (
-    ExistingChangeInput, compare_registered_change, eligible_segments, read_staged,
+    ExistingChangeInput, compare_registered_change, eligible_business_links, eligible_segments, read_staged,
     staged_architecture_stale, verify_staged_architecture, write_staged,
 )
 
@@ -4078,7 +4078,7 @@ class TechnicalDecisionTransition(BaseModel):
 
 class TechnicalDecisionCommentInput(BaseModel):
     body: str = Field(min_length=1, max_length=2000)
-    anchor_kind: Literal["decision", "vm", "flow", "system", "segment"] = "decision"
+    anchor_kind: Literal["decision", "vm", "flow", "system", "segment", "business_link"] = "decision"
     anchor_id: str = Field(default="", max_length=100)
 
 
@@ -4273,9 +4273,9 @@ def _decision_validate_draft(row: TechnicalDecision, payload: TechnicalDecisionD
         raise HTTPException(422, "At least one flow endpoint must belong to the selected IS")
 
 
-def _can_read_decision_networks(request: Request) -> bool:
+def _can_read_decision_layer(request: Request, layer: str) -> bool:
     role = getattr(request.state, "role", None)
-    return role is None or ROLE_ACCESS.get(role, {}).get("networks") in ("read", "write")
+    return role is None or ROLE_ACCESS.get(role, {}).get(layer) in ("read", "write")
 
 
 def _decision_response(row: TechnicalDecision, db: Session, request: Request | None = None):
@@ -4322,11 +4322,16 @@ def _decision_response(row: TechnicalDecision, db: Session, request: Request | N
         result["proposed_flows"] = row.proposed_flows
         result["existing_changes"] = read_staged(row, db)
         can_edit = board_actor(request) == row.author or getattr(request.state, "role", None) in ("admin", "architect")
-        if can_edit and row.status in ("draft", "changes_requested") and _can_read_decision_networks(request):
+        if can_edit and row.status in ("draft", "changes_requested") and _can_read_decision_layer(request, "networks"):
             result["eligible_segments"] = [
                 {"id": str(segment.id), "name": segment.name, "kind": segment.kind,
                  "description": segment.description or ""}
                 for segment in eligible_segments(row.system_id, db)
+            ]
+        if can_edit and row.status in ("draft", "changes_requested") and _can_read_decision_layer(request, "business"):
+            result["eligible_business_links"] = [
+                {"id": str(link.id), "name": process_name, "role": link.role}
+                for link, process_name in eligible_business_links(row.system_id, db)
             ]
         result["review_history"] = [{
             "revision": item.revision, "service": item.service,
@@ -4386,8 +4391,10 @@ def edit_technical_decision(decision_id: UUID, payload: TechnicalDecisionDraftIn
     _decision_validate_draft(row, payload, db)
     staged_before = read_staged(row, db)
     if payload.existing_changes is not None:
-        if any(c.kind == "segment" for c in payload.existing_changes) and not _can_read_decision_networks(request):
+        if any(c.kind == "segment" for c in payload.existing_changes) and not _can_read_decision_layer(request, "networks"):
             raise HTTPException(403, "Network registry access is required to plan a segment edit")
+        if any(c.kind == "business_link" for c in payload.existing_changes) and not _can_read_decision_layer(request, "business"):
+            raise HTTPException(403, "Business registry access is required to plan a link edit")
         planned = compare_registered_change(
             row, payload.existing_changes, db, payload.proposed_vms, payload.proposed_flows
         )

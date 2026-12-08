@@ -13,7 +13,7 @@ import {AutoFit} from './WorkspaceUI'
 import {SectionHeader} from './SectionHeader'
 import type {AuthProfile} from './UserManagement'
 import {buildTechnicalDecisionMarkdown} from './technicalDecisionDocument'
-import {DecisionExistingChanges,type DecisionSegment,type ExistingChange,type ExistingInput,existingSummary} from './DecisionExistingChanges'
+import {DecisionExistingChanges,type DecisionSegment,type DecisionBusinessLink,type ExistingChange,type ExistingInput,existingSummary} from './DecisionExistingChanges'
 import './technicalDecisions.css'
 
 type Api = <T>(url: string, init?: RequestInit) => Promise<T>
@@ -33,8 +33,8 @@ const services = {architect:'Архитектура', engineer:'Инфрастр
 type Service = keyof typeof services
 type Decision = {id:string; title:string; system_id:string; status:keyof typeof states; author:string; author_name?:string; updated_at:string; revision:number; required_services:Service[]; approvals:Review[]}
 type Review = {service:Service; verdict:'approved'|'changes_requested'; note:string; actor:string; actor_name?:string; created_at:string; revision?:number}
-type DecisionComment = {id:string; actor:string; actor_name?:string; body:string; anchor_kind:'decision'|'vm'|'flow'|'system'|'segment';anchor_id:string;created_at:string}
-type Details = Decision & {description:string; review_history:Review[]; comments:DecisionComment[]; proposed_vms:ProposedVM[]; proposed_flows:Link[]; existing_changes:ExistingChange[]; eligible_segments?:DecisionSegment[]; base_changed:boolean}
+type DecisionComment = {id:string; actor:string; actor_name?:string; body:string; anchor_kind:'decision'|'vm'|'flow'|'system'|'segment'|'business_link';anchor_id:string;created_at:string}
+type Details = Decision & {description:string; review_history:Review[]; comments:DecisionComment[]; proposed_vms:ProposedVM[]; proposed_flows:Link[]; existing_changes:ExistingChange[]; eligible_segments?:DecisionSegment[]; eligible_business_links?:DecisionBusinessLink[]; base_changed:boolean}
 const path = '/api/technical-decisions'
 const dateFormat = new Intl.DateTimeFormat('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric'})
 function pendingServices(row:Decision) {
@@ -561,7 +561,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
           <small>{flow.data_description||'Состав данных не описан'} · {flow.security||'Защита не указана'}</small>
         </div>)}
         {!row.proposed_vms.length&&!row.proposed_flows.length&&!row.existing_changes.length&&<small>Изменений пока нет.</small>}
-        <DecisionExistingChanges systemId={row.system_id} system={system} items={items} flows={flows} segments={row.eligible_segments}
+        <DecisionExistingChanges systemId={row.system_id} system={system} items={items} flows={flows} segments={row.eligible_segments} businessLinks={row.eligible_business_links}
           changes={row.existing_changes} editable={editable} busy={busy}
           initialTarget={changeFocus} onDirtyChange={setExistingFormDirty}
           onSave={existing=>writeProposal(row.proposed_vms,row.proposed_flows,'edit',existing)}
@@ -639,7 +639,8 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
               {message.anchor_kind==='vm'?' · ВМ: '+(row.proposed_vms.find(vm=>vm.id===message.anchor_id)?.name||row.existing_changes.find(c=>c.kind==='vm'&&c.id===message.anchor_id)?.before.name||'ВМ')
                 :message.anchor_kind==='flow'?' · Поток: '+(row.proposed_flows.find(flow=>flow.id===message.anchor_id)?.name||row.existing_changes.find(c=>c.kind==='flow'&&c.id===message.anchor_id)?.before.name||'Поток')
                 :message.anchor_kind==='system'?' · ИС: '+(row.existing_changes.find(c=>c.kind==='system'&&c.id===message.anchor_id)?.before.name||'Информационная система')
-                :message.anchor_kind==='segment'?' · Сегмент: '+(row.existing_changes.find(c=>c.kind==='segment'&&c.id===message.anchor_id)?.before.name||'Сетевой сегмент'):''}
+                :message.anchor_kind==='segment'?' · Сегмент: '+(row.existing_changes.find(c=>c.kind==='segment'&&c.id===message.anchor_id)?.before.name||'Сетевой сегмент')
+                :message.anchor_kind==='business_link'?' · Связь ИС с БП: '+(row.existing_changes.find(c=>c.kind==='business_link'&&c.id===message.anchor_id)?.before.name||'Бизнес-процесс'):''}
             </small><p>{message.body}</p>
           </li>)}</ol>:<p>Замечаний пока нет.</p>}
           {canComment&&<form onSubmit={event=>{event.preventDefault();sendComment()}}>

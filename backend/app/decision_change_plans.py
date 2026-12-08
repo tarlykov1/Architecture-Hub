@@ -1,4 +1,4 @@
-"""Isolated plans to modify/remove existing information systems, VMs, flows and network metadata.
+"""Isolated plans to modify/remove existing information systems, VMs, flows, network metadata and business links.
 
 All edits stay in technical_decisions.existing_changes until a separate,
 explicitly verified implementation workflow. Publishing an approved decision
@@ -51,14 +51,14 @@ LENGTHS = {
     "name": 250, "kind": 60, "description": 4000, "environment": 120,
     "data_description": 4000, "protocol": 80, "port": 80,
     "security": 80, "schedule": 160, "verification": 30,
-    "source_id": 40, "target_id": 40,
+    "source_id": 40, "target_id": 40, "role": 100,
 }
 
 
 class ExistingChangeInput(BaseModel):
     """Client sends desired changes; the backend owns original fact snapshots."""
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["system", "vm", "flow", "segment"]
+    kind: Literal["system", "vm", "flow", "segment", "business_link"]
     action: Literal["update", "remove"]
     id: UUID
     fields: dict[str, str] = Field(default_factory=dict, max_length=10)
@@ -71,8 +71,10 @@ class ExistingChangeInput(BaseModel):
     def validate_fields(self):
         allowed = {
             "system": SYSTEM_FIELDS, "vm": VM_FIELDS,
-            "flow": FLOW_FIELDS, "segment": SEGMENT_FIELDS,
+            "flow": FLOW_FIELDS, "segment": SEGMENT_FIELDS, "business_link": {"role"},
         }[self.kind]
+        if self.kind == "business_link" and self.action == "remove":
+            raise ValueError("Business link removal is not supported in a decision draft")
         if self.kind == "segment" and self.action == "remove":
             raise ValueError("Network segment removal is not supported in a decision draft")
         if self.kind == "system" and self.action == "remove":
@@ -87,6 +89,10 @@ class ExistingChangeInput(BaseModel):
             limit = 2000 if self.kind == "segment" else LENGTHS[key]
             if not isinstance(value, str) or len(value) > limit:
                 raise ValueError("Invalid architecture property length")
+            if key == "role":
+                if not value.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+                    raise ValueError("Business link role must be nonblank single-line text")
+                self.fields[key] = value.strip()
             if key == "name" and not value.strip():
                 raise ValueError("Architecture object name must not be empty")
             if key == "kind" and value not in {"vm", "server", "host"}:
@@ -111,8 +117,22 @@ def eligible_segments(system_id: UUID, db: Session):
     ).distinct().order_by(NetworkSegment.kind, NetworkSegment.name)).all()
 
 
+def eligible_business_links(system_id: UUID, db: Session):
+    from .main import BusinessProcess, ProcessSystem
+    return db.execute(select(ProcessSystem, BusinessProcess.name).join(
+        BusinessProcess, BusinessProcess.id == ProcessSystem.process_id
+    ).where(ProcessSystem.system_id == system_id).order_by(BusinessProcess.name, ProcessSystem.id)).all()
+
+
 def snapshot(kind: str, item_id: UUID, db: Session) -> dict[str, str] | None:
-    from .main import ArchitectureObject, InfrastructureItem, DataFlow, NetworkSegment
+    from .main import ArchitectureObject, BusinessProcess, InfrastructureItem, DataFlow, NetworkSegment, ProcessSystem
+    if kind == "business_link":
+        link = db.get(ProcessSystem, item_id)
+        process = db.get(BusinessProcess, link.process_id) if link else None
+        if link is None or process is None:
+            return None
+        return {"name": process.name, "process_id": str(process.id),
+                "system_id": str(link.system_id), "role": link.role}
     if kind == "segment":
         item = db.get(NetworkSegment, item_id)
         if item is None:
@@ -148,6 +168,9 @@ def snapshot(kind: str, item_id: UUID, db: Session) -> dict[str, str] | None:
 
 def linked_business_impacts(kind: str, item_id: UUID, db: Session) -> list[str]:
     """Expose affected documented processes/scenarios without inventing traffic."""
+    if kind == "business_link":
+        link = snapshot(kind, item_id, db)
+        return ["БП: " + link["name"]] if link else []
     if kind == "segment":
         return []  # This is a description, not a connectivity or traffic claim.
     from .main import BusinessProcess, DataAttribute, FlowDataUse, ProcessSystem
@@ -228,16 +251,20 @@ def compare_registered_change(
                 raise HTTPException(409, "Network segment is no longer linked to selected system interfaces")
             raise HTTPException(422, "Only segments on selected system interfaces can be modified")
         before = snapshot(change.kind, change.id, db)
+        original = existing.get((change.kind, str(change.id)))
+        if change.kind == "business_link" and (before is None or before["system_id"] != str(row.system_id)):
+            if original:
+                raise HTTPException(409, "Business link is no longer bound to the selected system")
+            raise HTTPException(422, "Only business links of the selected system can be modified")
         if before is None:
             raise HTTPException(422, "Referenced existing architecture object not found")
-        original = existing.get((change.kind, str(change.id)))
         if original and original.get("before") != before:
             raise HTTPException(409, "Registered architecture changed since the edit was staged")
         if change.kind == "system":
             if change.id != row.system_id:
                 raise HTTPException(422, "Only the selected information system can be modified")
-        elif change.kind == "segment":
-            pass  # Scope checked above; fields are restricted to description.
+        elif change.kind in ("segment", "business_link"):
+            pass  # Scope and field restrictions were checked above.
         elif change.kind == "vm":
             if change.id not in local:
                 raise HTTPException(422, "Only existing VMs of the selected IS can be modified")

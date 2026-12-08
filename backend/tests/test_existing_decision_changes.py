@@ -536,3 +536,136 @@ def test_segment_candidates_do_not_bypass_network_permissions(monkeypatch):
         rejected = client.put(uri, headers=headers, json=body)
         assert rejected.status_code == 403, rejected.text
         assert "eligible_segments" not in client.get(uri, headers=headers).json()
+
+
+def business_link_scope(client):
+    system, remote, _, _, _, decision = infrastructure(client)
+    category = created(client, "/api/business/categories", {"name": "QA business " + uuid4().hex})
+    process = created(client, "/api/business/processes", {
+        "name": "QA process " + uuid4().hex, "category_id": category["id"],
+    })
+    local_link, other_link = [
+        created(client, "/api/business/system-links", {
+            "process_id": process["id"], "system_id": item["id"], "role": "supporting",
+        }) for item in (system, remote)
+    ]
+    return decision, process, local_link, other_link
+
+
+def test_existing_business_link_plan_changes_role_only_and_never_writes_registry(monkeypatch):
+    monkeypatch.setitem(app.state._state, "arch_hub_password_auth",
+                        PasswordAuthConfig(make_password_hash("local-qa-fixture-only"), b"x" * 48))
+    with TestClient(app, headers=ADMIN) as client:
+        decision, process, link, other = business_link_scope(client)
+        uri = "/api/technical-decisions/" + decision["id"]
+        assert client.get(uri).json()["eligible_business_links"] == [
+            {"id": link["id"], "name": process["name"], "role": "supporting"},
+        ]
+        viewer = client.get(uri, headers={
+            "Authorization": "Bearer ci-viewer-token-123456789012345678901234",
+        })
+        assert viewer.status_code == 200 and "eligible_business_links" not in viewer.json()
+        proposed = {"kind": "business_link", "id": link["id"], "action": "update",
+                    "fields": {"role": " Система учёта "},
+                    "before": {"role": "forged"}, "after": {"role": "forged"}}
+        for invalid in (
+            {**proposed, "id": other["id"]}, {**proposed, "id": str(uuid4())},
+            {**proposed, "action": "remove", "fields": {}},
+            *({**proposed, "fields": {"role": role}}
+              for role in (" ", "a\nb", "я" * 101, " supporting ")),
+            *({**proposed, "fields": {field: str(uuid4())}} for field in ("system_id", "process_id")),
+        ):
+            rejected = put(client, decision, [invalid])
+            assert rejected.status_code == 422, rejected.text
+
+        staged = put(client, decision, [proposed], required_services=["business_owner"])
+        assert staged.status_code == 200, staged.text
+        saved = staged.json()
+        before = {"name": process["name"], "process_id": process["id"],
+                  "system_id": decision["system_id"], "role": "supporting"}
+        diff = saved["existing_changes"][0]
+        assert diff["before"] == before
+        assert diff["after"] == {**before, "role": "Система учёта"}
+        assert diff["impacts"] == ["БП: " + process["name"]]
+        for target, code in ((link["id"], 201), (other["id"], 422)):
+            response = client.post(uri + "/comments", json={
+                "anchor_kind": "business_link", "anchor_id": target, "body": "QA role review",
+            })
+            assert response.status_code == code, response.text
+
+        def identity(role):
+            username = role + uuid4().hex[:12]
+            password = "Local-QA-only!" + uuid4().hex
+            created(client, "/api/auth/users", {
+                "username": username, "password": password, "role": role, "display_name": "QA decision user",
+            })
+            login = client.post("/api/auth/login", json={"username": username, "password": password})
+            assert login.status_code == 200, login.text
+            return {"Authorization": "Bearer " + login.json()["access_token"]}
+
+        submitted = client.post(uri + "/submit", json={"expected_revision": saved["revision"]})
+        assert submitted.status_code == 200, submitted.text
+        reviewed = client.post(uri + "/review", headers=identity("business_owner"), json={
+            "expected_revision": submitted.json()["revision"], "verdict": "approved",
+        })
+        assert reviewed.status_code == 200, reviewed.text
+        published = client.post(uri + "/publish", headers=identity("architect"), json={
+            "expected_revision": reviewed.json()["revision"],
+        })
+        assert published.status_code == 200, published.text
+        assert published.json()["status"] == "published"
+        assert published.json()["existing_changes"] == [diff]
+        actual = {x["id"]: x for x in client.get("/api/business/system-links").json()}
+        assert actual[link["id"]] == link and actual[other["id"]] == other
+
+
+def test_business_link_scope_rejects_retargeted_deleted_and_edited_links():
+    from uuid import UUID
+    from app.main import ProcessSystem, SessionLocal
+    for change in ("retarget", "delete", "role"):
+        with TestClient(app, headers=ADMIN) as client:
+            decision, _, link, other = business_link_scope(client)
+            proposal = {"kind": "business_link", "id": link["id"], "action": "update",
+                        "fields": {"role": "Proposed role"}}
+            staged = put(client, decision, [proposal])
+            assert staged.status_code == 200, staged.text
+            with SessionLocal() as db:
+                obj = db.get(ProcessSystem, UUID(link["id"]))
+                if change == "retarget":
+                    obj.system_id = UUID(other["system_id"])
+                elif change == "delete":
+                    db.delete(obj)
+                else:
+                    obj.role = "Registry changed"
+                db.commit()
+            saved = staged.json()
+            rejected = put(client, saved, [proposal])
+            assert rejected.status_code == 409, rejected.text
+            uri = "/api/technical-decisions/" + decision["id"]
+            submit = client.post(uri + "/submit", json={"expected_revision": saved["revision"]})
+            assert submit.status_code == 409, submit.text
+            assert client.get(uri).json()["existing_changes"] == saved["existing_changes"]
+
+
+def test_existing_business_link_candidates_are_not_a_business_registry_bypass(monkeypatch):
+    from app.access import ROLE_ACCESS
+    with TestClient(app, headers=ADMIN) as client:
+        decision, _, link, _ = business_link_scope(client)
+        token = "local-test-role-business-layer-removal-fixture"
+        monkeypatch.setitem(app.state.arch_hub_keys, token, "architect")
+        monkeypatch.setitem(ROLE_ACCESS, "architect", {
+            k: v for k, v in ROLE_ACCESS["architect"].items() if k != "business"
+        })
+        headers = {"Authorization": "Bearer " + token}
+        draft = client.post("/api/technical-decisions", headers=headers, json={
+            "title": "QA scoped metadata", "system_id": decision["system_id"],
+        })
+        assert draft.status_code == 201, draft.text
+        assert "eligible_business_links" not in draft.json()
+        revision = draft.json()
+        rejected = client.put("/api/technical-decisions/" + revision["id"], headers=headers, json={
+            "title": revision["title"], "expected_revision": revision["revision"],
+            "existing_changes": [{"kind": "business_link", "id": link["id"], "action": "update",
+                                  "fields": {"role": "Proposal"}}],
+        })
+        assert rejected.status_code == 403, rejected.text

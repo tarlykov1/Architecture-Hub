@@ -231,7 +231,7 @@ function App() {
     ()=>new URLSearchParams(window.location.search).get('focus')||''
   )
   const [highlightedFlowComponent,setHighlightedFlowComponent] = useState('')
-  const [dataTab,setDataTab]=useState<'map'|'catalog'>('map')
+  const [dataTab,setDataTab]=useState<'map'|'catalog'|'matrix'>('map')
   const [securityTab,setSecurityTab]=useState(false)
   const [flowDataOpen,setFlowDataOpen]=useState(false)
   const [equipmentOpen,setEquipmentOpen]=useState(()=>location.pathname==='/systems'&&new URLSearchParams(location.search).get('tab')==='equipment')
@@ -1610,6 +1610,10 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
               if(flowView===mode||!leaveWorkspace())return
               setFlowView(mode)
             }}>{mode==='flows'?'Карта':'Последовательность'}</button>)}
+          {canSee('flows')&&<button type="button" disabled={mapNavigationLocked} onClick={()=>{
+            if(!leaveWorkspace())return
+            setDataTab('matrix');setFlowDataOpen(true)
+          }}>Потоки × атрибуты</button>}
         </nav>}
       {(layer==='networks'||layer==='topology')&&<SectionHeader title="Сети"
         views={<nav className="hubViewTabs" aria-label="Представления сетей">

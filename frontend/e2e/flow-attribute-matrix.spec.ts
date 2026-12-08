@@ -1,0 +1,74 @@
+import {readFile} from 'node:fs/promises'
+import {expect,test,type APIRequestContext,type Page} from '@playwright/test'
+import {openWorkspace} from './workspaceNavigation'
+
+const api='http://127.0.0.1:8001/api'
+async function create(request:APIRequestContext,path:string,data:object){
+ const response=await request.post(api+path,{data})
+ expect(response.status(),await response.text()).toBe(201)
+ return await response.json() as {id:string;name:string;code?:string}
+}
+async function openMatrix(page:Page){
+ await page.addInitScript(()=>sessionStorage.setItem('architecture-hub:access-token:session','browser-ci-development-token'))
+ await page.goto('/')
+ await openWorkspace(page,'Потоки')
+ await page.getByRole('navigation',{name:'Представления потоков'}).getByRole('button',{name:'Потоки × атрибуты',exact:true}).click()
+ return page.getByRole('dialog',{name:'Атрибуты потоков данных'})
+}
+for(const width of [1440,390]){
+ test(`flow attribute matrix groups canonical contexts, exports filters and stays read-only at ${width}px`,async({page,request})=>{
+  await page.setViewportSize({width,height:900})
+  const key='qa-matrix-'+crypto.randomUUID().slice(0,8)
+  const is=await create(request,'/objects',{kind:'system',name:'Источник '+key})
+  const consumer=await create(request,'/objects',{kind:'system',name:'Потребитель '+key})
+  const vm=await create(request,'/infra',{kind:'vm',system_id:is.id,name:'Сервер '+key})
+  const peer=await create(request,'/infra',{kind:'vm',system_id:consumer.id,name:'Приёмник '+key})
+  const first=await create(request,'/flows',{name:'Основной '+key,source_id:vm.id,target_id:peer.id})
+  const other=await create(request,'/flows',{name:'Другой '+key,source_id:peer.id,target_id:vm.id})
+  const attr=await create(request,'/data-attributes',{name:'Код сотрудника '+key,code:key+'.employee',sensitivity:'internal'})
+  const extra=await create(request,'/data-attributes',{name:'Отдельный атрибут '+key,code:key+'.extra'})
+  const registryOnly=await create(request,'/data-attributes',{name:'Только справочник '+key,code:key+'.registry'})
+  const a=await create(request,'/flow-data-uses',{flow_id:first.id,attribute_id:attr.id,consumer_system_id:consumer.id,verification:'verified'})
+  const b=await create(request,'/flow-data-uses',{flow_id:first.id,attribute_id:attr.id,consumer_system_id:is.id,verification:'assumed'})
+  await create(request,'/flow-data-uses',{flow_id:other.id,attribute_id:extra.id,verification:'draft'})
+  const writes:string[]=[]
+  page.on('request',r=>{if(r.url().includes('/api/')&&!['GET','HEAD','OPTIONS'].includes(r.method()))writes.push(r.url())})
+  const dialog=await openMatrix(page)
+  const matrix=dialog.getByRole('region',{name:'Матрица потоков и атрибутов'})
+  const flowSearch=matrix.getByRole('searchbox',{name:'Поиск по потоку в матрице'})
+  const attributeSearch=matrix.getByRole('searchbox',{name:'Поиск по атрибуту в матрице'})
+  await flowSearch.fill('  '+key.toUpperCase()+'  ')
+  await expect(matrix.getByText('Потоки: 2 · Атрибуты: 2 · Привязки: 3')).toBeVisible()
+  await expect(matrix.getByRole('columnheader',{name:new RegExp(registryOnly.name)})).toHaveCount(0)
+  await attributeSearch.fill(attr.code!)
+  await expect(matrix.getByText('Потоки: 1 · Атрибуты: 1 · Привязки: 2')).toBeVisible()
+  await expect(matrix.getByRole('cell').filter({hasText:'Подтверждено'})).toContainText('Предполагается')
+  expect(await dialog.evaluate(el=>el.scrollWidth)).toBeLessThanOrEqual(width+2)
+  const ready=page.waitForEvent('download')
+  await matrix.getByRole('button',{name:'Скачать CSV'}).click()
+  const download=await ready
+  expect(download.suggestedFilename()).toBe('architecture-hub-flow-attributes.csv')
+  const csv=await readFile((await download.path())!,'utf8')
+  expect(csv.trimEnd().split('\r\n')).toHaveLength(3)
+  expect(csv).toContain(`"${a.id}";"${consumer.name}";"Не указан";"Подтверждено";"Реестр привязок атрибутов"`)
+  expect(csv).toContain(`"${b.id}";"${is.name}";"Не указан";"Предполагается";"Реестр привязок атрибутов"`)
+  expect(csv).not.toContain(other.id)
+  expect(csv).not.toContain(extra.id)
+  await matrix.getByRole('button',{name:first.name,exact:true}).click()
+  await expect(dialog.getByRole('tab',{name:'Данные потока'})).toHaveAttribute('aria-selected','true')
+  await expect(dialog.getByRole('combobox',{name:'Выбрать поток для атрибутов'})).toHaveValue(first.id)
+  expect(writes).toEqual([])
+ })
+}
+
+test('matrix never offers an empty export when its data could not be loaded',async({page})=>{
+ let fail=true
+ await page.route('**/api/flow-data-uses',route=>fail?route.fulfill({status:503,json:{detail:'Fixture temporarily unavailable'}}):route.continue())
+ const dialog=await openMatrix(page)
+ const alert=dialog.getByRole('alert')
+ await expect(alert).toContainText('Не удалось загрузить определения и привязки')
+ await expect(dialog.getByRole('button',{name:'Скачать CSV'})).toHaveCount(0)
+ fail=false
+ await alert.getByRole('button',{name:'Повторить загрузку'}).click()
+ await expect(dialog.getByRole('region',{name:'Матрица потоков и атрибутов'})).toBeVisible()
+})

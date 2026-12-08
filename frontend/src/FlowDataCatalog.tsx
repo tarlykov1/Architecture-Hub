@@ -1,4 +1,5 @@
 import {DrawerHeader} from './DrawerHeader'
+import FlowAttributeMatrix from './FlowAttributeMatrix'
 import React, {useCallback,useEffect,useMemo,useState} from 'react'
 
 type Flow={id:string;name:string;source_id:string;target_id:string;data_description:string}
@@ -9,20 +10,22 @@ type Attribute={id:string;code:string;name:string;description:string;data_type:s
 type Use={id:string;flow_id:string;attribute_id:string;process_id:string|null;consumer_system_id:string|null;purpose:string;verification:string}
 type DataMap={attributes:(Use&{code:string;name:string;consumer_system_name:string|null;process_name:string|null;sensitivity:string})[]}
 type Request=<T>(url:string,init?:RequestInit)=>Promise<T>
-type Props={initialTab?:'map'|'catalog';request:Request;flows:Flow[];systems:ObjectItem[];components:Component[];processes:Process[];initialFlowId:string;onClose:()=>void}
+type DataTab='map'|'catalog'|'matrix'
+type Props={initialTab?:DataTab;request:Request;flows:Flow[];systems:ObjectItem[];components:Component[];processes:Process[];initialFlowId:string;onClose:()=>void}
 
 const emptyAttribute={code:'',name:'',description:'',data_type:'string',sensitivity:'unclassified'}
 const sensitivityNames:Record<string,string>={unclassified:'Не классифицировано',internal:'Внутренние',personal:'Персональные',restricted:'Ограниченный доступ'}
 const statuses:Record<string,string>={draft:'Черновик',assumed:'Предполагается',verified:'Подтверждено'}
 
 export default function FlowDataCatalog({request,flows,systems,components,processes,initialFlowId,onClose,initialTab='map'}:Props){
-  const [tab,setTab]=useState<'map'|'catalog'>(initialTab)
+  const [tab,setTab]=useState<DataTab>(initialTab)
   const [flowId,setFlowId]=useState(initialFlowId||flows[0]?.id||'')
   const [attributes,setAttributes]=useState<Attribute[]>([])
   const [uses,setUses]=useState<Use[]>([])
   const [loading,setLoading]=useState(true)
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
+  const [catalogError,setCatalogError]=useState('')
   const [notice,setNotice]=useState('')
   const [query,setQuery]=useState('')
   const [attrDraft,setAttrDraft]=useState(emptyAttribute)
@@ -38,21 +41,23 @@ export default function FlowDataCatalog({request,flows,systems,components,proces
   const [map,setMap]=useState<DataMap|null>(null)
 
   const reload=useCallback(async()=>{
+    setLoading(true)
+    setCatalogError('')
     try{
       const [a,u]=await Promise.all([request<Attribute[]>('/api/data-attributes'),request<Use[]>('/api/flow-data-uses')])
       setAttributes(a);setUses(u);setError('')
-    }catch(e){setError('Не удалось загрузить справочник: '+String(e))}
+    }catch(e){setCatalogError('Не удалось загрузить определения и привязки атрибутов: '+String(e))}
     finally{setLoading(false)}
   },[request])
   useEffect(()=>{void reload()},[reload])
   useEffect(()=>{
-    if(!flowId){setMap(null);return}
+    if(tab!=='map'||!flowId){setMap(null);return}
     let active=true
     request<DataMap>('/api/flows/'+encodeURIComponent(flowId)+'/data-map')
       .then(result=>{if(active)setMap(result)})
       .catch(e=>{if(active){setMap(null);setError(String(e))}})
     return()=>{active=false}
-  },[flowId,request,uses])
+  },[flowId,request,uses,tab])
 
   const selected=flows.find(f=>f.id===flowId)
   const source=components.find(c=>c.id===selected?.source_id)
@@ -108,13 +113,17 @@ export default function FlowDataCatalog({request,flows,systems,components,proces
     onClose()
   }
   return <div className="architectureDrawerBackdrop" data-workspace-draft={Boolean(attrFormOpen&&attrDraft.code.trim())} onMouseDown={e=>{if(e.target===e.currentTarget)close()}}>
-    <aside className="architectureDrawer flowDataDrawer" role="dialog" aria-modal="true" aria-label="Атрибуты потоков данных">
-      <DrawerHeader context={selected?'Поток · '+selected.name:'Потоки'} title="Атрибуты потоков" onClose={close} closeLabel="Закрыть справочник"/>
+    <aside className={"architectureDrawer flowDataDrawer"+(tab==='matrix'?" flowDataMatrixDrawer":"")} role="dialog" aria-modal="true" aria-label="Атрибуты потоков данных">
+      <DrawerHeader context={tab!=='matrix'&&selected?'Поток · '+selected.name:'Потоки'} title="Атрибуты потоков" onClose={close} closeLabel="Закрыть справочник"/>
       <p className="hint">Справочник хранит определения полей, но не значения персональных данных. Один атрибут может участвовать в разных потоках и бизнес-процессах.</p>
-      <button type="button" disabled={busy} onClick={()=>void loadDemoAttributes()}>Загрузить демоатрибуты и привязки к потокам</button>
-      <div className="componentInspectorTabs" role="tablist" aria-label="Представление данных"><button type="button" role="tab" aria-selected={tab==='map'} className={tab==='map'?'current':''} onClick={()=>setTab('map')}>Данные потока</button><button type="button" role="tab" aria-selected={tab==='catalog'} className={tab==='catalog'?'current':''} onClick={()=>setTab('catalog')}>Справочник ({attributes.length})</button></div>
+      {tab!=='matrix'&&<button type="button" disabled={busy} onClick={()=>void loadDemoAttributes()}>Загрузить демоатрибуты и привязки к потокам</button>}
+      <div className="componentInspectorTabs" role="tablist" aria-label="Представление данных"><button type="button" role="tab" aria-selected={tab==='map'} className={tab==='map'?'current':''} onClick={()=>setTab('map')}>Данные потока</button><button type="button" role="tab" aria-selected={tab==='catalog'} className={tab==='catalog'?'current':''} onClick={()=>setTab('catalog')}>Справочник ({attributes.length})</button><button type="button" role="tab" aria-selected={tab==='matrix'} className={tab==='matrix'?'current':''} onClick={()=>setTab('matrix')}>Матрица</button></div>
       {loading&&<p role="status">Загрузка атрибутов…</p>}
-      {error&&<p className="kisError" role="alert">{error}</p>}
+      {catalogError&&<p className="kisError" role="alert">{catalogError} <button type="button" onClick={()=>void reload()}>Повторить загрузку</button></p>}
+      {tab!=='matrix'&&error&&<p className="kisError" role="alert">{error}</p>}
+      {tab==='matrix'&&!loading&&!catalogError&&<FlowAttributeMatrix flows={flows} attributes={attributes} uses={uses}
+        systems={systems} processes={processes} statuses={statuses} sensitivityNames={sensitivityNames}
+        onOpenFlow={id=>{setFlowId(id);setFilterSystem('');setFilterProcess('');setTab('map')}}/>}
       {notice&&<p className="hint" role="status">{notice}</p>}
       {tab==='map'&&<>
         <label className="flowDataField">Поток данных<select aria-label="Выбрать поток для атрибутов" value={flowId} onChange={e=>{setFlowId(e.target.value);setFilterProcess('');setFilterSystem('')}}><option value="">Выберите поток</option>{flows.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>

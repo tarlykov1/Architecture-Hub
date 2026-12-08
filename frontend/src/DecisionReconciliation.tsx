@@ -10,7 +10,9 @@ type Row={
   result:Result
   fields:Array<{key:string;before:string|null;planned:string;actual:string|null}>
 }
-type Reconciliation={revision:number;checks:Row[]}
+type Receipt={audit_id:string;confirmed_at:string;confirmed_by:string}
+type Implementation={can_confirm:boolean;matches_now:boolean;receipt:Receipt|null}
+type Reconciliation={revision:number;checks:Row[];implementation?:Implementation}
 type Request=<T>(path:string,init?:RequestInit)=>Promise<T>
 const outcomes:Record<Result,string>={
   matches:'Совпадает с планом',
@@ -28,21 +30,41 @@ export function DecisionReconciliation({id,revision,request}:{id:string;revision
   const [report,setReport]=useState<Reconciliation|null>(null)
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
+  const [confirming,setConfirming]=useState(false)
+  const [recording,setRecording]=useState(false)
+  const base='/api/technical-decisions/'+id
   async function check(){
-    setBusy(true);setError('');setReport(null)
+    setBusy(true);setError('');setReport(null);setConfirming(false)
     try{
-      const data=await request<Reconciliation>('/api/technical-decisions/'+id+'/reconciliation',{cache:'no-store'})
+      const data=await request<Reconciliation>(base+'/reconciliation',{cache:'no-store'})
       if(data.revision!==revision){setError('Версия решения изменилась. Откройте карточку заново.');return}
       setReport(data)
     }catch{setError('Не удалось сверить данные. Попробуйте ещё раз.')}
     finally{setBusy(false)}
   }
+  async function recordConfirmation(){
+    if(!report?.implementation?.can_confirm||recording)return
+    setRecording(true);setError('')
+    try{
+      const receipt=await request<Receipt>(base+'/implementation-confirmation',{
+        method:'POST',body:JSON.stringify({expected_revision:revision}),
+      })
+      setReport(previous=>previous?.implementation?{
+        ...previous,implementation:{...previous.implementation,can_confirm:false,receipt},
+      }:previous)
+    }catch{
+      setReport(null)
+      setError('Не удалось подтвердить внедрение. Сверьте данные ещё раз.')
+    }finally{
+      setRecording(false);setConfirming(false)
+    }
+  }
   return <section className="decisionExistingChanges decisionReconciliation" aria-label="Сверка с реестром">
     <div className="workspaceActionBar">
       <h4>Сверка с реестром</h4>
-      <button type="button" disabled={busy} onClick={()=>void check()}>{report?'Обновить сверку':'Сверить с реестром'}</button>
+      <button type="button" disabled={busy||recording} onClick={()=>void check()}>{report?'Обновить сверку':'Сверить с реестром'}</button>
     </div>
-    <p>Проверяются запланированные поля существующих объектов и новые связи ИС с бизнес-процессами. Новые ВМ и потоки не сравниваются. Сверка не меняет реестр и не подтверждает внедрение.</p>
+    <p>Проверяются запланированные поля существующих объектов и новые связи ИС с бизнес-процессами. Новые ВМ и потоки не сравниваются. Сверка не меняет реестр и сама по себе не подтверждает внедрение.</p>
     {busy&&<p role="status">Сверяю с реестром…</p>}
     {error&&<p role="alert">{error}</p>}
     {report&&!report.checks.length&&<p role="status">Нет доступных изменений для сверки.</p>}
@@ -57,5 +79,24 @@ export function DecisionReconciliation({id,revision,request}:{id:string;revision
         </tr>)}</tbody>
       </table>}
     </article>)}
+    {report?.implementation&&<section aria-label="Подтверждение внедрения">
+      <h5>Подтверждение внедрения</h5>
+      {report.implementation.receipt
+        ? <p role="status">Подтвердил: {report.implementation.receipt.confirmed_by}. <time dateTime={report.implementation.receipt.confirmed_at}>
+            {new Date(report.implementation.receipt.confirmed_at).toLocaleString('ru-RU')}</time>.
+            {!report.implementation.matches_now&&' Текущая сверка больше не совпадает с планом.'}
+          </p>
+        : report.implementation.can_confirm
+          ? confirming
+            ? <div>
+                <p>Система повторно сверит весь план и запишет подтверждение в историю. Реестр не изменится.</p>
+                <div className="workspaceActionBar">
+                  <button type="button" disabled={recording} onClick={()=>void recordConfirmation()}>Записать подтверждение</button>
+                  <button type="button" disabled={recording} onClick={()=>setConfirming(false)}>Отмена</button>
+                </div>
+              </div>
+            : <button type="button" onClick={()=>setConfirming(true)}>Подтвердить внедрение</button>
+          : <p>Подтверждение доступно, когда все изменения сверены и совпадают с реестром.</p>}
+    </section>}
   </section>
 }

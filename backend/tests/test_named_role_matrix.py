@@ -4,6 +4,10 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app import main
 from app.main import app
 from test_existing_decision_changes import ADMIN, created, infrastructure
 from test_password_auth import configured
@@ -18,8 +22,21 @@ ROLES = [
 ]
 
 
+@pytest.fixture
+def isolated_role_database(monkeypatch, tmp_path):
+    # A named admin must not survive into the suite that verifies the last admin.
+    engine = create_engine("sqlite:///" + str(tmp_path / "role-matrix.sqlite3"),
+                           connect_args={"check_same_thread": False})
+    monkeypatch.setattr(main, "engine", engine)
+    monkeypatch.setattr(main, "SessionLocal", sessionmaker(bind=engine))
+    try:
+        yield
+    finally:
+        engine.dispose()
+
+
 @pytest.mark.parametrize("role,systems,infra,networks,business,flows", ROLES)
-def test_named_role_read_write_matrix(monkeypatch, role, systems, infra, networks, business, flows):
+def test_named_role_read_write_matrix(monkeypatch, isolated_role_database, role, systems, infra, networks, business, flows):
     with TestClient(app) as client, TestClient(app, headers=ADMIN) as admin:
         configured(monkeypatch)
         # Separate account setup from every request issued as the named user.

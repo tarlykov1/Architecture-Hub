@@ -1,4 +1,5 @@
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test'
+import { inventoryPassport, publicReadinessMs, waitForPublicInventory } from './public-readiness'
 
 // Differentiate browser egress failure from application errors. The static
 // curl preflight succeeds even when Chromium cannot load a document.
@@ -48,7 +49,7 @@ async function navigateToTestSite(page:Page,request:APIRequestContext){
 }
 
 async function checkBuildVersion(page: import('@playwright/test').Page) {
-  await expect(page.getByLabel('Версия сборки',{exact:true})).toBeVisible()
+  await expect(page.getByLabel('Версия сборки',{exact:true})).toBeVisible({ timeout: publicReadinessMs })
 }
 
 test('test server: navigation, viewport and deployed build revision', async ({ page, request }, testInfo) => {
@@ -101,20 +102,16 @@ async function switchSection(page: import('@playwright/test').Page, section: str
 }
 
 test('test server: system passport and navigation remain clickable', async ({ page, request }, testInfo) => {
-  await navigateToTestSite(page,request)
+  const [population] = await Promise.all([waitForPublicInventory(page, '/api/objects'), navigateToTestSite(page,request)])
   await switchSection(page, 'Системы')
   const registry = page.getByRole('region', { name: 'Реестр информационных систем' })
   await expect(registry).toBeVisible()
   const passportAction = registry.getByRole('button', { name: 'Паспорт', exact: true }).first()
-  if (await passportAction.count()) {
-    await passportAction.click()
+  if (await inventoryPassport(population, passportAction, registry.getByRole('status').filter({ hasText: 'Информационные системы пока не добавлены.' }))) {
     const inspector = page.getByLabel('Карточка архитектурного объекта')
     await expect(inspector).toBeVisible()
     // PDn metadata is intentionally optional for older IS records.
     await expect(inspector.getByRole('region', { name: 'ПДн и классы защиты' })).toBeVisible()
-  } else {
-    // No seeded objects is a valid state; record actions cannot be smoke-tested.
-    await expect(registry.getByRole('status')).toBeVisible()
   }
   await page.screenshot({ path: testInfo.outputPath('system-passport.png'), fullPage: true })
   // Regression: opening an inspector must not block the top navigation.
@@ -123,25 +120,22 @@ test('test server: system passport and navigation remain clickable', async ({ pa
 })
 
 test('test server: component registry exposes a passport action', async ({ page, request }, testInfo) => {
-  await navigateToTestSite(page,request)
+  const [population] = await Promise.all([waitForPublicInventory(page, '/api/infra'), navigateToTestSite(page,request)])
   await switchSection(page, 'Компоненты')
   await page.getByRole('group', { name: 'Представление компонентов' })
     .getByRole('button', { name: 'Реестр', exact: true }).click()
   const registry = page.getByRole('region', { name: 'Архитектурный реестр' })
   await expect(registry).toBeVisible()
   const openAction = registry.getByRole('button', { name: 'Открыть', exact: true }).first()
-  if (await openAction.count()) {
-    await openAction.click()
+  if (await inventoryPassport(population, openAction, registry.getByText('Компонентов: 0', { exact: true }))) {
     await expect(page.getByRole('dialog', { name: /^Карточка компонента / })).toBeVisible()
-  } else {
-    await expect(registry.getByText('Компонентов: 0')).toBeVisible()
   }
   await page.screenshot({ path: testInfo.outputPath('component-passport.png'), fullPage: true })
 })
 
 test('test server: overview diagram zoom controls work without blocking overlay', async ({ page, request }, testInfo) => {
   await navigateToTestSite(page,request)
-  await expect(page.locator('.react-flow__viewport').first()).toBeVisible()
+  await expect(page.locator('.react-flow__viewport').first()).toBeVisible({ timeout: publicReadinessMs })
   const controls = page.locator('.react-flow__controls').first()
   await expect(controls).toBeVisible()
   const viewport = page.locator('.react-flow__viewport').first()

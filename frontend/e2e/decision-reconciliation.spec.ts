@@ -24,7 +24,10 @@ for(const width of [1440,390])test('published decision compares registry values 
       if(reads===2)return route.fulfill({status:503,json:{detail:'QA outage'}})
       const actual=reads===1?'Факт отличается':'По проекту'
       return route.fulfill({json:{revision:4,checks:[{kind:'vm',id:vmId,name:'Компонент',action:'update',
-        result:reads===1?'differs':'matches',fields:[{key:'description',before:'До изменений',planned:'По проекту',actual}]}]}})
+        result:reads===1?'differs':'matches',fields:[{key:'description',before:'До изменений',planned:'По проекту',actual}]},
+        {kind:'new_business_link',id:'qa-process',name:'Процесс по плану',action:'create',
+          result:reads===1?'missing_link':'ambiguous_link',
+          fields:[{key:'role',before:null,planned:'Ведущая ИС',actual:null}]}]}})
     }
     const data:Record<string,unknown>={
       '/api/technical-decisions':[decision],
@@ -44,6 +47,9 @@ for(const width of [1440,390])test('published decision compares registry values 
   await reconcile.getByRole('button',{name:'Сверить с реестром',exact:true}).click()
   await expect(reconcile.getByText('Отличается от плана',{exact:true})).toBeVisible()
   await expect(reconcile.getByRole('row').nth(1).getByRole('cell')).toHaveText(['До изменений','По проекту','Факт отличается'])
+  const link=reconcile.getByRole('article').filter({hasText:'Процесс по плану'})
+  await expect(link.getByText('Связи нет в реестре',{exact:true})).toBeVisible()
+  await expect(link.getByRole('row').nth(1).getByRole('cell')).toHaveText(['Связи не было','Ведущая ИС','Нет связи'])
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+2)
   await expect(inspector.getByText('Перед публикацией потребуется', {exact:false})).toHaveCount(0)
   await reconcile.getByRole('button',{name:'Обновить сверку'}).click()
@@ -51,6 +57,8 @@ for(const width of [1440,390])test('published decision compares registry values 
   await expect(reconcile.getByRole('table')).toHaveCount(0)
   await reconcile.getByRole('button',{name:'Сверить с реестром',exact:true}).click()
   await expect(reconcile.getByText('Совпадает с планом',{exact:true})).toBeVisible()
+  await expect(link.getByText('В реестре несколько связей для этой пары',{exact:true})).toBeVisible()
+  await expect(link.getByRole('row').nth(1).getByRole('cell')).toHaveText(['Связи не было','Ведущая ИС','Неоднозначно'])
   expect(reads).toBe(3)
   expect(writes).toEqual([])
 })

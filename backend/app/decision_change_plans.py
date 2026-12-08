@@ -6,7 +6,7 @@ never updates registered infrastructure or flow records.
 """
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -413,3 +413,46 @@ def verify_staged_architecture(row: Any, db: Session) -> None:
             "Business dependencies or original architecture changed. "
             "Rework the proposal before approval or publication",
         )
+
+
+# Compare only existing objects with canonical registry IDs. Provisional IDs
+# for proposed objects are not registry IDs and must never be matched by name.
+RECONCILIATION_KINDS = {
+    "system": ("systems", SYSTEM_FIELDS),
+    "vm": ("infrastructure", VM_FIELDS),
+    "flow": ("flows", FLOW_FIELDS),
+    "segment": ("networks", SEGMENT_FIELDS),
+    "business_link": ("business", frozenset({"role"})),
+}
+
+
+def reconcile_existing_changes(row: Any, db: Session, can_read: Callable[[str], bool]) -> list[dict[str, Any]]:
+    checks = []
+    for change in read_staged(row, db):
+        spec = RECONCILIATION_KINDS.get(change["kind"])
+        if spec is None or not can_read(spec[0]):
+            continue
+        action = change["action"]
+        if action not in ("update", "remove"):
+            continue
+        fields = sorted(spec[1].intersection(change["fields"]))
+        if action == "update" and not fields:
+            continue
+        current = snapshot(change["kind"], UUID(change["id"]), db)
+        before, after = change["before"], change["after"] or {}
+        match = (
+            ("absent" if current is None else "present") if action == "remove"
+            else "missing" if current is None
+            else "matches" if all(current[k] == after[k] for k in fields)
+            else "unchanged" if all(current[k] == before[k] for k in fields)
+            else "differs"
+        )
+        checks.append({
+            "kind": change["kind"], "id": change["id"], "name": before["name"],
+            "action": action, "result": match,
+            "fields": [{
+                "key": k, "before": before[k], "planned": after[k],
+                "actual": current[k] if current is not None else None,
+            } for k in fields] if action == "update" else [],
+        })
+    return checks

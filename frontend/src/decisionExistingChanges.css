@@ -36,3 +36,4 @@
 .decisionExistingStatus{font-size:11px;padding:6px 8px;border-radius:6px;background:#f7f5ff;color:#54449c}
 .decisionExistingStatus.remove{background:#fff5e8;color:#9a5630}
 @media(max-width:720px){.decisionExistingHeader{flex-wrap:wrap}.decisionExistingList{max-height:48vh}.decisionExistingFields{max-height:50vh}}
+.decisionReconciliation .decisionExistingCard :is(td,th){width:25%}

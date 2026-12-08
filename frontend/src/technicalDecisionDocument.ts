@@ -25,7 +25,7 @@ export type DecisionDocument={
   updated_at?: string
   proposed_vms:Array<{id:string;name:string;kind:string;parent_id?:string|null;x:number;y:number;description?:string;environment?:string}>
   existing_changes?:Array<{
-    id:string;kind:'system'|'vm'|'flow'|'segment'|'business_link';action:'update'|'remove'
+    id:string;kind:'system'|'vm'|'flow'|'segment'|'business_link'|'new_business_link';action:'update'|'remove'|'create'
     fields:Record<string,string>;before:Record<string,string>;after:Record<string,string>|null;impacts?:string[]
   }>
   proposed_flows:Array<{
@@ -78,11 +78,11 @@ export function buildTechnicalDecisionMarkdown(decision:DecisionDocument,systemN
   rows.push('','## Изменение действующей архитектуры','','| Объект | Действие | Параметр | Было | Планируется |',
     '| --- | --- | --- | --- | --- |')
   for(const change of decision.existing_changes||[]){
-    const state=change.action==='remove'?'Запланировано удаление':'Изменение'
+    const state=change.action==='create'?'Запланировано создание':change.action==='remove'?'Запланировано удаление':'Изменение'
     const keys=change.action==='remove'?Object.keys(change.before):Object.keys(change.fields)
     for(const key of keys)rows.push(
-      '| '+(change.kind==='system'?'ИС · ':change.kind==='segment'?'Сетевой сегмент · ':change.kind==='business_link'?'Связь ИС с БП · ':'')+cell(change.before.name||change.id)+' (`'+change.id+'`)'+' | '+
-      state+' | '+cell(change.kind==='segment'&&key==='description'?'Описание':change.kind==='business_link'&&key==='role'?'Роль ИС в процессе':key)+' | '+cell(change.before[key]||'—')+
+      '| '+(change.kind==='system'?'ИС · ':change.kind==='segment'?'Сетевой сегмент · ':(change.kind==='business_link'||change.kind==='new_business_link')?'Связь ИС с БП · ':'')+cell(change.before.name||change.after?.name||change.id)+' (`'+change.id+'`)'+' | '+
+      state+' | '+cell(change.kind==='segment'&&key==='description'?'Описание':(change.kind==='business_link'||change.kind==='new_business_link')&&key==='role'?'Роль ИС в процессе':key)+' | '+cell(change.before[key]||'—')+
       ' | '+cell(change.after?.[key]||'—')+' |'
     )
   }

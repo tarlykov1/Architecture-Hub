@@ -13,7 +13,7 @@ import {AutoFit} from './WorkspaceUI'
 import {SectionHeader} from './SectionHeader'
 import type {AuthProfile} from './UserManagement'
 import {buildTechnicalDecisionMarkdown} from './technicalDecisionDocument'
-import {DecisionExistingChanges,type DecisionSegment,type DecisionBusinessLink,type ExistingChange,type ExistingInput,existingSummary} from './DecisionExistingChanges'
+import {DecisionExistingChanges,type DecisionSegment,type DecisionBusinessLink,type DecisionBusinessProcess,type ExistingChange,type ExistingInput,existingSummary} from './DecisionExistingChanges'
 import './technicalDecisions.css'
 
 type Api = <T>(url: string, init?: RequestInit) => Promise<T>
@@ -34,7 +34,7 @@ type Service = keyof typeof services
 type Decision = {id:string; title:string; system_id:string; status:keyof typeof states; author:string; author_name?:string; updated_at:string; revision:number; required_services:Service[]; approvals:Review[]}
 type Review = {service:Service; verdict:'approved'|'changes_requested'; note:string; actor:string; actor_name?:string; created_at:string; revision?:number}
 type DecisionComment = {id:string; actor:string; actor_name?:string; body:string; anchor_kind:'decision'|'vm'|'flow'|'system'|'segment'|'business_link';anchor_id:string;created_at:string}
-type Details = Decision & {description:string; review_history:Review[]; comments:DecisionComment[]; proposed_vms:ProposedVM[]; proposed_flows:Link[]; existing_changes:ExistingChange[]; eligible_segments?:DecisionSegment[]; eligible_business_links?:DecisionBusinessLink[]; base_changed:boolean}
+type Details = Decision & {description:string; review_history:Review[]; comments:DecisionComment[]; proposed_vms:ProposedVM[]; proposed_flows:Link[]; existing_changes:ExistingChange[]; eligible_segments?:DecisionSegment[]; eligible_business_links?:DecisionBusinessLink[]; eligible_business_processes?:DecisionBusinessProcess[]; base_changed:boolean}
 const path = '/api/technical-decisions'
 const dateFormat = new Intl.DateTimeFormat('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric'})
 function pendingServices(row:Decision) {
@@ -547,6 +547,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
         <div className="decisionActions workspaceActionBar"><h4>Предлагаемые изменения</h4><button type="button" onClick={downloadDocument}>Скачать техническое решение (.md)</button></div>
         <p>Действующая архитектура остаётся без изменений. Новые объекты появятся в реестре только после отдельного подтверждённого внедрения.</p>
         <div className="decisionChangeCounts"><strong>+ {row.proposed_vms.length} ВМ</strong><strong>+ {row.proposed_flows.length} потоков</strong>
+          {existingSummary(row.existing_changes).created>0&&<strong>+ {existingSummary(row.existing_changes).created} связей ИС с БП</strong>}
           <strong>~ {existingSummary(row.existing_changes).changed} изменено</strong>
           <strong>− {existingSummary(row.existing_changes).removed} к удалению</strong>
         </div>
@@ -561,7 +562,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
           <small>{flow.data_description||'Состав данных не описан'} · {flow.security||'Защита не указана'}</small>
         </div>)}
         {!row.proposed_vms.length&&!row.proposed_flows.length&&!row.existing_changes.length&&<small>Изменений пока нет.</small>}
-        <DecisionExistingChanges systemId={row.system_id} system={system} items={items} flows={flows} segments={row.eligible_segments} businessLinks={row.eligible_business_links}
+        <DecisionExistingChanges systemId={row.system_id} system={system} items={items} flows={flows} segments={row.eligible_segments} businessLinks={row.eligible_business_links} businessProcesses={row.eligible_business_processes}
           changes={row.existing_changes} editable={editable} busy={busy}
           initialTarget={changeFocus} onDirtyChange={setExistingFormDirty}
           onSave={existing=>writeProposal(row.proposed_vms,row.proposed_flows,'edit',existing)}
@@ -649,7 +650,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
                 <option value="decision:">Решение целиком</option>
                 {row.proposed_vms.map(vm=><option key={vm.id} value={'vm:'+vm.id}>ВМ · {vm.name}</option>)}
                 {row.proposed_flows.map(flow=><option key={flow.id} value={'flow:'+flow.id}>Поток · {flow.name}</option>)}
-                {row.existing_changes.map(change=><option key={change.kind+change.id} value={change.kind+':'+change.id}>
+                {row.existing_changes.filter(change=>change.kind!=='new_business_link').map(change=><option key={change.kind+change.id} value={change.kind+':'+change.id}>
                   Изменение · {change.before.name}
                 </option>)}
               </select>

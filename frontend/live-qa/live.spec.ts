@@ -1,4 +1,5 @@
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test'
+import { checkPublishedBuild, expectedReleaseRevision } from './release-revision.mjs'
 
 // Differentiate browser egress failure from application errors. The static
 // curl preflight succeeds even when Chromium cannot load a document.
@@ -48,7 +49,13 @@ async function navigateToTestSite(page:Page,request:APIRequestContext){
 }
 
 async function checkBuildVersion(page: import('@playwright/test').Page) {
-  await expect(page.getByLabel('Версия сборки',{exact:true})).toBeVisible()
+  const badge = page.getByLabel('Версия сборки',{exact:true})
+  await expect(badge).toBeVisible()
+  const expected = expectedReleaseRevision(process.env)
+  if (expected) {
+    await expect(badge, 'The browser must run the deployed revision, not a stale JS bundle')
+      .toHaveAttribute('title', new RegExp('^Frontend: ' + expected + ' ·'))
+  }
 }
 
 test('test server: navigation, viewport and deployed build revision', async ({ page, request }, testInfo) => {
@@ -77,11 +84,12 @@ test('test server: navigation, viewport and deployed build revision', async ({ p
 })
 
 test('test server: deployed revision is available without authentication', async ({ request }) => {
-  const response = await request.get('/build-info.json', { headers: { 'Cache-Control': 'no-cache' } })
+  const expected = expectedReleaseRevision(process.env)
+  const path = expected ? '/build-info.json?verify=' + expected : '/build-info.json'
+  const response = await request.get(path, { headers: { 'Cache-Control': 'no-cache' } })
   expect(response.ok()).toBeTruthy()
-  const info = await response.json() as { revision: string; builtAt: string }
-  expect(info.revision).toMatch(/^[a-f0-9]{40}$/)
-  expect(info.builtAt).toMatch(/^[0-9]{4}-/)
+  const published = checkPublishedBuild(await response.json(), expected)
+  console.log(expected ? `Expected and published frontend: ${published}` : `Published frontend (smoke only): ${published}`)
 })
 
 async function switchSection(page: import('@playwright/test').Page, section: string) {

@@ -46,6 +46,8 @@ jobs:
           cache-dependency-path: frontend/package.json
       - run: npm ci --no-audit --no-fund
       - run: npm run build
+      - name: Test release revision checks
+        run: node --test live-qa/release-revision.test.mjs
   compose:
     name: Docker Compose validation
     runs-on: ubuntu-latest

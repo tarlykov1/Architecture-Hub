@@ -1,12 +1,12 @@
 """A published plan can be checked against the registry without applying it."""
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from app.main import BoardAudit, SessionLocal, app
+from app.main import BoardAudit, ProcessSystem, SessionLocal, app
 from test_existing_decision_changes import ADMIN, created, infrastructure, network_scope, put
-from test_new_decision_business_links import advance, fixture, identities
+from test_new_decision_business_links import advance, fixture, identities, registry
 
 VIEWER = {"Authorization": "Bearer ci-viewer-token-123456789012345678901234"}
 
@@ -92,20 +92,79 @@ def test_published_reconciliation_tracks_registry_without_writing(monkeypatch):
         assert saved["updated_at"] == published["updated_at"]
 
 
-def test_reconciliation_does_not_match_provisional_business_link(monkeypatch):
+def test_new_business_link_reconciliation_matches_exact_pair_and_hides_ambiguous_roles(monkeypatch):
     with TestClient(app, headers=ADMIN) as client:
         decision, process, existing, _, proposal = fixture(client)
+        same_name = created(client, "/api/business/processes", {
+            "category_id": process["category_id"], "name": process["name"],
+        })
+        alternate = created(client, "/api/business/system-links", {
+            "process_id": same_name["id"], "system_id": decision["system_id"], "role": "Ведущая ИС",
+        })
         draft = put(client, decision, [proposal, {
             "id": existing["id"], "kind": "business_link", "action": "update", "fields": {"role": "Target role"},
         }], required_services=["business_owner"])
         assert draft.status_code == 200, draft.text
         pub = finish(client, monkeypatch, draft.json())
-        created(client, "/api/business/system-links", {
-            "process_id": process["id"], "system_id": decision["system_id"], "role": "Ведущая ИС",
-        })
-        result = rows(client, "/api/technical-decisions/" + decision["id"], pub["revision"], headers=VIEWER)
-        assert set(result) == {existing["id"]}
+        uri = "/api/technical-decisions/" + decision["id"]
+        rev = pub["revision"]
+        before = registry(client)
+        audit = audit_count()
+        # The exact process already has a link to another IS. The current IS
+        # also has a link to a same-name process. Neither counts as this pair.
+        result = rows(client, uri, rev, headers=VIEWER)
+        assert set(result) == {existing["id"], process["id"]}
         assert result[existing["id"]]["result"] == "unchanged"
+        assert result[process["id"]] == {
+            "kind": "new_business_link", "id": process["id"], "name": process["name"],
+            "action": "create", "result": "missing_link", "fields": [
+                {"key": "role", "before": None, "planned": "Ведущая ИС", "actual": None},
+            ],
+        }
+        assert alternate["id"] not in str(result)
+        assert registry(client) == before and audit_count() == audit
+        link = created(client, "/api/business/system-links", {
+            "process_id": process["id"], "system_id": decision["system_id"], "role": "Другая роль",
+        })
+        differs = rows(client, uri, rev)[process["id"]]
+        assert differs["result"] == "differs" and differs["fields"][0]["actual"] == "Другая роль"
+        assert link["id"] not in str(differs)
+        with SessionLocal() as db:
+            db.get(ProcessSystem, UUID(link["id"])).role = "Ведущая ИС"
+            db.commit()
+        match = rows(client, uri, rev)[process["id"]]
+        assert match["result"] == "matches" and match["fields"][0]["actual"] == "Ведущая ИС"
+        # Create imported/legacy duplicates only in the isolated test database.
+        # API create deduplicates this exact pair.
+        with SessionLocal() as db:
+            duplicate = ProcessSystem(process_id=UUID(process["id"]),
+                                      system_id=UUID(decision["system_id"]), role="Не раскрывать дубликат")
+            db.add(duplicate)
+            db.flush()
+            duplicate_id = str(duplicate.id)
+            db.commit()
+        before = registry(client)
+        audit = audit_count()
+        ambiguous = rows(client, uri, rev)[process["id"]]
+        assert ambiguous["result"] == "ambiguous_link"
+        assert ambiguous["fields"][0]["actual"] is None
+        assert duplicate_id not in str(ambiguous) and link["id"] not in str(ambiguous)
+        assert "Не раскрывать дубликат" not in str(ambiguous)
+        assert registry(client) == before and audit_count() == audit
+        saved = client.get(uri).json()
+        assert saved["existing_changes"] == pub["existing_changes"]
+        assert saved["status"] == pub["status"] == "published" and saved["revision"] == rev
+        assert saved["updated_at"] == pub["updated_at"]
+
+        username, password = "qa-engineer-" + uuid4().hex, "QA-only!" + uuid4().hex
+        created(client, "/api/auth/users", {
+            "username": username, "password": password, "role": "engineer", "display_name": "QA",
+        })
+        login = client.post("/api/auth/login", json={"username": username, "password": password})
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+        assert client.get("/api/business/system-links", headers=headers).status_code == 403
+        assert rows(client, uri, rev, headers=headers) == {}
 
 
 def test_reconciliation_checks_network_description_only_with_network_access(monkeypatch):

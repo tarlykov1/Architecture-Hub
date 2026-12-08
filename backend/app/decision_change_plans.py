@@ -415,8 +415,8 @@ def verify_staged_architecture(row: Any, db: Session) -> None:
         )
 
 
-# Compare only existing objects with canonical registry IDs. Provisional IDs
-# for proposed objects are not registry IDs and must never be matched by name.
+# Compare existing objects by canonical ID, and proposed business links by
+# their canonical process/system pair. Never match new VMs/flows by name.
 RECONCILIATION_KINDS = {
     "system": ("systems", SYSTEM_FIELDS),
     "vm": ("infrastructure", VM_FIELDS),
@@ -426,9 +426,44 @@ RECONCILIATION_KINDS = {
 }
 
 
+def reconcile_created_business_link(change, system_id: UUID, db: Session) -> dict[str, Any]:
+    from .main import ArchitectureObject, BusinessProcess, ProcessSystem
+
+    process_id = UUID(change["id"])
+    planned = change["after"]
+    # No names or arbitrary live IDs are needed. Multiple matches are
+    # ambiguous even when the roles happen to agree.
+    roles = db.scalars(select(ProcessSystem.role).join(
+        BusinessProcess, BusinessProcess.id == ProcessSystem.process_id
+    ).join(
+        ArchitectureObject, ArchitectureObject.id == ProcessSystem.system_id
+    ).where(
+        ProcessSystem.process_id == process_id, ProcessSystem.system_id == system_id,
+        ArchitectureObject.kind == "system",
+    ).limit(2)).all()
+    result = (
+        "missing_link" if not roles
+        else "ambiguous_link" if len(roles) > 1
+        else "matches" if roles[0] == planned["role"]
+        else "differs"
+    )
+    return {
+        "kind": "new_business_link", "id": change["id"], "name": planned["name"],
+        "action": "create", "result": result,
+        "fields": [{
+            "key": "role", "before": None, "planned": planned["role"],
+            "actual": roles[0] if len(roles) == 1 else None,
+        }],
+    }
+
+
 def reconcile_existing_changes(row: Any, db: Session, can_read: Callable[[str], bool]) -> list[dict[str, Any]]:
     checks = []
     for change in read_staged(row, db):
+        if change["kind"] == "new_business_link":
+            if change["action"] == "create" and can_read("business"):
+                checks.append(reconcile_created_business_link(change, row.system_id, db))
+            continue
         spec = RECONCILIATION_KINDS.get(change["kind"])
         if spec is None or not can_read(spec[0]):
             continue

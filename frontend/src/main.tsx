@@ -17,6 +17,7 @@ import Topology from './Topology'
 import TechnicalDecisions from './TechnicalDecisions'
 import {BusinessProcessPassport,type Passport} from './BusinessProcessPassport'
 import BusinessProcessMatrix from './BusinessProcessMatrix'
+import VmNetworkMatrix from './VmNetworkMatrix'
 import {orderedBusinessProcesses} from './businessProcessHierarchy'
 import {flowPortError} from './fieldValidation'
 import {dependencyLayout,compactComponentLayout,overviewGridPositions,flowCountLabel} from './graphLayout'
@@ -456,6 +457,7 @@ function App() {
   const [registryDirty,setRegistryDirty] = useState(false)
   const [flowClosePending,setFlowClosePending]=useState(false)
   const registryFormRef=React.useRef<HTMLFormElement>(null)
+  const [networkMatrix,setNetworkMatrix] = useState(false)
   const [networkFilter,setNetworkFilter] = useState('')
   const [networkTypeFilter,setNetworkTypeFilter] = useState('all')
   const [networkDetailId,setNetworkDetailId] = useState('')
@@ -1389,6 +1391,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     setFlowDataOpen(false);setNetworkPathOpen(false);setComponentInspectId('')
     setComponentEditing(false);setPassportEditId('');closeRegistryEditor()
     setKisOpen(false);setCreateObjectOpen(false);setEditorOpen(false);setResourceCreateSystem('');setInventoryAssetId('');setViewsMenuOpen(false);setRegistrySelected([])
+    setNetworkMatrix(false)
     setExpandedFlowPair('');setFlowFocusOnly(false);setFlowComponentFocus('');setHighlightedFlowComponent('')
     setDiagramEditMode(false);setFlowEditMode(false);setBoardHasPendingChanges(false)
   }
@@ -1449,6 +1452,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   const registryEditName=registryOpen==='network'
     ? segments.find(segment=>segment.id===networkEditId)?.name
     : flows.find(flow=>flow.id===flowEditId)?.name
+  const showNetworkMatrix=networkMatrix&&canSee('networks')&&canSee('infrastructure')
   const currentNetwork=segments.find(segment=>segment.id===networkDetailId)
   const networkInterfaces=currentNetwork?nics.filter(n=>[n.zone_id,n.vrf_id,n.vlan_id].includes(currentNetwork.id)):[]
   const currentProcess=processes.find(process=>process.id===processDetailId)
@@ -1609,7 +1613,8 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
         </nav>}
       {(layer==='networks'||layer==='topology')&&<SectionHeader title="Сети"
         views={<nav className="hubViewTabs" aria-label="Представления сетей">
-          {canSee('networks')&&<button aria-pressed={layer==='networks'} onClick={()=>openSection('networks')}>Реестр</button>}
+          {canSee('networks')&&<button aria-pressed={layer==='networks'&&!showNetworkMatrix} onClick={()=>openSection('networks')}>Реестр</button>}
+          {canSee('networks')&&canSee('infrastructure')&&<button aria-pressed={layer==='networks'&&showNetworkMatrix} onClick={()=>{if(!leaveWorkspace())return;setLayer('networks');setNetworkMatrix(true)}}>ВМ × сети</button>}
           {canSee('topology')&&<button aria-pressed={layer==='topology'} onClick={()=>openSection('topology')}>Топология</button>}
         </nav>}
         actions={canWrite('networks')&&<ActionButton action="add" label="Создать сеть" className="primary" onClick={()=>editNetwork()}/>}
@@ -1622,8 +1627,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
         <div className="knowledgeWorkspaceSystems"><div className="knowledgeWorkspaceList">{objects.filter(o=>!search||o.name.toLowerCase().includes(search.toLowerCase())).map(o=><button key={o.id} type="button" onClick={()=>{setSelected(o.id);setInspectorOpen(true);setPanelTab('knowledge')}}><span>{o.name}</span><small>Открыть документацию</small></button>)}</div>{!objects.length&&<p>После входа здесь появятся информационные системы.</p>}</div>
         </div>
       </section>:layer==='home'||flowMapActive ? architectureMap : layer==='incidents' ? <Incidents readOnly={!canWrite('incidents')} request={request} systems={objects} components={infra} networks={segments} flows={flows}/> : layer==='networks' ? <section className="infraPanel networkRegistry">
-
- <div className="registrySplit"><div className="networkTableWrap"><table className="workspaceTable networkTable"><thead><tr><th>Название</th><th>Тип</th><th>Достоверность</th><th>Интерфейсы</th></tr></thead><tbody>
+ {showNetworkMatrix?<VmNetworkMatrix items={infra} systems={objects} interfaces={nics} segments={filteredNetworks}/>:<div className="registrySplit"><div className="networkTableWrap"><table className="workspaceTable networkTable"><thead><tr><th>Название</th><th>Тип</th><th>Достоверность</th><th>Интерфейсы</th></tr></thead><tbody>
  {filteredNetworks.map(network=><tr key={network.id} className={networkDetailId===network.id?'inspectedRow':''} onClick={()=>setNetworkDetailId(network.id)}>
    <td><button type="button" className="entityName" aria-pressed={networkDetailId===network.id}>{network.name}</button></td>
    <td>{networkTypeLabel(network.kind)}</td><td>{networkVerificationLabel(network.verification)}</td>
@@ -1639,7 +1643,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
      return <p key={nic.id}>{component?.name} · {objects.find(o=>o.id===component?.system_id)?.name} · {nic.name} {nic.ip_address}</p>
    })}
    {!networkInterfaces.length&&<p>Привязанных интерфейсов нет.</p>}
- </RegistrySelection>}</div>
+ </RegistrySelection>}</div>}
  </section> : layer==='topology' ? <Topology canEditNetworks={canWrite('networks')} canEditFlows={canWrite('flows')} onEditComponent={canWrite('infrastructure')?((id:string)=>{const component=infra.find(i=>i.id===id);if(!component)return;setComponentInspectTab('passport');setComponentInspectId(id);startComponentEdit(component)}):undefined} systems={objects} items={infra} segments={segments} interfaces={nics} flows={flows} saveInterface={async (value,id)=>{
       const uri=id?'/api/network-interfaces/'+id:'/api/network-interfaces'
       await request(uri,{method:id?'PUT':'POST',body:JSON.stringify(value)})

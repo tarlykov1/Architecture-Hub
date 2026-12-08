@@ -1,5 +1,6 @@
 import {useMemo,useState} from 'react'
 import type {Passport} from './BusinessProcessPassport'
+import {downloadMatrixCsv} from './matrixCsv'
 import './businessProcessMatrix.css'
 
 type Item={id:string;name:string}
@@ -9,13 +10,6 @@ type Cell={link?:ProcessLink;steps:number}
 type Props={
  processes:Process[];passports:Passport[];systems:Item[];flows:Item[]
  links:ProcessLink[];onOpen:(id:string)=>void
-}
-
-function csvCell(value:string|number){
- const text=String(value)
- // Keep labels and roles as text when the export is opened in a spreadsheet.
- const safe=/^(?:[\t\r\n]|\s*[=+@-])/u.test(text)?"'"+text:text
- return '"'+safe.replaceAll('"','""')+'"'
 }
 
 export default function BusinessProcessMatrix({processes,passports,systems,flows,links,onOpen}:Props){
@@ -66,15 +60,7 @@ export default function BusinessProcessMatrix({processes,passports,systems,flows
      cell.link?(cell.steps?'Реестр и шаги БП':'Реестр'):'Шаги БП',cell.link?.id??'',cell.link?.role??'',cell.steps])
    }
   }
-  const csv='\uFEFF'+lines.map(line=>line.map(csvCell).join(';')).join('\r\n')+'\r\n'
-  const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}))
-  const link=document.createElement('a')
-  link.href=url
-  link.download=mode==='systems'?'architecture-hub-process-systems.csv':'architecture-hub-process-flows.csv'
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  setTimeout(()=>URL.revokeObjectURL(url),1000)
+  downloadMatrixCsv(mode==='systems'?'architecture-hub-process-systems.csv':'architecture-hub-process-flows.csv',lines)
  }
 
  return <section className="businessMatrix" aria-label="Матрица бизнес-процессов">

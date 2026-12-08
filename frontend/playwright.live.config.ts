@@ -24,6 +24,7 @@ function browserProxy(){
 
 export default defineConfig({
   testDir: './live-qa',
+  testMatch: '**/live.spec.ts', // Public-only: never collect signed-in tests here.
   // Two explicit, bounded connection attempts plus React UI assertions.
   timeout: 90000,
   retries: 1,

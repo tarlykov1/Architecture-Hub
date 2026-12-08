@@ -180,14 +180,15 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
  const focusProcesses = new Set(links.filter(link=>link.system_id===focus).map(link=>link.process_id))
  const businessNeighbors = new Set(links.filter(link=>focusProcesses.has(link.process_id)).map(link=>link.system_id))
  const logicalFocus=logicalMode&&knownSystemIds.has(focus)
- const dependencyDirection=logicalFocus&&!editingSystems?logical.direction:'all'
+ // Layout editing must use the same dependency scope as the visible map.
+ const dependencyDirection=logicalFocus?logical.direction:'all'
  const directRelations=logical.relations.filter(relation=>{
    if(!logicalFocus)return true
    if(dependencyDirection==='all')return relation.source_id===focus||relation.target_id===focus
    if(relation.kind!=='depends_on')return false
    return dependencyDirection==='upstream'?relation.source_id===focus:relation.target_id===focus
  })
- const chainsActive=logicalFocus&&showChains&&!editingSystems
+ const chainsActive=logicalFocus&&showChains
  const dependencyPaths=useMemo(()=>{
    if(!chainsActive)return []
    const links=logical.relations.filter(r=>knownSystemIds.has(r.source_id)&&knownSystemIds.has(r.target_id))
@@ -394,13 +395,13 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
    <button type="button" aria-pressed={!showLogicalRegister} onClick={()=>logical.onRegisterChange(false)}>Схема</button>
    <button type="button" aria-pressed={showLogicalRegister} disabled={editingSystems} onClick={()=>logical.onRegisterChange(true)}>Реестр</button>
  </div>}
- {logicalFocus&&!editingSystems&&<div className="logicalRelationSwitch" role="group" aria-label="Направление зависимостей">
-   {dependencyDirections.map(([direction,label])=><button key={direction} type="button" aria-pressed={dependencyDirection===direction}
+ {logicalFocus&&<div className="logicalRelationSwitch" role="group" aria-label="Направление зависимостей">
+   {dependencyDirections.map(([direction,label])=><button key={direction} type="button" aria-pressed={dependencyDirection===direction} disabled={editingSystems}
      onClick={()=>logical.onDirectionChange(direction)}>{label}</button>)}
  </div>}
  <div className="homeMapTools"><input aria-label="Поиск на карте" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Найти систему или ВМ…"/><Disclosure label="Фильтры и слои"><select aria-label="Контур карты" value={environment} onChange={e=>setEnvironment(e.target.value)}><option value="all">Все контуры</option>{environments.map(e=><option key={e} value={e}>{e}</option>)}</select>
   {!sequence&&!showLogicalRegister&&<details className="homeMapLayersDisclosure"><summary>Слои карты <span aria-hidden="true">▾</span></summary><div className="homeMapLayers" aria-label="Слои карты">{([['systems','Информационные системы']] as const).map(([key,label])=><label key={key}><input type="checkbox" checked={layers[key]} onChange={e=>setLayers(old=>({...old,[key]:e.target.checked}))}/>{label}</label>)}</div></details>}</Disclosure></div>
-  {logicalFocus&&!editingSystems&&<label className="logicalRelationDepth"><input type="checkbox" checked={showChains} onChange={event=>setShowChains(event.target.checked)}/> Включить цепочки зависимостей</label>}
+  {logicalFocus&&<label className="logicalRelationDepth"><input type="checkbox" checked={showChains} disabled={editingSystems} onChange={event=>setShowChains(event.target.checked)}/> Включить цепочки зависимостей</label>}
  {editAction}
  {showLogicalRegister&&logical.saveRelation&&<button type="button" className="primary" onClick={()=>setRelationEditor({})}>Создать связь</button>}
   {logicalMode&&!showLogicalRegister&&<div className="relationLayoutTools" role="group" aria-label="Раскладка логических связей">{logical.controls}

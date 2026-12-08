@@ -14,6 +14,7 @@ import {SectionHeader} from './SectionHeader'
 import type {AuthProfile} from './UserManagement'
 import {buildTechnicalDecisionMarkdown} from './technicalDecisionDocument'
 import {DecisionExistingChanges,type DecisionSegment,type DecisionBusinessLink,type DecisionBusinessProcess,type ExistingChange,type ExistingInput,existingSummary} from './DecisionExistingChanges'
+import {DecisionReconciliation} from './DecisionReconciliation'
 import './technicalDecisions.css'
 
 type Api = <T>(url: string, init?: RequestInit) => Promise<T>
@@ -570,7 +571,8 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
             if(kind==='vm'){setTab('items');openSchema();inspectVM(id)}
             else {const f=baseFlows.find(item=>item.id===id);if(f){setTab('items');openSchema();inspectFlow(f)}}
           }}/>
-        {row.base_changed&&<p role="alert">Исходная архитектура изменилась. Перед публикацией потребуется пересогласование новой версии.</p>}
+        {row.status==='published'&&<DecisionReconciliation key={row.id+':'+row.revision} id={row.id} revision={row.revision} request={request}/>}
+        {row.status!=='published'&&row.base_changed&&<p role="alert">Исходная архитектура изменилась. Перед публикацией потребуется пересогласование новой версии.</p>}
         <small>План изменений и документ согласуются без внесения изменений в действующий реестр. Внедрение подтверждается отдельным процессом.</small>
       </section>:<>
         <section className="decisionApprovalRoute" aria-label="Маршрут согласования">

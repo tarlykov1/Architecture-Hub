@@ -4019,7 +4019,7 @@ app.include_router(monitoring_router)
 REVIEW_SERVICES = {"engineer", "security", "business_owner", "architect"}
 from .decision_change_plans import (
     ExistingChangeInput, compare_registered_change, eligible_business_links, eligible_business_processes,
-    eligible_segments, read_staged,
+    eligible_segments, read_staged, reconcile_existing_changes,
     staged_architecture_stale, verify_staged_architecture, write_staged,
 )
 
@@ -4386,6 +4386,16 @@ def create_technical_decision(payload: TechnicalDecisionCreate, request: Request
 @app.get("/api/technical-decisions/{decision_id}")
 def get_technical_decision(decision_id: UUID, request: Request, db: Session = Depends(db_session)):
     return _decision_response(_decision_item(decision_id, db), db, request)
+
+
+@app.get("/api/technical-decisions/{decision_id}/reconciliation")
+def get_decision_reconciliation(decision_id: UUID, request: Request, db: Session = Depends(db_session)):
+    row = _decision_item(decision_id, db)
+    if row.status != "published":
+        raise HTTPException(409, "Сверка доступна после публикации документа")
+    checks = reconcile_existing_changes(row, db, lambda layer: _can_read_decision_layer(request, layer))
+    return JSONResponse({"revision": row.revision, "checks": checks},
+                        headers={"Cache-Control": "private, no-store"})
 
 
 @app.put("/api/technical-decisions/{decision_id}")

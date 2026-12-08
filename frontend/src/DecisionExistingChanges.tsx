@@ -34,6 +34,8 @@ const kindLabels:Record<ExistingKind,string>={system:'ИС',vm:'ВМ',flow:'По
 const VM_KEYS=['name','kind','description','environment']
 const FLOW_KEYS=['name','source_id','target_id','protocol','port','data_description','security','schedule','verification']
 
+export {labels as changeFieldLabels,kindLabels as changeKindLabels}
+
 export function existingDiff(change:ExistingChange){
   return (change.action==='remove'?Object.keys(change.before):Object.keys(change.fields))
     .map(key=>({

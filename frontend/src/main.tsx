@@ -231,7 +231,7 @@ function App() {
     ()=>new URLSearchParams(window.location.search).get('focus')||''
   )
   const [highlightedFlowComponent,setHighlightedFlowComponent] = useState('')
-  const [dataTab,setDataTab]=useState<'map'|'catalog'>('map')
+  const [dataTab,setDataTab]=useState<'map'|'catalog'|'matrix'>('map')
   const [securityTab,setSecurityTab]=useState(false)
   const [flowDataOpen,setFlowDataOpen]=useState(false)
   const [equipmentOpen,setEquipmentOpen]=useState(()=>location.pathname==='/systems'&&new URLSearchParams(location.search).get('tab')==='equipment')
@@ -1887,7 +1887,12 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
           </section>:<ArchitectureBoard demoMode={!tokenReady} key={'flow-editor:'+viewSystem} onDraftStateChange={setBoardHasPendingChanges} systemId={viewSystem} ownerName={objects.find(o=>o.id===viewSystem)?.name||''} ownerBySystemId={Object.fromEntries(objects.map(o=>[o.id,o.name]))} items={infra.filter(i=>editorFlowNodeIds.has(i.id))} networks={segments} interfaces={nics} flows={flows} savedPositions={componentCanvasPositions[viewSystem]||{}} onPositionChange={node=>moveComponentOnCanvas(viewSystem,node)} request={request} onEditNetwork={id=>{const segment=segments.find(n=>n.id===id);if(segment)editNetwork(segment)}} onCommitted={async()=>{setInfra(await request<Infra[]>('/api/infra'));setFlows(await request<Flow[]>('/api/flows'));setSegments(await request<Segment[]>('/api/networks'));setNics(await request<Nic[]>('/api/network-interfaces'))}}/>)}
           {expandedFlowPair&&<section className="expandedFlowPanel" aria-label="Потоки выбранной группы"><div className="expandedFlowHead"><div><strong>Потоки выбранного направления</strong><small>{infra.find(i=>i.id===expandedFlowPair.split('|')[0])?.name||'Источник'} → {infra.find(i=>i.id===expandedFlowPair.split('|')[1])?.name||'Получатель'} · {visibleFlows.filter(f=>f.source_id+'|'+f.target_id===expandedFlowPair).length} связей</small></div><button type="button" onClick={()=>setExpandedFlowPair('')}>Свернуть ×</button></div>{visibleFlows.filter(f=>f.source_id+'|'+f.target_id===expandedFlowPair).map(f=><div className="expandedFlowRow" key={f.id}><button type="button" aria-pressed={selectedFlow===f.id} onClick={()=>setSelectedFlow(f.id)}>{f.name} · {f.protocol||'Протокол не указан'} · {f.port||'порт ?'} · {f.security||'защита не указана'}</button><button type="button" onClick={()=>{setSelectedFlow(f.id);setExpandedFlowPair('');setNetworkPathOpen(false);setFlowDataOpen(true)}}>Атрибуты</button><button type="button" onClick={()=>{setExpandedFlowPair('');editFlow(f)}}>Редактировать</button></div>)}</section>}
 
-          {flowView==='cards'&&<div className="registrySplit" role="region" aria-label="Реестр технических потоков">
+          {flowView==='cards'&&<><div className="workspaceActionBar">
+            <button type="button" disabled={mapNavigationLocked} onClick={()=>{
+              if(!leaveWorkspace())return
+              setNetworkPathOpen(false);setDataTab('matrix');setFlowDataOpen(true)
+            }}>Матрица потоков и атрибутов</button>
+          </div><div className="registrySplit" role="region" aria-label="Реестр технических потоков">
             <div className="registryScroll"><table className="workspaceTable systemsTable"><thead><tr><th>Поток</th><th>Источник</th><th>Получатель</th><th>Протокол</th></tr></thead><tbody>
               {visibleFlows.map(flow=><tr key={flow.id} className={selectedFlow===flow.id?'inspectedRow':''} onClick={()=>setSelectedFlow(flow.id)}>
                 <td><button type="button" className="entityName" aria-pressed={selectedFlow===flow.id}>{flow.name}</button></td>
@@ -1909,7 +1914,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
                 <dt>Зона получателя</dt><dd>{segmentName(nics.find(n=>n.item_id===currentFlow.target_id)?.zone_id||null)}</dd>
               </dl>{canWrite('flows')&&<ActionBar><ActionButton action="add" label="Добавить обмен между этими компонентами" onClick={()=>addExchangeOnRoute(currentFlow)}/></ActionBar>}
             </RegistrySelection>}
-          </div>}
+          </div></>}
         </>}
       </section>}
     </main>

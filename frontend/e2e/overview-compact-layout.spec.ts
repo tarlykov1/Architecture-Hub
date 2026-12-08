@@ -158,3 +158,32 @@ for(const width of [1440,768,390,360])for(const count of [1,2,12,40]){
     }
   })
 }
+
+test('overview keeps manual zoom through late panel resize and still fits on request',async({page})=>{
+  const systems=Array.from({length:12},(_,i)=>({id:'zoom-system-'+i,name:'QA Zoom '+i,kind:'system',status:'active',attributes:{}}))
+  await page.addInitScript(()=>sessionStorage.setItem('architecture-hub:access-token:session','browser-ci-development-token'))
+  await page.route('**/api/**',route=>{
+    const path=new URL(route.request().url()).pathname
+    return route.fulfill({json:path==='/api/objects'?systems:path==='/api/auth/mode'?{open_access:false}:path==='/api/auth/me'?{role:'admin',auth_kind:'development'}:publicDemoResponse(path)})
+  })
+  await page.setViewportSize({width:1440,height:900})
+  await page.goto('/')
+  const canvas=page.locator('.homeMapGraph .react-flow')
+  const scale=()=>canvas.locator('.react-flow__viewport').evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).a)
+  await expectCompact(page,12,4)
+  const fitted=await scale()
+  await canvas.locator('.react-flow__controls-zoomin').click()
+  await expect.poll(scale).toBeGreaterThan(fitted+0.01)
+  const enlarged=await scale()
+  await canvas.evaluate(el=>{
+    const graph=el.parentElement!
+    graph.style.height=(graph.clientHeight-100)+'px'
+  })
+  // AutoFit has a 300ms trailing pass. The user zoom must survive both passes.
+  await page.waitForTimeout(500)
+  expect(await scale()).toBeCloseTo(enlarged,4)
+  await canvas.locator('.react-flow__controls-zoomout').click()
+  await expect.poll(scale).toBeLessThan(enlarged-0.01)
+  await canvas.locator('.react-flow__controls-fitview').click()
+  await expectCompact(page,12,4)
+})

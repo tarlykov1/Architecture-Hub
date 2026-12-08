@@ -2,7 +2,7 @@ import React, {useEffect,useRef,type ReactNode} from 'react'
 import {getViewportForBounds,useNodes,useNodesInitialized,useReactFlow} from '@xyflow/react'
 
 /** Refit measured graphs on membership/layout changes and actual canvas resize. */
-export function AutoFit({layoutKey='',maxFitZoom=1,groupParentsOnly=false,focusIds=[],suspended=false,settleDelayMs=300,ignoreNodePrefixes='',trackNodeBounds=false,mobileAnchorId=''}:{mobileAnchorId?:string;layoutKey?:string;maxFitZoom?:number;groupParentsOnly?:boolean;focusIds?:string[];suspended?:boolean;settleDelayMs?:number;ignoreNodePrefixes?:string;trackNodeBounds?:boolean}){
+export function AutoFit({layoutKey='',maxFitZoom=1,groupParentsOnly=false,focusIds=[],suspended=false,settleDelayMs=300,ignoreNodePrefixes='',trackNodeBounds=false,mobileAnchorId='',isFitPaused}:{isFitPaused?:()=>boolean;mobileAnchorId?:string;layoutKey?:string;maxFitZoom?:number;groupParentsOnly?:boolean;focusIds?:string[];suspended?:boolean;settleDelayMs?:number;ignoreNodePrefixes?:string;trackNodeBounds?:boolean}){
  const anchor=useRef<HTMLSpanElement>(null)
  const {fitView,setCenter,setViewport}=useReactFlow()
  const initialized=useNodesInitialized()
@@ -31,6 +31,8 @@ export function AutoFit({layoutKey='',maxFitZoom=1,groupParentsOnly=false,focusI
    cancelAnimationFrame(frame);cancelAnimationFrame(inner)
    frame=requestAnimationFrame(()=>{
     inner=requestAnimationFrame(()=>{
+     // A user operation may happen while resize's fit is already queued.
+     if(isFitPaused?.())return
      const targetIds=visibleFocusIds.split('|').filter(Boolean)
      if(trackNodeBounds){
       const targets=new Set(targetIds)
@@ -98,7 +100,7 @@ export function AutoFit({layoutKey='',maxFitZoom=1,groupParentsOnly=false,focusI
    window.clearTimeout(settle)
    cancelAnimationFrame(frame);cancelAnimationFrame(inner)
   }
- },[fitView,setCenter,setViewport,trackNodeBounds,mobileAnchorId,initialized,measuredFocusReady,ids,boundsKey,topLevelIds,visibleFocusIds,layoutKey,maxFitZoom,groupParentsOnly,suspended,settleDelayMs])
+ },[fitView,setCenter,setViewport,trackNodeBounds,mobileAnchorId,initialized,measuredFocusReady,ids,boundsKey,topLevelIds,visibleFocusIds,layoutKey,maxFitZoom,groupParentsOnly,suspended,settleDelayMs,isFitPaused])
  return <span ref={anchor} hidden/>
 }
 

@@ -4,6 +4,7 @@ import os
 import base64
 import binascii
 import hashlib
+import secrets
 import json
 from contextlib import asynccontextmanager
 import re
@@ -3494,6 +3495,11 @@ class BoardNote(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
 
 
+class BoardCommitReceipt(BaseModel):
+    audit_id: UUID
+    proof: str = Field(min_length=43, max_length=43, pattern=r"^[A-Za-z0-9_-]+$")
+
+
 class BoardLayoutInput(BaseModel):
     # Network rectangles are stored as "network:<segment UUID>".
     positions: dict[str, BoardPoint] = Field(default_factory=dict, max_length=1000)
@@ -3501,6 +3507,7 @@ class BoardLayoutInput(BaseModel):
     flow_anchors: dict[str, BoardFlowAnchor] | None = Field(default=None, max_length=1000)
     # Omitted notes preserve pre-existing annotations for older clients.
     notes: list[BoardNote] | None = Field(default=None, max_length=100)
+    commit_receipt: BoardCommitReceipt | None = None
 
 
 def unpack_board_layout(raw: dict[str, Any] | None) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -3581,6 +3588,17 @@ def save_board_layout(system_id: UUID, payload: BoardLayoutInput,
             ancestor = payload.positions[ancestor].parent_id
     positions = {key: point.model_dump(exclude_none=True) for key, point in payload.positions.items()}
     stored = db.get(BoardLayout, system_id)
+    parent_id = None
+    if payload.commit_receipt:
+        receipt = payload.commit_receipt
+        parent = db.get(BoardAudit, receipt.audit_id)
+        metadata = board_audit_meta(parent, "_layout_receipt") if parent else None
+        if (not metadata or parent.actor != board_actor(request)
+                or metadata.get("system_id") != str(system_id)
+                or not secrets.compare_digest(metadata.get("proof_hash", ""),
+                                              hashlib.sha256(receipt.proof.encode()).hexdigest())):
+            raise HTTPException(409, "Layout receipt does not match this architecture save")
+        parent_id = parent.id
     before, previous_anchors = unpack_board_layout(stored.positions if stored else None)
     previous_notes = list(stored.positions.get("notes") or []) if stored and isinstance(stored.positions, dict) and stored.positions.get("_layout_schema") == 2 else []
     notes = previous_notes if payload.notes is None else [note.model_dump(mode="json") for note in payload.notes]
@@ -3606,6 +3624,9 @@ def save_board_layout(system_id: UUID, payload: BoardLayoutInput,
             raise HTTPException(422, "Unknown flow in layout")
     if before == positions and previous_anchors == anchors and previous_notes == notes:
         return {"system_id": str(system_id), "positions": positions, "flow_anchors": anchors, "notes": notes}
+    child_id = layout_audit_id(parent_id) if parent_id else None
+    if child_id and db.get(BoardAudit, child_id):
+        raise HTTPException(409, "Layout receipt was already used")
     # Reuse existing JSON column; annotations do not require schema migration.
     encoded = {"_layout_schema": 2, "positions": positions, "flow_anchors": anchors, "notes": notes}
     if stored is None:
@@ -3631,20 +3652,40 @@ def save_board_layout(system_id: UUID, payload: BoardLayoutInput,
         for key in sorted({note["id"] for note in previous_notes} | {note["id"] for note in notes})
         if {note["id"]: note for note in previous_notes}.get(key) != {note["id"]: note for note in notes}.get(key)
     ]
+    if not layout_changes and previous_notes != notes:
+        layout_changes.append({"action": "update_note_order", "id": str(system_id),
+                               "before": [note["id"] for note in previous_notes],
+                               "after": [note["id"] for note in notes]})
     # Layout belongs to the selected IS even when only a VRF or a note moved.
     # Include scope for immutable audit records and avoid guessing from global
     # network IDs (the same VRF may appear in multiple system diagrams).
     for change in layout_changes:
         change["system_ids"] = [str(system_id)]
-    db.add(BoardAudit(reason="Сохранено оформление схемы, точки подключения и заметки",
-                      actor=board_actor(request), changes=layout_changes))
-    db.commit()
+    if layout_changes:
+        audit = BoardAudit(reason="Сохранено оформление схемы, точки подключения и заметки",
+                           actor=board_actor(request), changes=layout_changes)
+        if child_id:
+            audit.id = child_id
+            layout_changes[0]["_layout_parent"] = {"id": str(parent_id)}
+        db.add(audit)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if child_id and db.get(BoardAudit, child_id):
+            raise HTTPException(409, "Layout receipt was already used") from None
+        raise
     return {"system_id": str(system_id), "positions": positions, "flow_anchors": anchors, "notes": notes}
 
 
 class BoardBatch(BaseModel):
     changes: list[BoardChange] = Field(min_length=1, max_length=100)
     reason: str = Field(min_length=3, max_length=1000)
+
+
+class BoardCommit(BoardBatch):
+    layout_system_id: UUID | None = None
+
 
 class BoardAudit(Base):
     __tablename__ = "board_audit"
@@ -3653,6 +3694,25 @@ class BoardAudit(Base):
     reason: Mapped[str] = mapped_column(String(1000))
     actor: Mapped[str] = mapped_column(String(100), default="local-development")
     changes: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+
+
+def board_audit_meta(row: BoardAudit, field: str) -> dict | None:
+    if isinstance(row.changes, list) and row.changes and isinstance(row.changes[0], dict):
+        value = row.changes[0].get(field)
+        if isinstance(value, dict):
+            return value
+    return None
+
+
+def layout_audit_id(commit_id: UUID) -> UUID:
+    # One follow-up layout audit per save, including under concurrent retries.
+    return uuid5(commit_id, "board-layout-receipt:v1")
+
+
+def public_board_changes(changes: list) -> list:
+    return [{key: value for key, value in change.items()
+             if key not in {"_layout_receipt", "_layout_parent"}}
+            if isinstance(change, dict) else change for change in changes]
 
 
 def audit_direct_edit(db: Session, request: Request, action: str,
@@ -3914,38 +3974,55 @@ def tag_board_audit_scope(changes: list[dict[str, Any]], db: Session) -> None:
 
 
 @app.post("/api/board/commit")
-def commit_board_batch(payload: BoardBatch, request: Request, db: Session = Depends(db_session)):
+def commit_board_batch(payload: BoardCommit, request: Request, db: Session = Depends(db_session)):
     authorize_board(payload, request)
+    if payload.layout_system_id:
+        system = db.get(ArchitectureObject, payload.layout_system_id)
+        if not system or system.kind != "system":
+            raise HTTPException(404, "System not found")
     try:
         changes = apply_board_changes(payload, db)
         tag_board_audit_scope(changes, db)
+        proof = secrets.token_urlsafe(32) if payload.layout_system_id else None
+        if proof:
+            changes[0]["_layout_receipt"] = {
+                "system_id": str(payload.layout_system_id),
+                "proof_hash": hashlib.sha256(proof.encode()).hexdigest(),
+            }
         audit = BoardAudit(reason=payload.reason.strip(), actor=board_actor(request), changes=changes)
         db.add(audit)
         db.commit()
-        return {"audit_id": str(audit.id), "changes": changes, "count": len(changes)}
+        response = {"audit_id": str(audit.id), "changes": public_board_changes(changes), "count": len(changes)}
+        if proof:
+            response["layout_receipt"] = {"audit_id": str(audit.id), "proof": proof}
+        return response
     except Exception:
         db.rollback()
         raise
 
 @app.get("/api/board/audit")
-def list_board_audit(limit: int = 50, system_id: UUID | None = None, db: Session = Depends(db_session)):
+def list_board_audit(limit: int = 50, system_id: UUID | None = None, grouped: bool = False,
+                     db: Session = Depends(db_session)):
     """Show only changes affecting the selected IS, not unrelated global audit batches.
 
     Without system_id the existing full project audit endpoint remains unchanged.
     A cross-system flow is visible in both systems' journals. Global network-only
     changes remain in the full journal unless a network was attached to this IS
-    as part of the same committed batch.
+    as part of the same committed batch or placed by its linked layout save.
+    Grouping is opt-in; it never updates the underlying audit records.
     """
     count = max(1, min(limit, 200))
     ordered = select(BoardAudit).order_by(BoardAudit.timestamp.desc())
-    if system_id is None:
-        rows = db.scalars(ordered.limit(count)).all()
-        return [{"id": str(row.id), "timestamp": row.timestamp.isoformat(),
-                 "reason": row.reason, "actor": row.actor, "changes": row.changes} for row in rows]
+    def entry(row: BoardAudit, changes: list) -> dict:
+        return {"id": str(row.id), "timestamp": row.timestamp.isoformat(),
+                "reason": row.reason, "actor": row.actor, "changes": public_board_changes(changes)}
+
+    if system_id is None and not grouped:
+        return [entry(row, row.changes) for row in db.scalars(ordered.limit(count))]
 
     target = str(system_id)
     component_ids = {str(item_id) for item_id in db.scalars(
-        select(InfrastructureItem.id).where(InfrastructureItem.system_id == system_id)).all()}
+        select(InfrastructureItem.id).where(InfrastructureItem.system_id == system_id)).all()} if system_id else set()
 
     def relevant(change: dict[str, Any]) -> bool:
         before = change.get("before") if isinstance(change.get("before"), dict) else {}
@@ -3983,26 +4060,79 @@ def list_board_audit(limit: int = 50, system_id: UUID | None = None, db: Session
             return bool(interface and str(interface.item_id) in component_ids)
         return False
 
-    result = []
-    # Apply the limit *after* filtering, otherwise recent updates in other IS
-    # can hide the selected IS's older history completely.
-    for row in db.scalars(ordered):
+    def scoped_changes(row: BoardAudit, placed_network_ids: set[str] | None = None) -> list:
         changes = row.changes if isinstance(row.changes, list) else []
+        if system_id is None:
+            return changes
         scoped = [change for change in changes if isinstance(change, dict) and relevant(change)]
-        if not scoped:
-            continue
-        related_network_ids = set()
+        related_network_ids = set(placed_network_ids or ())
         for change in scoped:
             if change.get("action") == "create_interface":
                 after = change.get("after")
                 if isinstance(after, dict) and after.get("network_id"):
                     related_network_ids.add(after["network_id"])
         scoped_ids = {id(change) for change in scoped}
-        scoped = [change for change in changes if id(change) in scoped_ids or (
+        return [change for change in changes if id(change) in scoped_ids or (
             isinstance(change, dict) and change.get("action") == "create_network"
             and change.get("id") in related_network_ids)]
-        result.append({"id": str(row.id), "timestamp": row.timestamp.isoformat(),
-                       "reason": row.reason, "actor": row.actor, "changes": scoped})
+
+    def related_rows(row: BoardAudit) -> tuple[BoardAudit, BoardAudit] | None:
+        if board_audit_meta(row, "_layout_receipt"):
+            parent, child = row, db.get(BoardAudit, layout_audit_id(row.id))
+        elif (link := board_audit_meta(row, "_layout_parent")):
+            try:
+                parent_id = UUID(link["id"])
+            except (KeyError, TypeError, ValueError, AttributeError):
+                return None
+            parent, child = db.get(BoardAudit, parent_id), row
+        else:
+            return None
+        if not parent or not child or child.actor != parent.actor or child.id != layout_audit_id(parent.id):
+            return None
+        source = board_audit_meta(parent, "_layout_receipt")
+        link = board_audit_meta(child, "_layout_parent")
+        if not source or not link or link.get("id") != str(parent.id):
+            return None
+        if not all(isinstance(change, dict) and change.get("system_ids") == [source.get("system_id")]
+                   for change in child.changes):
+            return None
+        return parent, child
+
+    result = []
+    consumed = set()
+    # Scope each native record independently, then group and apply the limit.
+    # Never pull another IS's changes into the active journal.
+    for row in db.scalars(ordered):
+        if row.id in consumed:
+            continue
+        pair = related_rows(row) if grouped else None
+        if pair:
+            parent, child = pair
+            child_changes = scoped_changes(child)
+            # A global network becomes relevant here only when this exact
+            # verified layout placed its rectangle on the selected diagram.
+            placed_network_ids = {change["id"][8:] for change in child_changes
+                                  if change.get("action") == "update_layout"
+                                  and str(change.get("id", "")).startswith("network:")
+                                  and change.get("after") is not None}
+            visible = [(parent, scoped_changes(parent, placed_network_ids)), (child, child_changes)]
+            visible = [(item, changes) for item, changes in visible if changes]
+            # For another IS, never let an out-of-scope layout event reorder
+            # the visible registry history or count against the page limit.
+            if all(item.id != row.id for item, _ in visible):
+                continue
+            consumed.update(item.id for item, _ in visible)
+            if len(visible) == 2:
+                value = entry(parent, visible[0][1] + visible[1][1])
+                value["timestamp"] = row.timestamp.isoformat()
+                value["audit_ids"] = [str(parent.id), str(child.id)]
+                result.append(value)
+            elif visible:
+                result.append(entry(*visible[0]))
+        else:
+            changes = scoped_changes(row)
+            if changes or system_id is None:
+                result.append(entry(row, changes))
         if len(result) >= count:
             break
     return result

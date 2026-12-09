@@ -22,7 +22,8 @@ type Flow = {id:string;source_id:string;target_id:string;name:string;protocol:st
 type Change = {action:'create_vm'|'create_network'|'create_flow'|'update_flow'|'create_interface'|'move_interface'|'update_vm';id?:string;system_id?:string;name?:string;kind?:string;description?:string;source_id?:string;target_id?:string;protocol?:string;port?:string;security?:string;data_description?:string;schedule?:string;verification?:string;interface_id?:string;item_id?:string;interface_name?:string;network_id?:string|null;previous_network_id?:string|null;previous_name?:string;previous_description?:string;previous_flow?:FlowValues;previous_source_id?:string;previous_target_id?:string;details_patch?:Record<string,string>;previous_details?:Record<string,unknown>;network_field?:'zone_id'|'vlan_id'|'vrf_id'}
 type Preview = {changes:Array<{action:string;id:string;before:unknown;after:unknown;field?:string;endpoints?:{before:[string,string];after:[string,string]}}>;count:number}
 type Props = {systemId:string;demoMode:boolean;ownerName?:string;ownerBySystemId?:Record<string,string>;items:VM[];networks:Network[];interfaces:NIC[];flows:Flow[];savedPositions?:Record<string,{x:number;y:number}>;onPositionChange?:(node:Node)=>void;request:<T>(url:string,init?:RequestInit)=>Promise<T>;onCommitted:()=>Promise<void>;onEditNetwork?:(id:string)=>void;onDraftStateChange?:(pending:boolean)=>void}
-type HistoryEntry = {id:string;timestamp:string;reason:string;changes:Preview['changes']}
+type HistoryEntry = {id:string;timestamp:string;reason:string;changes:Preview['changes'];audit_ids?:string[]}
+type BoardLayoutReceipt = {audit_id:string;proof:string}
 function confirmationSummary(changes:HistoryEntry['changes']){
  const change=changes[0]
  if(changes.length!==1||change.action!=='confirm_technical_decision_implementation'||!change.after||typeof change.after!=='object')return null
@@ -1161,7 +1162,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
    setHistoryPending(true)
    setHistoryError(false)
    try{
-     const query='/api/board/audit?limit=30'+(allSystems?'':'&system_id='+encodeURIComponent(systemId))
+     const query='/api/board/audit?limit=30&grouped=true'+(allSystems?'':'&system_id='+encodeURIComponent(systemId))
      const entries=await request<HistoryEntry[]>(query)
      if(currentRequest===historyRequest.current)setHistory(entries)
    }catch{
@@ -1192,7 +1193,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
    if(demoMode||!preview)return
    setBusy(true);setError('')
    try{
-     await request('/api/board/commit',{method:'POST',body:JSON.stringify({changes,reason})})
+     const committed=await request<{layout_receipt?:BoardLayoutReceipt}>('/api/board/commit',{method:'POST',body:JSON.stringify({changes,reason,layout_system_id:systemId})})
      setUndoStack([]);setRedoStack([]);resizeRecorded.current=null
      // Registry changes are committed. Handle geometry/refresh failures separately,
      // never as a failure of an already committed technical transaction.
@@ -1202,7 +1203,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
      let warning=''
      try{
        await request('/api/board/layout/'+systemId,{method:'PUT',
-         body:JSON.stringify({positions:collectLayout(newVMIds,newNetworkIds),flow_anchors:collectFlowAnchors(newFlowIds),notes})})
+         body:JSON.stringify({positions:collectLayout(newVMIds,newNetworkIds),flow_anchors:collectFlowAnchors(newFlowIds),notes,commit_receipt:committed?.layout_receipt})})
        persistedFlowAnchors.current=collectFlowAnchors(newFlowIds)
        persistedNotes.current=notes.map(note=>({...note}))
        setLayoutDirty(false);setLayoutMessage('Расположение ВМ, контейнеров и точки стрелок сохранены.')
@@ -1618,7 +1619,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
       {confirmation
         ? <p>Ревизия решения: {confirmation.revision} · Проверено изменений: {confirmation.checks}</p>
         : <> · {entry.changes.length} операций</>}
-      <details><summary>Посмотреть состав</summary><pre>{JSON.stringify(entry.changes,null,2)}</pre></details>
+      <details><summary>Посмотреть состав</summary>{entry.audit_ids&&<p>Записи аудита: {entry.audit_ids.join(' · ')}</p>}<pre>{JSON.stringify(entry.changes,null,2)}</pre></details>
     </li>
    })}</ol>{!historyPending&&!historyError&&!history.length&&<p>{showAllHistory?'Записей пока нет.':'По этой ИС изменений пока нет.'}</p>}<button type="button" onClick={closeHistory}>Вернуться к редактированию</button></div></dialog>}
    {preview&&<div className="boardConfirm" role="dialog" aria-modal="true" aria-label="Подтверждение изменений архитектуры"><div className="boardConfirmInner"><h3>Подтверждение изменений</h3><p>Причина: {reason}. Будет сохранено {preview.count} операций. Для существующих интерфейсов сверяется прежняя сеть.</p><ol>{preview.changes.map((change,i)=>{

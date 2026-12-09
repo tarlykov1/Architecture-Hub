@@ -1,5 +1,6 @@
+import {InspectorTabs,InspectorTabPanel} from './InspectorTabs'
 import {DrawerHeader} from './DrawerHeader'
-import React,{useCallback,useEffect,useRef,useState} from 'react'
+import React,{useCallback,useEffect,useId,useRef,useState} from 'react'
 
 import {assetKinds as kinds, emptyEquipment, emptyPlace, placeName, placeLabels, placeKeys, type Asset, type Place, type Request} from './equipment'
 
@@ -118,6 +119,17 @@ export default function NetworkPathCatalog({initialAssetId='',request,flows,comp
   }
   function openUsage(flow:string){if(busy)return;if(dirty&&!window.confirm('Отменить несохранённые изменения маршрута?'))return;setTab('path');setFlowId(flow);setDirty(false);setNotice('')}
   function hopName(h:Hop){return assets.find(a=>a.id===h.asset_id)?.name||segments.find(s=>s.id===h.segment_id)?.name||h.name||'Неизвестный объект'}
+  const tabGroupId=useId()
+  const pathOptions=[
+    {id:'path',label:'Маршрут данных'},
+    {id:'assets',label:'Справочник объектов ('+assets.length+')'},
+    {id:'security',label:'СЗИ потока'},
+  ] as const
+  function renderPanel(name:typeof tab,content:()=>React.ReactNode){
+    const active=tab===name
+    const panel=active?content():null
+    return inventory?panel:<InspectorTabPanel groupId={tabGroupId} name={name} active={active}>{panel}</InspectorTabPanel>
+  }
   const visibleAssets=assets.filter(a=>{const p=places.find(p=>p.id===a.equipment?.location_id);return (!placeFilter||placeFilter===(p?.id||'unassigned'))&&[a.name,kinds[a.kind],a.description,a.equipment?.model,a.equipment?.serial_number,a.equipment?.inventory_number,p&&placeName(p)].join(' ').toLowerCase().includes(assetQuery.toLowerCase())})
   return <div className={inventory?'equipmentWorkspace':'architectureDrawerBackdrop'} data-workspace-draft={Boolean(dirty||assetForm&&assetDraft.name.trim())} data-workspace-save-pending={busy} onMouseDown={e=>{if(!inventory&&e.target===e.currentTarget)close()}}>
     <section className={inventory?'equipmentRegistry':'architectureDrawer networkPathDrawer'} role={inventory?'region':'dialog'} aria-modal={inventory?undefined:true} aria-label={inventory?'Оборудование':'Технический маршрут потока'}>
@@ -129,13 +141,12 @@ export default function NetworkPathCatalog({initialAssetId='',request,flows,comp
       {tab!=='assets'&&routeWriteError&&<p role="alert" className="kisError">{routeWriteError}</p>}
       {tab!=='assets'&&routeError&&<p role="alert" className="kisError">{routeError}</p>}
       {tab!=='assets'&&flow&&!loading&&!routeError&&declaredOnly&&<p role="status" className="hint"><strong>Маршрут не подтверждён</strong>: указанная последовательность не доказывает прохождение трафика.</p>}
-      {(!inventory||tab==='path')&&<div className="networkPathTabs" role="tablist" aria-label="Инфраструктурные данные">
-        <button type="button" role="tab" disabled={busy} aria-selected={tab==='path'} className={tab==='path'?'current':''} onClick={()=>setTab('path')}>Маршрут данных</button>
-        <button type="button" role="tab" disabled={busy} aria-selected={tab==='assets'} className={tab==='assets'?'current':''} onClick={()=>{if(inventory&&dirty){if(!window.confirm('Отменить несохранённые изменения маршрута?'))return;setDirty(false)}setTab('assets')}}>Справочник объектов ({assets.length})</button>
-        {!inventory&&<button type="button" role="tab" disabled={busy} aria-selected={tab==='security'} onClick={()=>setTab('security')}>СЗИ потока</button>}
+      {!inventory?<InspectorTabs groupId={tabGroupId} label="Инфраструктурные данные" className="networkPathTabs" options={pathOptions}
+        active={tab} onSelect={setTab} disabled={busy}/>:tab==='path'&&<div className="networkPathTabs">
+        <button type="button" disabled={busy} onClick={()=>{if(dirty&&!window.confirm('Отменить несохранённые изменения маршрута?'))return;setDirty(false);setTab('assets')}}>К справочнику объектов ({assets.length})</button>
       </div>}
-      {tab==='security'&&<section><h3>Средства защиты в маршруте</h3><label>Поток<select value={flowId} onChange={e=>{if(!dirty||window.confirm('Отменить изменения маршрута?')){setDirty(false);setFlowId(e.target.value)}}}>{flows.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>{loading?<p>Загрузка…</p>:routeError?null:hops.some(h=>['firewall','waf','ptaf','vpn'].includes(assets.find(a=>a.id===h.asset_id)?.kind||''))?<ol>{hops.filter(h=>['firewall','waf','ptaf','vpn'].includes(assets.find(a=>a.id===h.asset_id)?.kind||'')).map(h=><li key={h.asset_id}>{hopName(h)}</li>)}</ol>:<p>Для этого маршрута средства защиты не указаны.</p>}<button onClick={()=>setTab('path')}>Открыть маршрут</button></section>}
-      {tab==='path'&&<>
+      {renderPanel('security',()=> <section><h3>Средства защиты в маршруте</h3><label>Поток<select value={flowId} onChange={e=>{if(!dirty||window.confirm('Отменить изменения маршрута?')){setDirty(false);setFlowId(e.target.value)}}}>{flows.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>{loading?<p>Загрузка…</p>:routeError?null:hops.some(h=>['firewall','waf','ptaf','vpn'].includes(assets.find(a=>a.id===h.asset_id)?.kind||''))?<ol>{hops.filter(h=>['firewall','waf','ptaf','vpn'].includes(assets.find(a=>a.id===h.asset_id)?.kind||'')).map(h=><li key={h.asset_id}>{hopName(h)}</li>)}</ol>:<p>Для этого маршрута средства защиты не указаны.</p>}<button onClick={()=>setTab('path')}>Открыть маршрут</button></section>)}
+      {renderPanel('path',()=> <>
         <label className="networkPathField">Поток<select disabled={busy} aria-label="Поток для сетевого маршрута" value={flowId} onChange={e=>{if(dirty&&!window.confirm('Отменить изменения текущего маршрута?'))return;setFlowId(e.target.value);setDirty(false);setNotice('')}}><option value="">Выберите поток</option>{flows.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
         {flow&&<div className="networkPathEndpoints"><div><strong>{source?.name||'Источник не указан'}</strong><small>{endpoint(source)}</small></div><span>→</span><div><strong>{target?.name||'Получатель не указан'}</strong><small>{endpoint(target)}</small></div></div>}
         {loading?<p role="status">Загрузка маршрута…</p>:!routeError&&flow&&<>
@@ -146,8 +157,8 @@ export default function NetworkPathCatalog({initialAssetId='',request,flows,comp
           <div className="networkPathAdd"><label>Добавить участок<select disabled={busy} aria-label="Добавить объект в маршрут" value={newTarget} onChange={e=>setNewTarget(e.target.value)}><option value="">Выберите VRF, VLAN, зону или средство защиты</option>{entries.map(entry=><option key={entry.value} value={entry.value}>{entry.kind.toUpperCase()} · {entry.label}</option>)}</select></label><button type="button" disabled={busy||!newTarget} onClick={addHop}>+ Добавить</button></div>
           <div className="networkPathSave"><button type="button" disabled={busy} onClick={()=>{if(!inventory||!dirty||window.confirm('Отменить несохранённые изменения маршрута?'))editAsset()}}>+ Новый сетевой объект</button><button type="button" className="primary" disabled={!dirty||busy} onClick={()=>void savePath()}>{busy?'Сохранение…':dirty?'Сохранить маршрут':'Изменений нет'}</button></div>
         </>}
-      </>}
-      {tab==='assets'&&<>
+      </>)}
+      {renderPanel('assets',()=> <>
         <div className="networkPathCatalogSearch"><input type="search" aria-label="Поиск сетевых объектов" placeholder="Название, вид, назначение…" value={assetQuery} onChange={e=>setAssetQuery(e.target.value)}/><select aria-label="Место оборудования" value={placeFilter} onChange={e=>setPlaceFilter(e.target.value)}><option value="">Все места</option><option value="unassigned">Без места</option>{places.map(p=><option key={p.id} value={p.id}>{placeName(p)}</option>)}</select><button type="button" disabled={!assetQuery&&!placeFilter} onClick={()=>{setAssetQuery('');setPlaceFilter('')}}>Сбросить</button>{canEditAssets&&<button type="button" onClick={()=>editAsset()}>{inventory?'Создать оборудование':'+ Объект'}</button>}</div>
         {assetForm&&<form className="networkPathAssetForm" onSubmit={saveAsset}><h3>{assetEditId?'Редактировать объект':'Новый сетевой объект'}</h3><label>Название<input required maxLength={250} value={assetDraft.name} onChange={e=>setAssetDraft({...assetDraft,name:e.target.value})}/></label><label>Тип<select value={assetDraft.kind} onChange={e=>setAssetDraft({...assetDraft,kind:e.target.value})}>{Object.entries(kinds).map(([kind,label])=><option key={kind} value={kind}>{label}</option>)}</select></label><label>Место<select aria-label="Размещение оборудования" value={newPlace?'new':assetDraft.equipment.location_id||''} onChange={e=>{setNewPlace(e.target.value==='new');if(e.target.value!=='new')setAssetDraft({...assetDraft,equipment:{...assetDraft.equipment,location_id:e.target.value||null}})}}><option value="">Не указано</option>{places.map(p=><option key={p.id} value={p.id}>{placeName(p)}</option>)}<option value="new">＋ Новое место</option></select></label>
           {newPlace&&<fieldset><legend>Новое место</legend>{placeKeys.map(key=><label key={key}>{placeLabels[key]}<input maxLength={120} value={place[key]} onChange={e=>setPlace({...place,[key]:e.target.value})}/></label>)}</fieldset>}
@@ -169,7 +180,7 @@ export default function NetworkPathCatalog({initialAssetId='',request,flows,comp
         {!inventory&&<><h3>Существующие VRF, VLAN и зоны</h3>
         <p className="hint">Редактируются в «Реестре сетей». Здесь видно, в каких маршрутах они зарегистрированы.</p>
         <div className="networkPathRegistry">{segments.filter(seg=>(seg.name+' '+seg.kind).toLowerCase().includes(assetQuery.toLowerCase())).map(seg=><article key={seg.id}><div><strong>{seg.name}</strong><small>{seg.kind.toUpperCase()} · {status[seg.verification]||seg.verification}</small></div><small>Упоминаний в маршрутах: {usage.filter(u=>u.segment_id===seg.id).length}</small><div className="networkPathUsageLinks">{usage.filter(u=>u.segment_id===seg.id).map(u=><button type="button" key={u.flow_id} onClick={()=>openUsage(u.flow_id)}>{u.flow_name} · шаг {u.position+1}</button>)}</div></article>)}</div></>}
-      </>}
+      </>)}
     </section>
   </div>
 }

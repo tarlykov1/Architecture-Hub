@@ -53,7 +53,7 @@ test('administrator can open the individual-user management panel',async({page})
 
 test('new login dialog offers optional username and preserves legacy password path',async({page})=>{
  await page.goto('/')
- await page.getByRole('button',{name:'Войти для редактирования'}).click()
+ await page.getByRole('button',{name:'Войти в рабочее пространство'}).click()
  const dialog=page.getByRole('dialog',{name:'Вход в Architecture Hub'})
  await expect(dialog.getByLabel('Логин (для персонального доступа)')).toBeVisible()
  await expect(dialog.getByLabel('Пароль',{exact:true})).toHaveAttribute('type','password')
@@ -79,7 +79,7 @@ test('viewer signs in and the interface handles forbidden collections gracefully
   }))
  }
  await page.goto('/')
- await page.getByRole('button',{name:'Войти для редактирования'}).click()
+ await page.getByRole('button',{name:'Войти в рабочее пространство'}).click()
  const login=page.getByRole('dialog',{name:'Вход в Architecture Hub'})
  await login.getByLabel('Логин (для персонального доступа)').fill(username)
  await login.getByLabel('Пароль',{exact:true}).fill('only-a-test-password')
@@ -128,7 +128,7 @@ test('revoked personal session clears protected data and returns to demo',async(
  await expect(page.getByRole('button',{name:'Выйти'})).toBeVisible()
  revoked=true
  await page.reload()
- await expect(page.getByRole('button',{name:'Войти для редактирования'})).toBeVisible()
+ await expect(page.getByRole('button',{name:'Войти в рабочее пространство'})).toBeVisible()
  await expect(page.getByRole('status').filter({hasText:'Демонстрационный режим'})).toBeVisible()
  expect(await page.evaluate(()=>sessionStorage.getItem('architecture-hub:access-token:session'))).toBeNull()
  await expect(page.getByRole('status').filter({hasText:'Сеанс завершился'})).toBeVisible()

@@ -112,7 +112,7 @@ async function signInWithPassword(password:string,username=''):Promise<string>{
 class ApiForbiddenError extends Error {}
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   if (!accessToken && !openAccess) {
-    if ((init?.method || 'GET').toUpperCase() !== 'GET') throw new Error('Демонстрационный режим: изменения запрещены. Для редактирования войдите по паролю.')
+    if ((init?.method || 'GET').toUpperCase() !== 'GET') throw new Error('Демонстрационный режим: изменения не сохраняются. Для работы с реестром войдите в рабочее пространство.')
     return publicDemoResponse(url) as T
   }
   const requestToken=accessToken
@@ -857,7 +857,7 @@ function App() {
 
   async function addObject(event: React.FormEvent) {
     event.preventDefault()
-    if (!name.trim()) return
+    if (!tokenReady||!canWrite('systems')||!name.trim()) return
     setBusy(true); setError('')
     try {
       await request('/api/objects', { method: 'POST', body: JSON.stringify({ name: name.trim(), kind, description }) })
@@ -993,13 +993,13 @@ function App() {
     return {filename:file.name,content_base64}
   }
   async function previewKis(){
-    if(!kisFile)return
+    if(!tokenReady||!canWrite('import')||!kisFile)return
     setKisBusy(true);setKisError('');setKisPreview(null)
     try{setKisPreview(await request<any>('/api/kis/preview',{method:'POST',body:JSON.stringify(await kisPayload(kisFile))}));setKisResult('')}
     catch(e){setKisError(String(e))}finally{setKisBusy(false)}
   }
   async function importKis(){
-    if(!kisFile||!kisPreview)return
+    if(!tokenReady||!canWrite('import')||!kisFile||!kisPreview)return
     if(!confirm('Импортировать паспорт, ВМ и СУБД? Существующие записи не будут перезаписаны.'))return
     setKisBusy(true);setKisError('')
     try{const result=await request<any>('/api/kis/import',{method:'POST',body:JSON.stringify(await kisPayload(kisFile))})
@@ -1373,6 +1373,8 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   const canWrite=(resource:PermissionLayer)=>canAccess(authProfile,tokenReady,resource,'write')
   const canSee=(section:Section)=>canOpenSection(authProfile,tokenReady,section)
   const currentWriteLayer=sectionWriteLayer(layer)
+  const canEditFlowAttributes=tokenReady&&canWrite('flows')
+  const canSeedFlowAttributes=canEditFlowAttributes&&openAccess&&authProfile?.auth_kind==='open_access'
   const isReadOnly=tokenReady&&authProfile&&currentWriteLayer&&canSee(layer)&&!canWrite(currentWriteLayer)
   const modalOpen=authOpen||userManagerOpen||changePasswordOpen||kisOpen||Boolean(passportEditId)||Boolean(componentInspectId)||createObjectOpen||Boolean(registryOpen)
   useEffect(()=>{
@@ -1570,14 +1572,14 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
           : tokenReady ? <button type="button" title="Завершить личный сеанс в этой вкладке" onClick={()=>{
             saveAccessToken('')
             if(openAccess){
-              setAuthProfile(null);setNotice('Личная подпись отключена; демонстрационный доступ остаётся.')
+              setAuthProfile(null);setNotice('Личная подпись отключена. Доступ без пароля остаётся.')
               void request<AuthProfile>('/api/auth/me').then(setAuthProfile).catch(()=>setAuthProfile(null))
               void refresh()
               return
             }
             setTokenReady(false);setObjects([]);setRelations([]);setDiagrams([]);setInfra([]);setFlows([]);setSegments([]);setNics([]);setCategories([]);setProcesses([]);setBusinessLinks([]);setSelected('');setSelectedFlow('');setError('');setNotice('Демонстрационный режим – только вымышленные данные.');setAuthProfile(null);setUserManagerOpen(false);setChangePasswordOpen(false);void refresh()
           }}>{openAccess?'Выйти из авторизованного режима':'Выйти'}</button>
-          : <button type="button" onClick={()=>setAuthOpen(true)}>Войти для редактирования</button>}
+          : <button type="button" onClick={()=>setAuthOpen(true)}>Войти в рабочее пространство</button>}
         {tokenReady&&authProfile?.role==='admin'&&authProfile.auth_kind!=='open_access'&&<button type="button" className="accountTopAction" onClick={()=>setUserManagerOpen(true)}>Пользователи</button>}
         {tokenReady&&authProfile?.auth_kind==='named_user'&&<button type="button" className="accountTopAction" onClick={()=>setChangePasswordOpen(true)}>Сменить пароль</button>}
         {tokenReady&&authProfile?.username&&<span title={'Роль: '+roleLabel(authProfile.role)} className="accountTopAction">{authProfile.display_name||authProfile.username} · {roleLabel(authProfile.role)}</span>}
@@ -1586,11 +1588,12 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     </header>
     {userManagerOpen&&authProfile?.role==='admin'&&<UserManagement request={request} onClose={()=>setUserManagerOpen(false)}/>}
     {changePasswordOpen&&authProfile?.auth_kind==='named_user'&&<ChangePasswordDialog request={request} onClose={()=>setChangePasswordOpen(false)} onChanged={()=>{saveAccessToken('');setTokenReady(false);setChangePasswordOpen(false);setNotice('Пароль изменён. Войдите повторно с новым паролем.');void refresh()}}/>}
-    {authOpen&&<div className="editorBackdrop"><section className="editorDialog" role="dialog" aria-modal="true" aria-label="Вход в Architecture Hub"><div className="dialogHead"><h2>{authMode==='password'?'Вход по паролю':'Служебный вход'}</h2><button type="button" aria-label="Закрыть вход" onClick={()=>{setAuthOpen(false);setAuthDraft('');setAuthUsername('');setAuthError('');setAuthMode('password')}}>Закрыть ×</button></div><p>{authMode==='password'?'Введите логин и личный пароль. Для прежнего общего пароля оставьте логин пустым. Пароль не сохраняется в браузере.':'Временный вход по техническому ключу для администраторов и интеграций.'}</p><button type="button" className="authAlternateMode" onClick={()=>{setAuthMode(authMode==='password'?'key':'password');setAuthDraft('');setAuthUsername('');setAuthError('')}}>{authMode==='password'?'Служебный вход по ключу':'← Вернуться ко входу по паролю'}</button><form className="detailForm" onSubmit={async e=>{e.preventDefault();setAuthBusy(true);setAuthError('');try{const token=authMode==='password'?await signInWithPassword(authDraft,authUsername):authDraft.trim();saveAccessToken(token);await refresh();setTokenReady(true);setAuthProfile(await request<AuthProfile>('/api/auth/me'));setAuthOpen(false);setAuthDraft('');setAuthUsername('');setAuthMode('password');setError('')}catch(err){saveAccessToken('');setTokenReady(false);setAuthError((err as Error).message)}finally{setAuthBusy(false)}}}>{authMode==='password'&&<label>Логин (для персонального доступа)<input type="text" autoComplete="username" placeholder="Пусто – вход по прежнему общему паролю" value={authUsername} onChange={e=>setAuthUsername(e.target.value)} disabled={authBusy}/></label>}<label>{authMode==='password'?'Пароль':'Технический ключ'}<input type="password" autoComplete={authMode==='password'?'current-password':'off'} required value={authDraft} onChange={e=>setAuthDraft(e.target.value)} disabled={authBusy}/></label>{authError&&<p role="alert" className="authLoginError">{authError}</p>}<button className="primary" disabled={authBusy||!authDraft.trim()}>{authBusy?'Проверка…':'Войти'}</button></form></section></div>}
+    {authOpen&&<div className="editorBackdrop"><section className="editorDialog" role="dialog" aria-modal="true" aria-label="Вход в Architecture Hub"><div className="dialogHead"><h2>{authMode==='password'?'Вход по паролю':'Служебный вход'}</h2><button type="button" aria-label="Закрыть вход" onClick={()=>{setAuthOpen(false);setAuthDraft('');setAuthUsername('');setAuthError('');setAuthMode('password')}}>Закрыть ×</button></div><p>{authMode==='password'?'Возможности рабочего пространства зависят от вашей роли. Введите логин и пароль. Для прежнего общего пароля оставьте логин пустым.':'Временный вход по техническому ключу для администраторов и интеграций.'}</p><button type="button" className="authAlternateMode" onClick={()=>{setAuthMode(authMode==='password'?'key':'password');setAuthDraft('');setAuthUsername('');setAuthError('')}}>{authMode==='password'?'Служебный вход по ключу':'← Вернуться ко входу по паролю'}</button><form className="detailForm" onSubmit={async e=>{e.preventDefault();setAuthBusy(true);setAuthError('');try{const token=authMode==='password'?await signInWithPassword(authDraft,authUsername):authDraft.trim();saveAccessToken(token);await refresh();setTokenReady(true);setAuthProfile(await request<AuthProfile>('/api/auth/me'));setAuthOpen(false);setAuthDraft('');setAuthUsername('');setAuthMode('password');setError('')}catch(err){saveAccessToken('');setTokenReady(false);setAuthError((err as Error).message)}finally{setAuthBusy(false)}}}>{authMode==='password'&&<label>Логин (для персонального доступа)<input type="text" autoComplete="username" placeholder="Пусто – вход по прежнему общему паролю" value={authUsername} onChange={e=>setAuthUsername(e.target.value)} disabled={authBusy}/></label>}<label>{authMode==='password'?'Пароль':'Технический ключ'}<input type="password" autoComplete={authMode==='password'?'current-password':'off'} required value={authDraft} onChange={e=>setAuthDraft(e.target.value)} disabled={authBusy}/></label>{authError&&<p role="alert" className="authLoginError">{authError}</p>}<button className="primary" disabled={authBusy||!authDraft.trim()}>{authBusy?'Проверка…':'Войти'}</button></form></section></div>}
     <main className="main" ref={workspaceRef} tabIndex={-1}>
       <WorkspaceScrollTop key={[layer,businessView,componentView,flowView,equipmentOpen,systemsShowTechnologyInventory].join(':')}
         workspace={workspaceRef}/>
-      {!tokenReady&&<div className="workspaceAccessNotice" role="status">Демонстрационный режим · Вымышленные данные. Войдите для редактирования.</div>}
+      {!tokenReady&&<div className="workspaceAccessNotice" role="status">Демонстрационный режим · Вымышленные данные. Изменения не сохраняются.</div>}
+      {openAccess&&authProfile?.auth_kind==='open_access'&&<div className="workspaceAccessNotice" role="status">Открытый режим сервера · Изменения записываются в реестр.</div>}
       {!tokenReady&&layer==='home'&&homeEntry==='business'&&<section className="publicDemoJourney" aria-label="Познакомиться с хабом">
         <div><strong>Как портал обновляет профиль сотрудника</strong><p>Один вымышленный пример: система, обмен с каталогом и бизнес-процесс.</p></div>
         <div className="publicDemoJourneyActions">
@@ -1937,10 +1940,10 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     </main>
     {systemDataId&&<SystemDataMap request={request} systems={objects} components={infra} flows={flows} processes={processes} initialSystemId={systemDataId} onClose={()=>setSystemDataId('')} onOpenFlow={id=>{setSelectedFlow(id);setSystemDataId('');setFlowDataOpen(true)}}/>}
     {networkPathOpen&&<NetworkPathCatalog security={securityTab} systems={objects} canEditAssets={canWrite('networks')} request={request} flows={flows} components={infra} interfaces={nics} segments={segments} initialFlowId={selectedFlow} onClose={()=>{setSecurityTab(false);setNetworkPathOpen(false)}}/>}
-    {flowDataOpen&&<FlowDataCatalog initialTab={dataTab} request={request} flows={flows} systems={objects} components={infra} processes={processes} initialFlowId={selectedFlow} onClose={()=>{setDataTab('map');setFlowDataOpen(false)}}/>}
+    {flowDataOpen&&<FlowDataCatalog canEdit={canEditFlowAttributes} canSeedDemo={canSeedFlowAttributes} demo={!tokenReady} initialTab={dataTab} request={request} flows={flows} systems={objects} components={infra} processes={processes} initialFlowId={selectedFlow} onClose={()=>{setDataTab('map');setFlowDataOpen(false)}}/>}
     {inspectorOpen&&<><aside className={inspectorExpanded ? "details detailsExpanded" : "details"} aria-label="Карточка архитектурного объекта">
       <div className="inspectorToolbar"><div className="sideLabel">{panelTab==='knowledge'?'Документация ИС':'Информационная система'}</div><ActionBar>
-        {detail&&panelTab==='overview'&&<ActionButton action="edit" label="Редактировать паспорт КИС" onClick={()=>editPassport(detail)}/>}
+        {detail&&panelTab==='overview'&&canWrite('systems')&&<ActionButton action="edit" label="Редактировать паспорт КИС" onClick={()=>editPassport(detail)}/>}
         <ActionButton action={inspectorExpanded?'collapse':'expand'} label={inspectorExpanded?'Свернуть карточку':'Развернуть карточку'} onClick={()=>setInspectorExpanded(v=>!v)}/>
         <ActionButton action="close" label="Закрыть правую панель" onClick={()=>{setInspectorOpen(false);setInspectorExpanded(false)}}/>
       </ActionBar></div>
@@ -1988,9 +1991,10 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
       </>:<p className="hint">Система недоступна или ещё загружается.</p>}
       <div className="disclaimer">Architecture Hub · Реестр архитектуры</div>
     </aside></>}
-    {kisOpen&&<div className="editorBackdrop" onClick={()=>setKisOpen(false)}><div className="editorDialog" onClick={e=>e.stopPropagation()}>
+    {kisOpen&&<div className="editorBackdrop" onClick={()=>setKisOpen(false)}><div className="editorDialog" role="dialog" aria-modal="true" aria-label="Импорт карточки ИС" onClick={e=>e.stopPropagation()}>
       <DrawerHeader title="Импорт карточки ИС (.xlsx)" onClose={()=>setKisOpen(false)}/>
-      <p className="hint">Файл обрабатывается локальным API. В GitHub он не загружается. Сначала проверьте разбор, затем подтвердите создание записей.</p>
+      {!tokenReady?<p className="hint demoWriteNotice" role="status">Файлы нельзя выбрать или отправить в демонстрационном режиме. Для импорта войдите в рабочее пространство с правом на импорт.</p>:canWrite('import')&&<>
+      <p className="hint">Файл отправляется на сервер Architecture Hub для разбора. Проверьте результат: записи создаются только после подтверждения импорта.</p>
       <input type="file" accept=".xlsx" onChange={e=>{setKisFile(e.target.files?.[0]||null);setKisPreview(null);setKisResult('');setKisError('')}}/>
       <button className="primary" disabled={!kisFile||kisBusy} onClick={previewKis}>{kisBusy?'Обработка…':'Предварительный просмотр'}</button>
       {kisError&&<div className="kisError" role="alert"><strong>Не удалось обработать КИС</strong><p>{kisError}</p><p>Проверьте адрес API в настройках Vite и журнал FastAPI.</p></div>}
@@ -2003,20 +2007,21 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
         <button className="primary" disabled={kisBusy||!kisPreview.preview.system_name} onClick={importKis}>Подтвердить импорт</button>
       </div>}
       {kisResult&&<p role="status">{kisResult}</p>}
+      </>}
     </div></div>}
     {passportEditId&&<div className="editorBackdrop" onClick={()=>setPassportEditId('')}>
       <div className="editorDialog passportDialog" role="dialog" aria-modal="true" aria-label="Редактор паспорта КИС" onClick={e=>e.stopPropagation()}>
         <DrawerHeader title="Паспорт информационной системы" onClose={()=>setPassportEditId('')}/>
-        <p className="hint">Изменения сохраняются в реестре Architecture Hub и попадут в следующий экспорт КИС.</p>
+        {tokenReady?<p className="hint">Изменения сохраняются в реестре Architecture Hub и попадут в следующий экспорт КИС.</p>:<p className="hint demoWriteNotice" role="status">Пробное редактирование. Изменения не сохраняются, логотип нельзя выбрать.</p>}
         <form className="detailForm" onSubmit={savePassport}>
           <label>Название ИС<input required maxLength={250} value={passportDraft.name} onChange={e=>setPassportDraft({...passportDraft,name:e.target.value})}/></label>
           <label>Описание<textarea value={passportDraft.description} maxLength={4000} onChange={e=>setPassportDraft({...passportDraft,description:e.target.value})}/></label>
-          <div className="systemLogoUpload"><strong>Логотип ИС</strong><div className="systemLogoPreview"><SystemLogo size="large" logo={passportDraft.logo||undefined}/><div><label>Выбрать изображение<input type="file" accept="image/png,image/jpeg,image/webp" aria-label="Загрузить логотип ИС" disabled={passportSaving||passportLogoPreparing} onChange={async event=>{const field=event.currentTarget;const file=field.files?.[0];if(!file)return;setPassportLogoPreparing(true);setPassportLogoError('');try{const logo=await prepareSystemLogo(file);setPassportDraft(previous=>({...previous,logo}))}catch(error){setPassportLogoError(String(error instanceof Error?error.message:error))}finally{field.value='';setPassportLogoPreparing(false)}}}/></label><p className="logoHint">PNG, JPG или WebP до 4 МБ. Логотип автоматически уменьшается для схем и реестра.</p>{passportDraft.logo&&<button type="button" onClick={()=>{setPassportDraft(previous=>({...previous,logo:''}));setPassportLogoError('')}} disabled={passportSaving||passportLogoPreparing}>Удалить логотип</button>}</div></div>{passportLogoPreparing&&<small role="status">Подготавливаю изображение…</small>}{passportLogoError&&<p role="alert">{passportLogoError}</p>}</div>
+          <div className="systemLogoUpload"><strong>Логотип ИС</strong><div className="systemLogoPreview"><SystemLogo size="large" logo={passportDraft.logo||undefined}/><div><label>Выбрать изображение<input type="file" accept="image/png,image/jpeg,image/webp" aria-label="Загрузить логотип ИС" disabled={!tokenReady||passportSaving||passportLogoPreparing} onChange={async event=>{const field=event.currentTarget;const file=field.files?.[0];if(!file)return;setPassportLogoPreparing(true);setPassportLogoError('');try{const logo=await prepareSystemLogo(file);setPassportDraft(previous=>({...previous,logo}))}catch(error){setPassportLogoError(String(error instanceof Error?error.message:error))}finally{field.value='';setPassportLogoPreparing(false)}}}/></label><p className="logoHint">PNG, JPG или WebP до 4 МБ. Логотип автоматически уменьшается для схем и реестра.</p>{passportDraft.logo&&<button type="button" onClick={()=>{setPassportDraft(previous=>({...previous,logo:''}));setPassportLogoError('')}} disabled={passportSaving||passportLogoPreparing}>Удалить логотип</button>}</div></div>{passportLogoPreparing&&<small role="status">Подготавливаю изображение…</small>}{passportLogoError&&<p role="alert">{passportLogoError}</p>}</div>
           <label>Статус<select value={passportDraft.status} onChange={e=>setPassportDraft({...passportDraft,status:e.target.value})}><option value="active">Действует</option><option value="draft">Черновик</option><option value="planned">Планируется</option><option value="retired">Выведена</option></select></label>
           <SystemSecurityEditor value={passportDraft.security} onChange={security=>setPassportDraft(previous=>({...previous,security}))}/>
           <h3>Поля карточки КИС</h3>
           {Object.entries(passportDraft.fields).filter(([key])=>key!=='Название ИС').map(([key,value])=><label key={key}>{key}<input value={value} onChange={e=>setPassportDraft({...passportDraft,fields:{...passportDraft.fields,[key]:e.target.value}})}/></label>)}
-          <button className="primary" disabled={passportSaving||passportLogoPreparing}>{passportSaving?'Сохранение…':'Сохранить паспорт'}</button>
+          <button className="primary" disabled={!tokenReady||passportSaving||passportLogoPreparing}>{passportSaving?'Сохранение…':'Сохранить паспорт'}</button>
         </form>
       </div>
     </div>}
@@ -2069,10 +2074,11 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
       })}/>}
     {businessEditorOpen&&<div className="editorBackdrop" onClick={()=>!businessSaving&&setBusinessEditorOpen(false)}><div className="editorDialog architectureDrawer" role="dialog" aria-modal="true" aria-label="Редактор бизнес-процесса" onClick={e=>e.stopPropagation()}><DrawerHeader context={processes.find(p=>p.id===businessEditId)?.name}
       title={businessEditId?'Редактировать бизнес-процесс':'Новый бизнес-процесс'} busy={businessSaving}
-      onClose={()=>setBusinessEditorOpen(false)}/><form className="detailForm" onSubmit={saveBusinessProcess}><label>Категория<select aria-label="Категория бизнес-процесса" value={businessCategoryId} onChange={e=>setBusinessCategoryId(e.target.value)}><option value="">Выберите категорию</option>{categories.map(cat=><option key={cat.id} value={cat.id}>{cat.name}</option>)}</select></label><label>Новая категория (если отсутствует в списке)<input aria-label="Новая категория бизнес-процесса" value={businessNewCategory} onChange={e=>setBusinessNewCategory(e.target.value)} placeholder="Создать новую категорию"/></label><label>Название<input required value={businessName} onChange={e=>setBusinessName(e.target.value)}/></label><label>Описание<textarea value={businessDescription} onChange={e=>setBusinessDescription(e.target.value)}/></label><label>Связать с ИС (необязательно)<select value={businessSystemId} onChange={e=>setBusinessSystemId(e.target.value)}><option value="">Без новой связи</option>{objects.filter(o=>o.kind==='system').map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></label>{businessError&&<p role="alert">{businessError}</p>}<button className="primary" disabled={businessSaving||(!businessCategoryId&&!businessNewCategory.trim())}>{businessSaving?'Сохранение…':'Сохранить бизнес-процесс'}</button></form></div></div>}
+      onClose={()=>setBusinessEditorOpen(false)}/>{!tokenReady&&<p className="hint demoWriteNotice" role="status">Можно попробовать заполнить форму. Изменения нельзя сохранить: это вымышленные данные.</p>}<form className="detailForm" onSubmit={saveBusinessProcess}><label>Категория<select aria-label="Категория бизнес-процесса" value={businessCategoryId} onChange={e=>setBusinessCategoryId(e.target.value)}><option value="">Выберите категорию</option>{categories.map(cat=><option key={cat.id} value={cat.id}>{cat.name}</option>)}</select></label><label>Новая категория (если отсутствует в списке)<input aria-label="Новая категория бизнес-процесса" value={businessNewCategory} onChange={e=>setBusinessNewCategory(e.target.value)} placeholder="Создать новую категорию"/></label><label>Название<input required value={businessName} onChange={e=>setBusinessName(e.target.value)}/></label><label>Описание<textarea value={businessDescription} onChange={e=>setBusinessDescription(e.target.value)}/></label><label>Связать с ИС (необязательно)<select value={businessSystemId} onChange={e=>setBusinessSystemId(e.target.value)}><option value="">Без новой связи</option>{objects.filter(o=>o.kind==='system').map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></label>{businessError&&<p role="alert">{businessError}</p>}<button className="primary" disabled={businessSaving||(!businessCategoryId&&!businessNewCategory.trim())}>{businessSaving?'Сохранение…':'Сохранить бизнес-процесс'}</button></form></div></div>}
     {createObjectOpen&&<div className="editorBackdrop" onClick={()=>setCreateObjectOpen(false)}>
       <div className="editorDialog" role="dialog" aria-modal="true" aria-label="Создать объект архитектуры" onClick={event=>event.stopPropagation()}>
         <div className="dialogHead"><h2>Новый объект</h2><button type="button" onClick={()=>setCreateObjectOpen(false)}>Закрыть ×</button></div>
+        {!tokenReady&&<p className="hint demoWriteNotice" role="status">Можно попробовать заполнить форму. Изменения нельзя сохранить: это вымышленные данные.</p>}
         <form className="detailForm" onSubmit={addObject}>
         
         <input aria-label="Название" placeholder="Название системы" value={name} onChange={e => setName(e.target.value)} required />
@@ -2082,7 +2088,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
           <option value="service">Сервис</option><option value="other">Другое</option>
         </select>
         <textarea aria-label="Описание" placeholder="Описание (необязательно)" value={description} onChange={e => setDescription(e.target.value)} rows={3} />
-        <button className="primary" disabled={busy}>+ Добавить</button>
+        <button className="primary" disabled={!tokenReady||busy}>+ Добавить</button>
       </form>
       </div>
     </div>}
@@ -2093,6 +2099,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
         <DrawerHeader context={(registryOpen==='network'?'Сеть':'Поток данных')+(registryEditName?' · '+registryEditName:'')}
           title={registryOpen==='network'?(networkEditId?'Редактировать сеть':'Создать сеть'):(flowEditId?'Редактировать поток':'Создать поток')}
           onClose={dismissRegistryEditor} closeLabel="Закрыть редактор"/>
+        {!tokenReady&&<p className="hint demoWriteNotice" role="status">Демонстрационный режим – изменения нельзя сохранить. Для записи в реестр войдите в рабочее пространство с правом редактирования.</p>}
         <form ref={registryFormRef} className="detailForm" onSubmit={saveRegistry}>
           {registryOpen==='network'?<>
             <label>Название<input required maxLength={250} value={networkName} onChange={e=>setNetworkName(e.target.value)}/></label>
@@ -2117,7 +2124,6 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
           </>}
           {registryError&&<p role="alert" className="kisError">{registryError}</p>}
           {networkDeleteBlockers.length>0&&<div role="region" aria-label="Интерфейсы, препятствующие удалению"><strong>Привязанные интерфейсы</strong>{nics.filter(n=>networkDeleteBlockers.includes(n.id)).map(n=>{const component=infra.find(i=>i.id===n.item_id);return <div key={n.id}><button type="button" onClick={()=>{if(!component||!leaveWorkspace())return;setViewSystem(component.system_id);setComponentView('registry');setLayer('infrastructure');setComponentInspectId(component.id);setComponentInspectTab('network')}}>{component?.name||'Компонент'} · {n.name} – открыть компонент</button></div>})}</div>}
-          {!tokenReady&&<p className="hint demoWriteNotice" role="status">Демонстрационный режим – изменения нельзя сохранить. Для сохранения войдите по паролю и откройте форму повторно.</p>}
           <div className="registryFormActions">
             <button className="primary" disabled={registryBusy||!tokenReady}>{registryBusy?'Сохранение…':'Сохранить'}</button>
             {(registryOpen==='flow'?Boolean(flowEditId):Boolean(networkEditId))&&<button type="button" className="dangerAction" disabled={registryBusy||!tokenReady} onClick={()=>void deleteRegistryEntry()}>Удалить {registryOpen==='flow'?'поток':'сеть'}</button>}
@@ -2133,6 +2139,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     {editorOpen&&<div className="editorBackdrop" onClick={closeInfrastructureEditor}>
       <div className="editorDialog" role="dialog" aria-modal="true" aria-label={resourceCreateSystem?'Добавить компонент':'Создание компонента и потока'} onClick={e=>e.stopPropagation()}>
         <div className="dialogHead"><h2>{resourceCreateSystem?'Добавить компонент':'Добавление объектов и потоков'}</h2><button onClick={closeInfrastructureEditor}>Закрыть ×</button></div>
+        {!tokenReady&&<p className="hint demoWriteNotice" role="status">Можно попробовать заполнить форму. Изменения нельзя сохранить: это вымышленные данные.</p>}
         {!resourceCreateSystem&&<><p className="hint">Для компонента укажите родительскую информационную систему. Потоки связывают уже созданные компоненты.</p>
         <h3>Новый компонент</h3></>}
         <form className="detailForm" onSubmit={addInfrastructure} data-workspace-draft={Boolean(resourceCreateSystem&&(infraName.trim()||infraDetails.trim()||infraParent||infraKind!=='vm'))}>

@@ -646,7 +646,7 @@ test('component view choice survives a reload',async({page})=>{
 
 test('access dialog masks the password, contains focus and returns focus on Escape',async({page})=>{
   await page.goto('/')
-  const trigger=page.getByRole('button',{name:'Войти для редактирования',exact:true})
+  const trigger=page.getByRole('button',{name:'Войти в рабочее пространство',exact:true})
   await trigger.click()
   const dialog=page.getByRole('dialog',{name:'Вход в Architecture Hub'})
   const key=dialog.getByLabel('Пароль',{exact:true})
@@ -1193,7 +1193,7 @@ test('anonymous demo displays only synthetic architecture and never requests pro
  await page.getByRole('navigation',{name:'Разделы архитектуры'}).getByRole('button',{name:'Системы',exact:true}).click()
  await expect(page.getByRole('button',{name:'Демо: портал сотрудников',exact:true})).toBeVisible()
  expect(protectedRequests).toEqual([])
- await expect(page.getByRole('button',{name:'Войти для редактирования'})).toBeVisible()
+ await expect(page.getByRole('button',{name:'Войти в рабочее пространство'})).toBeVisible()
 })
 
 test('frontend exposes its visible build revision and public build metadata',async({page})=>{

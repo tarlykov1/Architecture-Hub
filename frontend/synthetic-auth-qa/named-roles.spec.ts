@@ -16,7 +16,7 @@ for (const { role, systems, network, business } of roles) {
       new URL(route.request().url()).origin === 'http://127.0.0.1:5182' ? route.continue() : route.abort(),
     )
     await page.goto('/', { waitUntil: 'domcontentloaded' })
-    await page.getByRole('button', { name: 'Войти для редактирования' }).click()
+    await page.getByRole('button', { name: 'Войти в рабочее пространство' }).click()
     const dialog = page.getByRole('dialog', { name: 'Вход в Architecture Hub' })
     await dialog.getByLabel('Логин (для персонального доступа)').fill('qa-'+role)
     await dialog.getByLabel('Пароль', { exact: true }).fill(process.env.ARCH_HUB_QA_PASSWORD!)

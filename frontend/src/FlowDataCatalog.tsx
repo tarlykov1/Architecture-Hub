@@ -8,11 +8,15 @@ type Component={id:string;name:string;system_id:string}
 type Process={id:string;name:string}
 type Attribute={id:string;code:string;name:string;description:string;data_type:string;sensitivity:string}
 type Use={id:string;flow_id:string;attribute_id:string;process_id:string|null;consumer_system_id:string|null;purpose:string;verification:string}
-type DataMap={attributes:(Use&{code:string;name:string;consumer_system_name:string|null;process_name:string|null;sensitivity:string})[]}
+type DataMap={flow_id:string;attributes:(Omit<Use,'flow_id'>&{code:string;name:string;consumer_system_name:string|null;process_name:string|null;sensitivity:string})[]}
+type MapQuery={flowId:string}
+type MapResult={query:MapQuery;state:'ready';data:DataMap}|{query:MapQuery;state:'error'}
+type BindingDraft={attribute:string;system:string;process:string;purpose:string;status:string}
 type Request=<T>(url:string,init?:RequestInit)=>Promise<T>
 type DataTab='map'|'catalog'|'matrix'
 type Props={initialTab?:DataTab;request:Request;flows:Flow[];systems:ObjectItem[];components:Component[];processes:Process[];initialFlowId:string;onClose:()=>void}
 
+const emptyBinding:BindingDraft={attribute:'',system:'',process:'',purpose:'',status:'draft'}
 const emptyAttribute={code:'',name:'',description:'',data_type:'string',sensitivity:'unclassified'}
 const sensitivityNames:Record<string,string>={unclassified:'Не классифицировано',internal:'Внутренние',personal:'Персональные',restricted:'Ограниченный доступ'}
 const statuses:Record<string,string>={draft:'Черновик',assumed:'Предполагается',verified:'Подтверждено'}
@@ -31,14 +35,20 @@ export default function FlowDataCatalog({request,flows,systems,components,proces
   const [attrDraft,setAttrDraft]=useState(emptyAttribute)
   const [editId,setEditId]=useState('')
   const [attrFormOpen,setAttrFormOpen]=useState(false)
-  const [linkAttribute,setLinkAttribute]=useState('')
-  const [linkSystem,setLinkSystem]=useState('')
-  const [linkProcess,setLinkProcess]=useState('')
-  const [linkPurpose,setLinkPurpose]=useState('')
-  const [linkStatus,setLinkStatus]=useState('draft')
+  const [bindingDrafts,setBindingDrafts]=useState<Record<string,BindingDraft>>({})
   const [filterSystem,setFilterSystem]=useState('')
   const [filterProcess,setFilterProcess]=useState('')
-  const [map,setMap]=useState<DataMap|null>(null)
+  const [mapResult,setMapResult]=useState<MapResult|null>(null)
+  const [mapReload,setMapReload]=useState(0)
+  // A result belongs to this request generation, not merely to a flow ID.
+  // A → B → A must not revive the first A result while the new A loads.
+  const selected=flows.find(flow=>flow.id===flowId)
+  const activeFlowId=tab==='map'?selected?.id:undefined
+  const mapQuery=useMemo<MapQuery|null>(()=>activeFlowId?{flowId:activeFlowId}:null,
+    [activeFlowId,request,mapReload])
+  const currentResult=mapQuery&&mapResult?.query===mapQuery?mapResult:null
+  const map=currentResult?.state==='ready'?currentResult.data:null
+  const binding=bindingDrafts[flowId]??emptyBinding
 
   const reload=useCallback(async()=>{
     setLoading(true)
@@ -51,24 +61,39 @@ export default function FlowDataCatalog({request,flows,systems,components,proces
   },[request])
   useEffect(()=>{void reload()},[reload])
   useEffect(()=>{
-    if(tab!=='map'||!flowId){setMap(null);return}
+    if(!mapQuery)return
     let active=true
-    request<DataMap>('/api/flows/'+encodeURIComponent(flowId)+'/data-map')
-      .then(result=>{if(active)setMap(result)})
-      .catch(e=>{if(active){setMap(null);setError(String(e))}})
-    return()=>{active=false}
-  },[flowId,request,uses,tab])
+    const controller=new AbortController()
+    request<DataMap>('/api/flows/'+encodeURIComponent(mapQuery.flowId)+'/data-map',{signal:controller.signal})
+      .then(result=>{
+        if(!active)return
+        if(result?.flow_id!==mapQuery.flowId||!Array.isArray(result.attributes)){
+          setMapResult({query:mapQuery,state:'error'})
+          return
+        }
+        setMapResult({query:mapQuery,state:'ready',data:result})
+      })
+      .catch(()=>{if(active)setMapResult({query:mapQuery,state:'error'})})
+    return()=>{active=false;controller.abort()}
+  },[mapQuery,request])
 
-  const selected=flows.find(f=>f.id===flowId)
   const source=components.find(c=>c.id===selected?.source_id)
   const target=components.find(c=>c.id===selected?.target_id)
-  const relevant=uses.filter(u=>u.flow_id===flowId)
-  const filtered=(map?.attributes||[]).filter(row=>
+  const relevant=map?.attributes??[]
+  const filtered=relevant.filter(row=>
     (!filterSystem||row.consumer_system_id===filterSystem)&&
     (!filterProcess||row.process_id===filterProcess))
-  const uniqueAttrs=useMemo(()=>new Set(relevant.map(u=>u.attribute_id)).size,[relevant])
+  const uniqueAttrs=new Set(relevant.map(u=>u.attribute_id)).size
   const catalogRows=attributes.filter(a=>(a.code+' '+a.name+' '+a.description).toLowerCase().includes(query.toLowerCase()))
 
+  function selectFlow(id:string){
+    if(busy)return
+    setFlowId(id);setFilterSystem('');setFilterProcess('');setNotice('');setError('')
+  }
+  function updateBinding(patch:Partial<BindingDraft>){
+    setBindingDrafts(previous=>({...previous,[flowId]:{...(previous[flowId]??emptyBinding),...patch}}))
+  }
+  function invalidateMap(){setMapReload(value=>value+1)}
   function editAttribute(a?:Attribute){
     if(a){setEditId(a.id);setAttrDraft({code:a.code,name:a.name,description:a.description,data_type:a.data_type,sensitivity:a.sensitivity})}
     else{setEditId('');setAttrDraft(emptyAttribute)}
@@ -83,27 +108,30 @@ export default function FlowDataCatalog({request,flows,systems,components,proces
   }
   async function addLink(e:React.FormEvent){
     e.preventDefault()
-    if(!flowId||!linkAttribute)return
+    if(busy||!map||loading||catalogError||!binding.attribute)return
+    const owner=map.flow_id
     setBusy(true);setError('')
     try{
       await request('/api/flow-data-uses',{method:'POST',body:JSON.stringify({
-        flow_id:flowId,attribute_id:linkAttribute,consumer_system_id:linkSystem||null,
-        process_id:linkProcess||null,purpose:linkPurpose,verification:linkStatus
+        flow_id:owner,attribute_id:binding.attribute,consumer_system_id:binding.system||null,
+        process_id:binding.process||null,purpose:binding.purpose,verification:binding.status
       })})
-      setLinkAttribute('');setLinkPurpose('');setNotice('Атрибут привязан к потоку');await reload()
+      setBindingDrafts(previous=>({...previous,[owner]:emptyBinding}))
+      invalidateMap();setNotice('Атрибут привязан к потоку');await reload()
     }catch(e){setError('Не удалось добавить привязку: '+String(e))}finally{setBusy(false)}
   }
   async function unlink(id:string){
+    if(busy||!map||!map.attributes.some(row=>row.id===id))return
     if(!window.confirm('Удалить привязку атрибута? Сам атрибут останется в справочнике.'))return
     setBusy(true);setError('')
-    try{await request('/api/flow-data-uses/'+id,{method:'DELETE'});setNotice('Привязка удалена');await reload()}
+    try{await request('/api/flow-data-uses/'+encodeURIComponent(id),{method:'DELETE'});invalidateMap();setNotice('Привязка удалена');await reload()}
     catch(e){setError('Не удалось удалить привязку: '+String(e))}finally{setBusy(false)}
   }
   async function loadDemoAttributes(){
     setBusy(true);setError('');setNotice('')
     try{
       const result=await request<{added_attributes:number;added_mappings:number}>('/api/demo/attributes',{method:'POST'})
-      await reload()
+      invalidateMap();await reload()
       setNotice('Демо загружено: '+result.added_attributes+' новых атрибутов, '+result.added_mappings+' привязок. Повторная загрузка не создаёт дубликатов.')
     }catch(e){setError('Не удалось загрузить демонстрационные атрибуты: '+String(e))}
     finally{setBusy(false)}
@@ -123,16 +151,18 @@ export default function FlowDataCatalog({request,flows,systems,components,proces
       {tab!=='matrix'&&error&&<p className="kisError" role="alert">{error}</p>}
       {tab==='matrix'&&!loading&&!catalogError&&<FlowAttributeMatrix flows={flows} attributes={attributes} uses={uses}
         systems={systems} processes={processes} statuses={statuses} sensitivityNames={sensitivityNames}
-        onOpenFlow={id=>{setFlowId(id);setFilterSystem('');setFilterProcess('');setTab('map')}}/>}
+        onOpenFlow={id=>{if(busy)return;selectFlow(id);setTab('map')}}/>}
       {notice&&<p className="hint" role="status">{notice}</p>}
       {tab==='map'&&<>
-        <label className="flowDataField">Поток данных<select aria-label="Выбрать поток для атрибутов" value={flowId} onChange={e=>{setFlowId(e.target.value);setFilterProcess('');setFilterSystem('')}}><option value="">Выберите поток</option>{flows.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
+        <label className="flowDataField">Поток данных<select aria-label="Выбрать поток для атрибутов" value={flowId} disabled={busy} onChange={e=>selectFlow(e.target.value)}><option value="">Выберите поток</option>{flows.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
         {selected&&<div className="flowDataRoute"><strong>{source?.name||'Источник'} → {target?.name||'Получатель'}</strong><small>{systems.find(s=>s.id===source?.system_id)?.name||'Неизвестная ИС'} → {systems.find(s=>s.id===target?.system_id)?.name||'Неизвестная ИС'}</small><p>{selected.data_description||'Описание состава данных отсутствует'}</p></div>}
-        {selected&&<><div className="flowDataCount"><strong>{uniqueAttrs}</strong><span>уникальных атрибутов · {relevant.length} привязок к потребителям и процессам</span></div>
+        {selected&&!currentResult&&<p role="status">Загрузка данных выбранного потока…</p>}
+        {selected&&currentResult?.state==='error'&&<p className="kisError" role="alert">Не удалось загрузить данные выбранного потока. <button type="button" onClick={invalidateMap}>Повторить</button></p>}
+        {selected&&map&&<><div className="flowDataCount"><strong>{uniqueAttrs}</strong><span>уникальных атрибутов · {relevant.length} привязок к потребителям и процессам</span></div>
           <div className="flowDataFilters"><label>Система-потребитель<select aria-label="Фильтр системы-потребителя" value={filterSystem} onChange={e=>setFilterSystem(e.target.value)}><option value="">Все системы</option>{systems.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label>Бизнес-процесс<select aria-label="Фильтр бизнес-процесса" value={filterProcess} onChange={e=>setFilterProcess(e.target.value)}><option value="">Все БП</option>{processes.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label></div>
           <div className="flowDataQuickFilters" aria-label="Быстрый выбор потребителя"><button type="button" aria-pressed={!filterSystem&&!filterProcess} onClick={()=>{setFilterSystem('');setFilterProcess('')}}>Все данные</button>{systems.filter(system=>relevant.some(row=>row.consumer_system_id===system.id)).map(system=><button key={system.id} type="button" aria-pressed={filterSystem===system.id} onClick={()=>{setFilterSystem(system.id);setFilterProcess('')}}>{system.name} · {new Set(relevant.filter(row=>row.consumer_system_id===system.id).map(row=>row.attribute_id)).size}</button>)}</div>
           <div className="flowDataRows" aria-label="Состав данных выбранного потока">{filtered.map(row=><article key={row.id} className="flowDataRow"><div><strong>{row.name}</strong><code>{row.code}</code></div><small>{row.consumer_system_name||'Без конкретного потребителя'} · {row.process_name||'Без привязки к БП'}</small><small>{sensitivityNames[row.sensitivity]||row.sensitivity} · {statuses[row.verification]||row.verification}</small>{row.purpose&&<p>{row.purpose}</p>}<button type="button" disabled={busy} onClick={()=>void unlink(row.id)}>Убрать из потока</button></article>)}{!filtered.length&&<p className="hint">Атрибутов для выбранного контекста нет. Это не подтверждает отсутствие данных в реальной интеграции.</p>}</div>
-          <form className="flowDataLinkForm" onSubmit={addLink}><h3>Привязать атрибут</h3><label>Атрибут<select required aria-label="Атрибут для привязки" value={linkAttribute} onChange={e=>setLinkAttribute(e.target.value)}><option value="">Выберите из справочника</option>{attributes.map(a=><option key={a.id} value={a.id}>{a.name} ({a.code})</option>)}</select></label><div className="flowDataFilters"><label>Потребитель<select aria-label="Потребитель атрибута" value={linkSystem} onChange={e=>setLinkSystem(e.target.value)}><option value="">Для всех / не указан</option>{systems.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label>Бизнес-процесс<select aria-label="Процесс атрибута" value={linkProcess} onChange={e=>setLinkProcess(e.target.value)}><option value="">Без привязки</option>{processes.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label></div><label>Для чего используется<textarea value={linkPurpose} onChange={e=>setLinkPurpose(e.target.value)} placeholder="Например, поиск сотрудника в справочнике"/></label><label>Достоверность<select value={linkStatus} onChange={e=>setLinkStatus(e.target.value)}><option value="draft">Черновик</option><option value="assumed">Предположение</option><option value="verified">Подтверждено</option></select></label><div className="drawerFormActions"><button type="button" onClick={()=>editAttribute()}>+ Новый атрибут</button><button type="submit" className="primary" disabled={busy||!linkAttribute}>{busy?'Сохранение…':'Привязать'}</button></div></form>
+          <form className="flowDataLinkForm" onSubmit={addLink}><h3>Привязать атрибут</h3><label>Атрибут<select required aria-label="Атрибут для привязки" value={binding.attribute} onChange={e=>updateBinding({attribute:e.target.value})}><option value="">Выберите из справочника</option>{attributes.map(a=><option key={a.id} value={a.id}>{a.name} ({a.code})</option>)}</select></label><div className="flowDataFilters"><label>Потребитель<select aria-label="Потребитель атрибута" value={binding.system} onChange={e=>updateBinding({system:e.target.value})}><option value="">Для всех / не указан</option>{systems.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label>Бизнес-процесс<select aria-label="Процесс атрибута" value={binding.process} onChange={e=>updateBinding({process:e.target.value})}><option value="">Без привязки</option>{processes.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label></div><label>Для чего используется<textarea value={binding.purpose} onChange={e=>updateBinding({purpose:e.target.value})} placeholder="Например, поиск сотрудника в справочнике"/></label><label>Достоверность<select value={binding.status} onChange={e=>updateBinding({status:e.target.value})}><option value="draft">Черновик</option><option value="assumed">Предположение</option><option value="verified">Подтверждено</option></select></label><div className="drawerFormActions"><button type="button" onClick={()=>editAttribute()}>+ Новый атрибут</button><button type="submit" className="primary" disabled={busy||loading||Boolean(catalogError)||!binding.attribute}>{busy?'Сохранение…':'Привязать'}</button></div></form>
         </>}
       </>}
       {tab==='catalog'&&<><div className="flowDataCatalogToolbar"><input type="search" aria-label="Поиск атрибутов" placeholder="Код, название, описание…" value={query} onChange={e=>setQuery(e.target.value)}/><button type="button" onClick={()=>editAttribute()}>+ Атрибут</button></div>

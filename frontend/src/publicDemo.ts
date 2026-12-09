@@ -47,6 +47,10 @@ export function publicDemoResponse(url:string):unknown{
  if(/^\/api\/flows\/[^/]+\/network-path$/.test(pathname))return {
    flow_id:pathname.split('/')[3],declared_only:true,hops:[]
  }
+ // The synthetic flow has no mapped attributes; an empty map still has an owner.
+ if(pathname==='/api/flows/'+ids.flow+'/data-map')return {
+   flow_id:ids.flow,source_id:ids.vmA,target_id:ids.vmB,attributes:[]
+ }
  if(pathname==='/api/network-paths/usage')return []
  if(pathname in data)return data[pathname]
  // Never fall through to the real API while browsing anonymously.

@@ -54,11 +54,20 @@ export default function FlowAttributeMatrix({flows,attributes,uses,systems,proce
  }
 
  return <section className="businessMatrix flowAttributeMatrix" aria-label="Матрица потоков и атрибутов">
-  <div className="businessMatrixToolbar">
-   <input type="search" aria-label="Поиск по потоку в матрице" placeholder="Название потока" value={flowSearch} onChange={e=>setFlowSearch(e.target.value)}/>
-   <input type="search" aria-label="Поиск по атрибуту в матрице" placeholder="Код или название атрибута" value={attributeSearch} onChange={e=>setAttributeSearch(e.target.value)}/>
-   <span>Потоки: {rows.length} · Атрибуты: {cols.length} · Привязки: {seenUseIds.size}</span>
-   <button type="button" className="businessMatrixExport" disabled={!seenUseIds.size} onClick={download}>Скачать CSV</button>
+  <div className="businessMatrixToolbar flowMatrixToolbar">
+   <label className="flowMatrixFilter">Поиск по потоку
+    <input type="search" aria-label="Поиск по потоку в матрице" placeholder="Название потока" value={flowSearch} onChange={e=>setFlowSearch(e.target.value)}/>
+   </label>
+   <label className="flowMatrixFilter">Поиск по атрибуту
+    <input type="search" aria-label="Поиск по атрибуту в матрице" placeholder="Код или название атрибута" value={attributeSearch} onChange={e=>setAttributeSearch(e.target.value)}/>
+   </label>
+   <div className="flowMatrixActions">
+    <span role="status">Потоки: {rows.length} · Атрибуты: {cols.length} · Привязки: {seenUseIds.size}</span>
+    <div className="flowMatrixButtons">
+     <button type="button" disabled={!flowSearch&&!attributeSearch} onClick={()=>{setFlowSearch('');setAttributeSearch('')}}>Сбросить фильтры</button>
+     <button type="button" className="businessMatrixExport" disabled={!seenUseIds.size} onClick={download}>Скачать CSV</button>
+    </div>
+   </div>
   </div>
   <div className="businessMatrixScroll" role="region" aria-label="Таблица привязок потоков к атрибутам" tabIndex={0}>
    <table className="workspaceTable">

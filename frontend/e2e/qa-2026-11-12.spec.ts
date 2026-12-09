@@ -152,6 +152,25 @@ test('AH-QA-005/006: opening a flow fits both endpoints and a guest can discard 
  await expect(editor.getByRole('button',{name:'Черновик: 0 изменений'})).toBeDisabled()
 })
 
+test('a flow label stays selected if layout moves it during a pointer press',async({page})=>{
+ await page.setViewportSize({width:1363,height:936})
+ await page.goto('/flows?system='+demoSystem)
+ await page.getByRole('button',{name:'Редактор потоков',exact:true}).click()
+ const editor=page.getByRole('region',{name:'Редактор архитектурной схемы'})
+ const label=editor.getByRole('button',{name:'Выбрать поток Демо: запросы портала',exact:true})
+ await expect(editor).toHaveAttribute('aria-busy','false')
+ await expect(label).toBeInViewport()
+ // Mouseup uses the original screen coordinates while auto-fit/geometry
+ // moves a label. Set a CSS offset to make that window deterministic.
+ await label.hover()
+ const box=(await label.boundingBox())!
+ await page.mouse.move(box.x+box.width/2,box.y+box.height/2)
+ await page.mouse.down()
+ await label.evaluate(node=>{(node as HTMLElement).style.left='280px'})
+ await page.mouse.up()
+ await expect(editor.getByRole('form',{name:'Редактирование существующего потока'})).toBeVisible()
+})
+
 test('Unified overview changes relation semantics without duplicating the flow graph',async({page})=>{
  await page.goto('/')
  const map=page.getByRole('region',{name:'Главная карта архитектуры'})

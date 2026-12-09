@@ -19,7 +19,7 @@ async function openMatrix(page:Page,flowName:string){
  await dialog.getByRole('tab',{name:'Матрица',exact:true}).click()
  return dialog
 }
-for(const width of [1440,390]){
+for(const width of [1440,320,360,390]){
  test(`flow attribute matrix groups canonical contexts, exports filters and stays read-only at ${width}px`,async({page,request})=>{
   await page.setViewportSize({width,height:900})
   const key='qa-matrix-'+crypto.randomUUID().slice(0,8)
@@ -41,6 +41,25 @@ for(const width of [1440,390]){
   const matrix=dialog.getByRole('region',{name:'Матрица потоков и атрибутов'})
   const flowSearch=matrix.getByRole('searchbox',{name:'Поиск по потоку в матрице'})
   const attributeSearch=matrix.getByRole('searchbox',{name:'Поиск по атрибуту в матрице'})
+  await expect(matrix.getByText('Поиск по потоку',{exact:true})).toBeVisible()
+  await expect(matrix.getByText('Поиск по атрибуту',{exact:true})).toBeVisible()
+  const reset=matrix.getByRole('button',{name:'Сбросить фильтры'})
+  await expect(reset).toBeDisabled()
+  const flowBox=await flowSearch.boundingBox(),attributeBox=await attributeSearch.boundingBox()
+  expect(flowBox).not.toBeNull()
+  expect(attributeBox).not.toBeNull()
+  if(width<640){
+   for(const box of [flowBox!,attributeBox!]){
+    expect(box.width).toBeGreaterThanOrEqual(width-52)
+    expect(box.height).toBeGreaterThanOrEqual(44)
+    expect(box.x+box.width).toBeLessThanOrEqual(width)
+   }
+   expect(attributeBox!.y).toBeGreaterThanOrEqual(flowBox!.y+flowBox!.height)
+  }else{
+   expect(flowBox!.width).toBeGreaterThanOrEqual(160)
+   expect(attributeBox!.width).toBeGreaterThanOrEqual(160)
+   expect(Math.abs(flowBox!.y-attributeBox!.y)).toBeLessThan(2)
+  }
   await flowSearch.fill('  '+key.toUpperCase()+'  ')
   await expect(matrix.getByText('Потоки: 2 · Атрибуты: 2 · Привязки: 3')).toBeVisible()
   await expect(matrix.getByRole('columnheader',{name:new RegExp(registryOnly.name)})).toHaveCount(0)
@@ -58,6 +77,19 @@ for(const width of [1440,390]){
   expect(csv).toContain(`"${b.id}";"${is.name}";"Не указан";"Предполагается";"Реестр привязок атрибутов"`)
   expect(csv).not.toContain(other.id)
   expect(csv).not.toContain(extra.id)
+  if(process.env.AH_MATRIX_CAPTURE_DIR){
+   await matrix.locator('.flowMatrixToolbar').screenshot({path:process.env.AH_MATRIX_CAPTURE_DIR+'/matrix-toolbar-'+width+'.png'})
+  }
+  await reset.click()
+  await expect(flowSearch).toHaveValue('')
+  await expect(attributeSearch).toHaveValue('')
+  await expect(reset).toBeDisabled()
+  await flowSearch.fill(key)
+  await expect(matrix.getByRole('status').filter({hasText:'Потоки: 2 · Атрибуты: 2 · Привязки: 3'})).toBeVisible()
+  await flowSearch.fill('Нет совпадений '+key)
+  await expect(matrix.getByRole('status').filter({hasText:'Потоки: 0 · Атрибуты: 0 · Привязки: 0'})).toBeVisible()
+  await expect(matrix.getByRole('button',{name:'Скачать CSV'})).toBeDisabled()
+  await reset.click()
   await matrix.getByRole('button',{name:first.name,exact:true}).click()
   await expect(dialog.getByRole('tab',{name:'Данные потока'})).toHaveAttribute('aria-selected','true')
   await expect(dialog.getByRole('combobox',{name:'Выбрать поток для атрибутов'})).toHaveValue(first.id)

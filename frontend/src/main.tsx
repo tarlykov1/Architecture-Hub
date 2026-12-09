@@ -39,7 +39,7 @@ import SystemCommercial from './SystemCommercial'
 import SystemTechStack from './SystemTechStack'
 import {SystemComposition} from './SystemComposition'
 import TechnologyInventory from './TechnologyInventory'
-import {publicDemoResponse} from './publicDemo'
+import {publicDemoJourney,publicDemoResponse} from './publicDemo'
 import FlowDataCatalog from './FlowDataCatalog'
 import SystemDataMap from './SystemDataMap'
 import {parseWorkspaceRoute,withBusinessAreas,workspaceRouteUrl,type Section} from './workspaceRoutes'
@@ -1443,6 +1443,15 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     if(flow&&scopedFlowRegistry&&(!allowedComponents.has(flow.source_id)||!allowedComponents.has(flow.target_id)))setAreaIds([])
     setFlowView('cards');setLayer('flows');setSelectedFlow(id);setLinkedFlowCard(id)
   }
+  function openDemoSystem(){
+    if(tokenReady||!leaveWorkspace())return
+    setViewSystem('');setLayer('systems');setSystemsShowTechnologyInventory(false);setEquipmentOpen(false)
+    setSelected(publicDemoJourney.systemId);setInspectorOpen(true)
+  }
+  function openDemoProcess(){
+    if(tokenReady||!leaveWorkspace())return
+    setBusinessView('registry');setLayer('business');setBusinessPassportId(publicDemoJourney.processId)
+  }
   function openFlowWorkspace(id:string,edit:boolean){
     if(!leaveWorkspace())return
     setViewSystem(id);setFlowComponentFocus('');setSelectedFlow('');setExpandedFlowPair('')
@@ -1582,6 +1591,14 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
       <WorkspaceScrollTop key={[layer,businessView,componentView,flowView,equipmentOpen,systemsShowTechnologyInventory].join(':')}
         workspace={workspaceRef}/>
       {!tokenReady&&<div className="workspaceAccessNotice" role="status">Демонстрационный режим · Вымышленные данные. Войдите для редактирования.</div>}
+      {!tokenReady&&layer==='home'&&homeEntry==='business'&&<section className="publicDemoJourney" aria-label="Познакомиться с хабом">
+        <div><strong>Как портал обновляет профиль сотрудника</strong><p>Один вымышленный пример: система, обмен с каталогом и бизнес-процесс.</p></div>
+        <div className="publicDemoJourneyActions">
+          <button type="button" onClick={openDemoSystem}>Найти ИС</button>
+          <button type="button" onClick={()=>openFlowCard(publicDemoJourney.flowId)}>Проследить поток</button>
+          <button type="button" onClick={openDemoProcess}>Посмотреть процесс</button>
+        </div>
+      </section>}
       {isReadOnly&&<div className="roleReadOnlyNotice" role="status">{roleLabel(authProfile.role)} · только для просмотра</div>}
       {notice && <div className="notice" role="status">{notice}<button onClick={()=>setNotice('')}>×</button></div>}
       {error && <div className="error" role="alert">{error}<button onClick={() => setError('')}>×</button></div>}
@@ -2033,14 +2050,14 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     })()}
     {businessPassportId&&<BusinessProcessPassport key={businessPassportId} processId={businessPassportId}
       processes={processes} systems={objects} components={infra} flows={flows}
-      request={request} canEdit={canWrite('business')}
+      request={request} canEdit={tokenReady&&canWrite('business')}
       linkedSystemIds={businessLinks.filter(link=>link.process_id===businessPassportId).map(link=>link.system_id)}
       onOpenSystem={canSee('systems')?id=>{
         if(!leaveWorkspace())return
         setEquipmentOpen(false);setSystemsShowTechnologyInventory(false);setViewSystem('')
         setSelected(id);setInspectorOpen(true);setLayer('systems')
       }:undefined}
-      onEditLinks={canWrite('business')?()=>{
+      onEditLinks={tokenReady&&canWrite('business')?()=>{
         const process=processes.find(item=>item.id===businessPassportId)
         if(process&&leaveWorkspace())openBusinessEditor(process)
       }:undefined}

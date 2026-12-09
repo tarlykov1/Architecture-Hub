@@ -638,6 +638,18 @@ test('placing VM inside VLAN requests confirmation and optional NIC is saved onl
   expect(interfaces.some(n=>n.item_id===vm!.id&&n.name==='eth0'&&n.vlan_id===vlan)).toBe(true)
   const positions=(await (await page.request.get('http://127.0.0.1:8001/api/board/layout/'+systemId)).json()).positions as Record<string,{parent_id?:string}>
   expect(positions[vm!.id]?.parent_id).toBe('network:'+vlan)
+  await board.getByRole('toolbar').getByRole('button',{name:'История изменений'}).click()
+  const history=board.getByRole('dialog',{name:'Журнал изменений архитектуры'})
+  const event=history.locator('ol > li').filter({hasText:'Confirm VM nested into VLAN with explicit NIC'})
+  await expect(event).toHaveCount(1)
+  await event.getByText('Посмотреть состав').click()
+  await expect(event.locator('pre')).toContainText('"action": "create_vm"')
+  await expect(event.locator('pre')).toContainText('"action": "create_interface"')
+  await expect(event.locator('pre')).toContainText('"action": "update_layout"')
+  const auditIds=(await event.getByText(/^Записи аудита:/).innerText()).match(/[0-9a-f-]{36}/g)
+  expect(auditIds).toHaveLength(2)
+  const native=await (await page.request.get('http://127.0.0.1:8001/api/board/audit?system_id='+systemId)).json() as Array<{id:string}>
+  expect(native.filter(row=>auditIds!.includes(row.id))).toHaveLength(2)
 })
 
 

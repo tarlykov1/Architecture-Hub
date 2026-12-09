@@ -552,7 +552,7 @@ test('overview passport and components retain the same system context',async({pa
   await expect(passport.getByRole('heading',{name:system.name,exact:true})).toBeVisible()
   await expect(page.locator('.homeMapGraph')).toBeVisible()
   await passport.getByRole('button',{name:'Закрыть правую панель'}).click()
-  await searchResults.getByRole('button',{name:'Выбрать ИС из поиска: '+system.name}).click()
+  await searchResults.getByRole('button',{name:'Открыть паспорт ИС из поиска: '+system.name}).click()
   await expect(passport.getByRole('heading',{name:system.name,exact:true})).toBeVisible()
   await passport.getByRole('button',{name:/Перейти к архитектуре ИС|Показать компоненты этой ИС/}).click()
   await expect(page.getByRole('combobox',{name:'Система компонентов'})).toHaveValue(system.id)

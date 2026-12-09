@@ -66,7 +66,7 @@ type LogicalMap = {
  move: (id:string, point:{x:number;y:number}, startingPositions?:LogicalMap['positions'])=>void
  onConnect: (connection:Connection)=>void
 }
-export default function ArchitectureHome({scopeControls,editAction,flowSystemId,onFlowSystemChange,selectedAreaIds,setSelectedAreaIds,onNavigationLockChange,onOpenFlow,mode,logical,systems,components,flows,processes,categories,links,onOpenProcess,onOpenSystem,onCloseSystem,inspectorOpen,onOpenComponents,onOpenComponent,focusSystemId='',request,canEditLayers=false,canEditFlows=false}:{scopeControls:React.ReactNode;editAction:React.ReactNode;flowSystemId:string;onFlowSystemChange:(id:string)=>void;selectedAreaIds:string[];setSelectedAreaIds:React.Dispatch<React.SetStateAction<string[]>>;onNavigationLockChange:(locked:boolean)=>void;onOpenFlow:(id:string)=>void;mode:OverviewMode;logical:LogicalMap;systems:System[];components:Component[];flows:Flow[];processes:Process[];categories:Category[];links:Link[];networks:Network[];interfaces:Interface[];onOpenProcess?:(id:string)=>void;onOpenSystem:(id:string)=>void;onCloseSystem:()=>void;inspectorOpen:boolean;onOpenComponents:(id:string)=>void;onOpenComponent:(id:string)=>void;onOpenNetworks:()=>void;focusSystemId?:string;request?:<T>(url:string,init?:RequestInit)=>Promise<T>;canEditLayers?:boolean;canEditFlows?:boolean}){
+export default function ArchitectureHome({scopeControls,editAction,flowSystemId,onFlowSystemChange,selectedAreaIds,setSelectedAreaIds,onNavigationLockChange,onOpenFlow,mode,logical,systems,components,flows,processes,categories,links,onOpenProcess,onOpenSystem,onCloseSystem,inspectorOpen,onOpenComponent,focusSystemId='',request,canEditLayers=false,canEditFlows=false}:{scopeControls:React.ReactNode;editAction:React.ReactNode;flowSystemId:string;onFlowSystemChange:(id:string)=>void;selectedAreaIds:string[];setSelectedAreaIds:React.Dispatch<React.SetStateAction<string[]>>;onNavigationLockChange:(locked:boolean)=>void;onOpenFlow:(id:string)=>void;mode:OverviewMode;logical:LogicalMap;systems:System[];components:Component[];flows:Flow[];processes:Process[];categories:Category[];links:Link[];networks:Network[];interfaces:Interface[];onOpenProcess?:(id:string)=>void;onOpenSystem:(id:string)=>void;onCloseSystem:()=>void;inspectorOpen:boolean;onOpenComponent:(id:string)=>void;onOpenNetworks:()=>void;focusSystemId?:string;request?:<T>(url:string,init?:RequestInit)=>Promise<T>;canEditLayers?:boolean;canEditFlows?:boolean}){
  const [layers,setLayers]=useState({systems:true,components:false,flows:false,business:false})
  const sequence=mode==='sequence'
  const mapMode=sequence?'flows':mode
@@ -151,7 +151,9 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
  const [businessPair,setBusinessPair]=useState('')
  const [processMenu,setProcessMenu]=useState('')
  const [openFlowPair,setOpenFlowPair]=useState('')
- const [query,setQuery]=useState('')
+ const [searchInput,setQuery]=useState('')
+ const mapSearchRef=useRef<HTMLInputElement>(null)
+ const query=searchInput.trim().toLocaleLowerCase('ru-RU')
  const focus=flowSystemId
  const setFocus=onFlowSystemChange
  const [selectedSystem,setSelectedSystem]=useState('')
@@ -167,7 +169,19 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
  },[inspectorOpen])
  const [environment,setEnvironment]=useState('all')
  const systemByComponent=useMemo(()=>new Map(components.map(c=>[c.id,c.system_id])),[components])
- const baseFilteredSystems=systems.filter(s=>(!query||s.name.toLowerCase().includes(query.toLowerCase())||components.some(c=>c.system_id===s.id&&c.name.toLowerCase().includes(query.toLowerCase())))&&(!focus||logicalMode||focus===s.id)&& (environment==='all'||components.some(c=>c.system_id===s.id&&String(c.details.environment||'').toLowerCase()===environment)))
+ const matchesBySystem=useMemo(()=>{
+   const matches=new Map<string,Component[]>()
+   if(query)for(const component of components){
+     const name=component.name.toLocaleLowerCase('ru-RU')
+     if(!name.includes(query))continue
+     const list=matches.get(component.system_id)
+     if(list&&name===query)list.unshift(component)
+     else if(list)list.push(component)
+     else matches.set(component.system_id,[component])
+   }
+   return matches
+ },[components,query])
+ const baseFilteredSystems=systems.filter(s=>(!query||s.name.toLocaleLowerCase('ru-RU').includes(query)||matchesBySystem.has(s.id))&&(!focus||logicalMode||focus===s.id)&& (environment==='all'||components.some(c=>c.system_id===s.id&&String(c.details.environment||'').toLowerCase()===environment)))
  const visibleIds=new Set(baseFilteredSystems.map(s=>s.id))
  const knownSystemIds=new Set(systems.map(s=>s.id))
  const exchanges=flows.flatMap(flow=>{
@@ -419,7 +433,7 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
    {dependencyDirections.map(([direction,label])=><button key={direction} type="button" aria-pressed={dependencyDirection===direction} disabled={editingSystems}
      onClick={()=>logical.onDirectionChange(direction)}>{label}</button>)}
  </div>}
- <div className="homeMapTools"><input aria-label="Поиск на карте" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Найти систему или ВМ…"/><Disclosure label={mode==='flows'&&selectedAreas.length?'Фильтры и слои · '+selectedAreas.length:'Фильтры и слои'}><select aria-label="Контур карты" value={environment} onChange={e=>setEnvironment(e.target.value)}><option value="all">Все контуры</option>{environments.map(e=><option key={e} value={e}>{e}</option>)}</select>
+ <div className="homeMapTools"><input ref={mapSearchRef} aria-label="Поиск на карте" value={searchInput} onChange={e=>setQuery(e.target.value)} placeholder="ИС, ВМ или компонент…"/><Disclosure label={mode==='flows'&&selectedAreas.length?'Фильтры и слои · '+selectedAreas.length:'Фильтры и слои'}><select aria-label="Контур карты" value={environment} onChange={e=>setEnvironment(e.target.value)}><option value="all">Все контуры</option>{environments.map(e=><option key={e} value={e}>{e}</option>)}</select>
   {!sequence&&!showLogicalRegister&&<details className="homeMapLayersDisclosure"><summary>Слои карты <span aria-hidden="true">▾</span></summary><div className="homeMapLayers" aria-label="Слои карты">{([['systems','Информационные системы']] as const).map(([key,label])=><label key={key}><input type="checkbox" checked={layers[key]} onChange={e=>setLayers(old=>({...old,[key]:e.target.checked}))}/>{label}</label>)}</div></details>}{mode==='flows'&&areaFilters}</Disclosure></div>
   {logicalFocus&&<label className="logicalRelationDepth"><input type="checkbox" checked={showChains} disabled={editingSystems} onChange={event=>setShowChains(event.target.checked)}/> Включить цепочки зависимостей</label>}
  {editAction}
@@ -430,16 +444,26 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
   </div>}
   {mode!=='flows'&&areaFilters}
  </>
- const searchResults=query.trim()&&<div className="homeMapSearchMatches" role="region" aria-label="Результаты поиска по архитектуре">
-    <strong>Найденные ИС: {filteredSystems.length}</strong>
-    {!filteredSystems.length&&<span>Системы не найдены.</span>}
-    {filteredSystems.slice(0,12).map(system=><div key={system.id} className="homeMapSearchMatch">
-      <span>{system.name}</span>
-      <button type="button" disabled={!canSelectSystem(system.id)} onClick={()=>selectSystem(system.id)} aria-label={`Выбрать ИС из поиска: ${system.name}`}>Выбрать</button>
-      <button type="button" disabled={!canSelectSystem(system.id)} onClick={()=>selectSystem(system.id)} aria-label={`Открыть паспорт ИС из поиска: ${system.name}`}>Паспорт</button>
-      <button type="button" disabled={!canSelectSystem(system.id)} onClick={()=>onOpenComponents(system.id)} aria-label={`Открыть компоненты ИС из поиска: ${system.name}`}>Компоненты</button>
-    </div>)}
-    {filteredSystems.length>12&&<small>Показаны первые 12 систем. Уточните запрос.</small>}
+ const searchMatches=query?filteredSystems.filter(system=>!compactAreas||canSelectSystem(system.id)):[]
+ const searchResults=query&&<div className="homeMapSearchMatches" role="region" aria-label="Результаты поиска по архитектуре">
+    <div className="homeMapSearchHeader">
+      <strong role="status">{searchMatches.length?'Найденные ИС: '+searchMatches.length:'В текущем представлении совпадений нет.'}</strong>
+      <button type="button" onClick={()=>{setQuery('');mapSearchRef.current?.focus()}}>Очистить поиск</button>
+    </div>
+    {searchMatches.slice(0,12).map(system=>{
+      const matches=matchesBySystem.get(system.id)||[]
+      const available=canSelectSystem(system.id)
+      return <div key={system.id} className="homeMapSearchMatch">
+        <div className="homeMapSearchIdentity">
+          <strong>{system.name}</strong>
+          {!available&&<small>Вне выбранных бизнес-областей</small>}
+          {matches.slice(0,3).map(component=><small key={component.id}>Совпадение: {component.kind==='vm'?'ВМ':'компонент'} {component.name}</small>)}
+          {matches.length>3&&<small>Ещё совпадений в этой ИС: {matches.length-3}</small>}
+        </div>
+        <button type="button" disabled={!available} onClick={()=>selectSystem(system.id)} aria-label={`Открыть паспорт ИС из поиска: ${system.name}`}>Открыть паспорт ИС</button>
+      </div>
+    })}
+    {searchMatches.length>12&&<small>Показаны первые 12 систем. Уточните запрос.</small>}
   </div>
  return <section className="homeMap" aria-label="Главная карта архитектуры">
   {!sequence&&<div className="relationToolbar" role="group" aria-label="Инструменты потоков и связей">{toolbarControls}</div>}

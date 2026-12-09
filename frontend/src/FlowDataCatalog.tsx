@@ -1,6 +1,6 @@
 import {DrawerHeader} from './DrawerHeader'
 import FlowAttributeMatrix from './FlowAttributeMatrix'
-import React, {useCallback,useEffect,useMemo,useState} from 'react'
+import React, {useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState} from 'react'
 
 type Flow={id:string;name:string;source_id:string;target_id:string;data_description:string}
 type ObjectItem={id:string;name:string}
@@ -13,7 +13,8 @@ type MapQuery={flowId:string}
 type MapResult={query:MapQuery;state:'ready';data:DataMap}|{query:MapQuery;state:'error'}
 type BindingDraft={attribute:string;system:string;process:string;purpose:string;status:string}
 type Request=<T>(url:string,init?:RequestInit)=>Promise<T>
-type DataTab='map'|'catalog'|'matrix'
+const dataTabs=['map','catalog','matrix'] as const
+type DataTab=typeof dataTabs[number]
 type Props={canEdit:boolean;canSeedDemo:boolean;demo:boolean;initialTab?:DataTab;request:Request;flows:Flow[];systems:ObjectItem[];components:Component[];processes:Process[];initialFlowId:string;onClose:()=>void}
 
 const emptyBinding:BindingDraft={attribute:'',system:'',process:'',purpose:'',status:'draft'}
@@ -24,6 +25,27 @@ const statuses:Record<string,string>={draft:'Черновик',assumed:'Пред
 
 export default function FlowDataCatalog({canEdit,canSeedDemo,demo,request,flows,systems,components,processes,initialFlowId,onClose,initialTab='map'}:Props){
   const [tab,setTab]=useState<DataTab>(initialTab)
+  const tabGroupId=useId()
+  const tabButtons=useRef<Partial<Record<DataTab,HTMLButtonElement>>>({})
+  const [tabStop,setTabStop]=useState<DataTab|null>(null)
+  const flowSelector=useRef<HTMLSelectElement>(null)
+  const attributeCode=useRef<HTMLInputElement>(null)
+  const [focusRequest,requestFocus]=useState<{target:'flow'|'attribute'}|null>(null)
+  useLayoutEffect(()=>{
+    if(!focusRequest)return
+    const control=focusRequest.target==='flow'?flowSelector.current:attributeCode.current
+    control?.focus()
+  },[focusRequest])
+
+  function moveTabFocus(event:React.KeyboardEvent<HTMLButtonElement>,current:DataTab){
+    const index=dataTabs.indexOf(current)
+    const next=event.key==='Home'?0:event.key==='End'?dataTabs.length-1:
+      event.key==='ArrowLeft'?(index+dataTabs.length-1)%dataTabs.length:
+      event.key==='ArrowRight'?(index+1)%dataTabs.length:-1
+    if(next<0||event.altKey||event.ctrlKey||event.metaKey)return
+    event.preventDefault()
+    tabButtons.current[dataTabs[next]]?.focus()
+  }
   const [flowId,setFlowId]=useState(initialFlowId||flows[0]?.id||'')
   const [attributes,setAttributes]=useState<Attribute[]>([])
   const [uses,setUses]=useState<Use[]>([])
@@ -110,11 +132,11 @@ export default function FlowDataCatalog({canEdit,canSeedDemo,demo,request,flows,
   function editAttribute(a?:Attribute){
     const id=a?.id??''
     if(busy||!canEdit)return
-    if(attrFormOpen&&editId===id){setTab('catalog');return}
+    if(attrFormOpen&&editId===id){setTab('catalog');requestFocus({target:'attribute'});return}
     if(!canDiscardAttribute())return
     const values=a?{code:a.code,name:a.name,description:a.description,data_type:a.data_type,sensitivity:a.sensitivity}:emptyAttribute
     setEditId(id);setAttrBaseline(values);setAttrDraft(values)
-    setAttrFormOpen(true);setTab('catalog');setError('')
+    setAttrFormOpen(true);setTab('catalog');setError('');requestFocus({target:'attribute'})
   }
   async function saveAttribute(e:React.FormEvent){
     e.preventDefault()
@@ -166,16 +188,28 @@ export default function FlowDataCatalog({canEdit,canSeedDemo,demo,request,flows,
       <p className="hint">Справочник хранит определения полей, но не значения персональных данных. Один атрибут может участвовать в разных потоках и бизнес-процессах.</p>
       {!canEdit&&<p className="hint demoWriteNotice" role="status">{demo?'Демонстрационный режим · Атрибуты доступны для просмотра.':'Только просмотр · У вашей роли нет права менять атрибуты и привязки.'}</p>}
       {canSeedDemo&&tab!=='matrix'&&<button type="button" disabled={busy} onClick={()=>void loadDemoAttributes()}>Загрузить демоатрибуты и привязки к потокам</button>}
-      <div className="componentInspectorTabs" role="tablist" aria-label="Представление данных"><button type="button" role="tab" aria-selected={tab==='map'} className={tab==='map'?'current':''} onClick={()=>setTab('map')}>Данные потока</button><button type="button" role="tab" aria-selected={tab==='catalog'} className={tab==='catalog'?'current':''} onClick={()=>setTab('catalog')}>Справочник ({attributes.length})</button><button type="button" role="tab" aria-selected={tab==='matrix'} className={tab==='matrix'?'current':''} onClick={()=>setTab('matrix')}>Матрица</button></div>
+      <div className="componentInspectorTabs" role="tablist" aria-label="Представление данных"
+        onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))setTabStop(null)}}>
+        {dataTabs.map(id=><button key={id} type="button" role="tab"
+          id={tabGroupId+'-tab-'+id} aria-controls={tabGroupId+'-panel-'+id}
+          aria-selected={tab===id} tabIndex={(tabStop??tab)===id?0:-1} className={tab===id?'current':''}
+          ref={element=>{if(element)tabButtons.current[id]=element;else delete tabButtons.current[id]}}
+          onFocus={()=>setTabStop(id)} onKeyDown={event=>moveTabFocus(event,id)} onClick={()=>setTab(id)}>
+          {id==='map'?'Данные потока':id==='catalog'?'Справочник ('+attributes.length+')':'Матрица'}
+        </button>)}
+      </div>
       {loading&&<p role="status">Загрузка атрибутов…</p>}
       {catalogError&&<p className="kisError" role="alert">{catalogError} <button type="button" onClick={()=>void reload()}>Повторить загрузку</button></p>}
       {tab!=='matrix'&&error&&<p className="kisError" role="alert">{error}</p>}
-      {tab==='matrix'&&!loading&&!catalogError&&<FlowAttributeMatrix flows={flows} attributes={attributes} uses={uses}
+      <div role="tabpanel" id={tabGroupId+'-panel-matrix'} aria-labelledby={tabGroupId+'-tab-matrix'} hidden={tab!=='matrix'}>
+        {tab==='matrix'&&!loading&&!catalogError&&<FlowAttributeMatrix flows={flows} attributes={attributes} uses={uses}
         systems={systems} processes={processes} statuses={statuses} sensitivityNames={sensitivityNames}
-        onOpenFlow={id=>{if(busy)return;selectFlow(id);setTab('map')}}/>}
+        onOpenFlow={id=>{if(busy)return;selectFlow(id);setTab('map');requestFocus({target:'flow'})}}/>}
+      </div>
       {notice&&<p className="hint" role="status">{notice}</p>}
+      <div role="tabpanel" id={tabGroupId+'-panel-map'} aria-labelledby={tabGroupId+'-tab-map'} hidden={tab!=='map'}>
       {tab==='map'&&<>
-        <label className="flowDataField">Поток данных<select aria-label="Выбрать поток для атрибутов" value={flowId} disabled={busy} onChange={e=>selectFlow(e.target.value)}><option value="">Выберите поток</option>{flows.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
+        <label className="flowDataField">Поток данных<select ref={flowSelector} aria-label="Выбрать поток для атрибутов" value={flowId} disabled={busy} onChange={e=>selectFlow(e.target.value)}><option value="">Выберите поток</option>{flows.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
         {selected&&<div className="flowDataRoute"><strong>{source?.name||'Источник'} → {target?.name||'Получатель'}</strong><small>{systems.find(s=>s.id===source?.system_id)?.name||'Неизвестная ИС'} → {systems.find(s=>s.id===target?.system_id)?.name||'Неизвестная ИС'}</small><p>{selected.data_description||'Описание состава данных отсутствует'}</p></div>}
         {selected&&!currentResult&&<p role="status">Загрузка данных выбранного потока…</p>}
         {selected&&currentResult?.state==='error'&&<p className="kisError" role="alert">Не удалось загрузить данные выбранного потока. <button type="button" onClick={invalidateMap}>Повторить</button></p>}
@@ -186,10 +220,13 @@ export default function FlowDataCatalog({canEdit,canSeedDemo,demo,request,flows,
           {canEdit&&<form className="flowDataLinkForm" onSubmit={addLink}><h3>Привязать атрибут</h3><label>Атрибут<select required aria-label="Атрибут для привязки" value={binding.attribute} onChange={e=>updateBinding({attribute:e.target.value})}><option value="">Выберите из справочника</option>{attributes.map(a=><option key={a.id} value={a.id}>{a.name} ({a.code})</option>)}</select></label><div className="flowDataFilters"><label>Потребитель<select aria-label="Потребитель атрибута" value={binding.system} onChange={e=>updateBinding({system:e.target.value})}><option value="">Для всех / не указан</option>{systems.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label>Бизнес-процесс<select aria-label="Процесс атрибута" value={binding.process} onChange={e=>updateBinding({process:e.target.value})}><option value="">Без привязки</option>{processes.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label></div><label>Для чего используется<textarea value={binding.purpose} onChange={e=>updateBinding({purpose:e.target.value})} placeholder="Например, поиск сотрудника в справочнике"/></label><label>Достоверность<select value={binding.status} onChange={e=>updateBinding({status:e.target.value})}><option value="draft">Черновик</option><option value="assumed">Предположение</option><option value="verified">Подтверждено</option></select></label><div className="drawerFormActions"><button type="button" onClick={()=>editAttribute()}>+ Новый атрибут</button><button type="submit" className="primary" disabled={busy||loading||Boolean(catalogError)||!binding.attribute}>{busy?'Сохранение…':'Привязать'}</button></div></form>}
         </>}
       </>}
+      </div>
+      <div role="tabpanel" id={tabGroupId+'-panel-catalog'} aria-labelledby={tabGroupId+'-tab-catalog'} hidden={tab!=='catalog'}>
       {tab==='catalog'&&<><div className="flowDataCatalogToolbar"><input type="search" aria-label="Поиск атрибутов" placeholder="Код, название, описание…" value={query} onChange={e=>setQuery(e.target.value)}/>{canEdit&&<button type="button" onClick={()=>editAttribute()}>+ Атрибут</button>}</div>
-        {canEdit&&attrFormOpen&&<form className="flowDataLinkForm" onSubmit={saveAttribute}><h3>{editId?'Редактировать атрибут':'Новый атрибут'}</h3><label>Уникальный код<input required pattern={'[A-Za-z0-9_.\\-]+'} maxLength={160} disabled={busy} value={attrDraft.code} onChange={e=>setAttrDraft({...attrDraft,code:e.target.value})} placeholder="employee.department_code"/></label><label>Название<input required maxLength={250} disabled={busy} value={attrDraft.name} onChange={e=>setAttrDraft({...attrDraft,name:e.target.value})}/></label><label>Описание<textarea maxLength={4000} disabled={busy} value={attrDraft.description} onChange={e=>setAttrDraft({...attrDraft,description:e.target.value})}/></label><label>Тип данных<input maxLength={80} disabled={busy} value={attrDraft.data_type} onChange={e=>setAttrDraft({...attrDraft,data_type:e.target.value})}/></label><label>Классификация<select disabled={busy} value={attrDraft.sensitivity} onChange={e=>setAttrDraft({...attrDraft,sensitivity:e.target.value})}>{Object.entries(sensitivityNames).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label><div className="drawerFormActions"><button type="button" disabled={busy} onClick={cancelAttribute}>Отмена</button><button className="primary" disabled={busy}>{busy?'Сохранение…':'Сохранить атрибут'}</button></div></form>}
+        {canEdit&&attrFormOpen&&<form className="flowDataLinkForm" onSubmit={saveAttribute}><h3>{editId?'Редактировать атрибут':'Новый атрибут'}</h3><label>Уникальный код<input ref={attributeCode} required pattern={'[A-Za-z0-9_.\\-]+'} maxLength={160} disabled={busy} value={attrDraft.code} onChange={e=>setAttrDraft({...attrDraft,code:e.target.value})} placeholder="employee.department_code"/></label><label>Название<input required maxLength={250} disabled={busy} value={attrDraft.name} onChange={e=>setAttrDraft({...attrDraft,name:e.target.value})}/></label><label>Описание<textarea maxLength={4000} disabled={busy} value={attrDraft.description} onChange={e=>setAttrDraft({...attrDraft,description:e.target.value})}/></label><label>Тип данных<input maxLength={80} disabled={busy} value={attrDraft.data_type} onChange={e=>setAttrDraft({...attrDraft,data_type:e.target.value})}/></label><label>Классификация<select disabled={busy} value={attrDraft.sensitivity} onChange={e=>setAttrDraft({...attrDraft,sensitivity:e.target.value})}>{Object.entries(sensitivityNames).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label><div className="drawerFormActions"><button type="button" disabled={busy} onClick={cancelAttribute}>Отмена</button><button className="primary" disabled={busy}>{busy?'Сохранение…':'Сохранить атрибут'}</button></div></form>}
         <div className="flowDataRows">{catalogRows.map(a=><article key={a.id} className="flowDataRow"><div><strong>{a.name}</strong><code>{a.code}</code></div><p>{a.description||'Описание не заполнено'}</p><small>{a.data_type} · {sensitivityNames[a.sensitivity]||a.sensitivity}</small>{canEdit&&<button type="button" onClick={()=>editAttribute(a)}>Редактировать</button>}</article>)}{!catalogRows.length&&<p className="hint">Атрибуты не найдены.</p>}</div>
       </>}
+      </div>
     </aside>
   </div>
 }

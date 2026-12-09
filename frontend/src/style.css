@@ -602,12 +602,17 @@ button:disabled{cursor:not-allowed;opacity:.55}
 
 /* Accessible search navigation for large architecture canvases. */
 .homeMapSearchMatches{display:grid;gap:7px;padding:12px 14px;margin:9px 0;background:#fff;border:1px solid #dbe3ec;border-radius:8px;max-height:270px;overflow:auto}
-.homeMapSearchMatches>strong{font-size:12px;color:#455a70}
-.homeMapSearchMatches>small,.homeMapSearchMatches>span{font-size:12px;color:#64748b}
+.homeMapSearchHeader{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px}
+.homeMapSearchHeader>strong{font-size:13px;color:#455a70}
+.homeMapSearchMatches>small,.homeMapSearchIdentity>small{font-size:12px;color:#455a70}
 .homeMapSearchMatch{display:flex;gap:8px;align-items:center;border-top:1px solid #eff2f6;padding:6px 0;min-width:0}
-.homeMapSearchMatch>span{font-size:13px;min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.homeMapSearchMatch>button{font-size:12px;padding:5px 9px;flex-shrink:0}
-@media(max-width:650px){.homeMapSearchMatch{flex-wrap:wrap}.homeMapSearchMatch>span{flex-basis:100%}}
+.homeMapSearchIdentity{display:grid;gap:3px;min-width:0;flex:1;font-size:13px;overflow-wrap:anywhere}
+.homeMapSearchMatch>button,.homeMapSearchHeader>button{font-size:12px;padding:5px 9px;flex-shrink:0}
+@media(max-width:650px){
+  .homeMapSearchMatch{flex-wrap:wrap}
+  .homeMapSearchIdentity{flex-basis:100%}
+  .homeMapSearchMatch>button,.homeMapSearchHeader>button{min-height:44px}
+}
 
 /* Flow canvas stays usable on tall and short screens without a page-length blank map. */
 [data-active-graph="flows"].miniArchitecture {

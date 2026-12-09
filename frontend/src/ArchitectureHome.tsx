@@ -395,26 +395,7 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
  }))
 
  const environments=[...new Set(components.map(c=>String(c.details.environment||'').toLowerCase()).filter(Boolean))].sort()
- const toolbarControls=<>
- {scopeControls}
- {logicalMode&&<div className="logicalRelationSwitch" role="group" aria-label="Представление логических связей">
-   <button type="button" aria-pressed={!showLogicalRegister} onClick={()=>logical.onRegisterChange(false)}>Схема</button>
-   <button type="button" aria-pressed={showLogicalRegister} disabled={editingSystems} onClick={()=>logical.onRegisterChange(true)}>Реестр</button>
- </div>}
- {logicalFocus&&<div className="logicalRelationSwitch" role="group" aria-label="Направление зависимостей">
-   {dependencyDirections.map(([direction,label])=><button key={direction} type="button" aria-pressed={dependencyDirection===direction} disabled={editingSystems}
-     onClick={()=>logical.onDirectionChange(direction)}>{label}</button>)}
- </div>}
- <div className="homeMapTools"><input aria-label="Поиск на карте" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Найти систему или ВМ…"/><Disclosure label="Фильтры и слои"><select aria-label="Контур карты" value={environment} onChange={e=>setEnvironment(e.target.value)}><option value="all">Все контуры</option>{environments.map(e=><option key={e} value={e}>{e}</option>)}</select>
-  {!sequence&&!showLogicalRegister&&<details className="homeMapLayersDisclosure"><summary>Слои карты <span aria-hidden="true">▾</span></summary><div className="homeMapLayers" aria-label="Слои карты">{([['systems','Информационные системы']] as const).map(([key,label])=><label key={key}><input type="checkbox" checked={layers[key]} onChange={e=>setLayers(old=>({...old,[key]:e.target.checked}))}/>{label}</label>)}</div></details>}</Disclosure></div>
-  {logicalFocus&&<label className="logicalRelationDepth"><input type="checkbox" checked={showChains} disabled={editingSystems} onChange={event=>setShowChains(event.target.checked)}/> Включить цепочки зависимостей</label>}
- {editAction}
- {showLogicalRegister&&logical.saveRelation&&<button type="button" className="primary" onClick={()=>setRelationEditor({})}>Создать связь</button>}
-  {logicalMode&&!showLogicalRegister&&<div className="relationLayoutTools" role="group" aria-label="Раскладка логических связей">{logical.controls}
-    {Object.keys(logical.positions).length>0&&<label><input type="checkbox" disabled={editingSystems} checked={manualLayout} onChange={event=>chooseManualLayout(event.target.checked)}/> Ручная раскладка</label>}
-    {canEditLayers&&<button type="button" aria-pressed={editingSystems} onClick={logical.toggleEdit}>{editingSystems?'Завершить редактирование':'Редактировать схему'}</button>}
-  </div>}
-  {!logicalMode&&!sequence&&<div className="homeLayerToolbar" role="group" aria-label="Бизнес-области">
+ const areaFilters=!logicalMode&&!sequence&&<div className={mode==='flows'?'flowMapAreaFilters':'homeLayerToolbar'} role="group" aria-label="Бизнес-области">
  <BusinessAreaFilter areas={overlayGroups.map(group=>({...group,color:groupColor(group)}))}
    selected={selectedAreaIds} onChange={setSelectedAreaIds} disabled={editingLayers}/>
  {selectedAreas.length>0&&!editingLayers&&<label><input type="checkbox" checked={membersOnly} onChange={event=>setMembersOnly(event.target.checked)}/> Только участники</label>}
@@ -427,7 +408,27 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
    setOpenFlowPair('');setSelectedAreaIds([]);setMembersOnly(false)
    setLayers({systems:true,components:false,flows:false,business:false})
  }}>Сбросить фильтры</button>
+ </div>
+ const toolbarControls=<>
+ {scopeControls}
+ {logicalMode&&<div className="logicalRelationSwitch" role="group" aria-label="Представление логических связей">
+   <button type="button" aria-pressed={!showLogicalRegister} onClick={()=>logical.onRegisterChange(false)}>Схема</button>
+   <button type="button" aria-pressed={showLogicalRegister} disabled={editingSystems} onClick={()=>logical.onRegisterChange(true)}>Реестр</button>
  </div>}
+ {logicalFocus&&<div className="logicalRelationSwitch" role="group" aria-label="Направление зависимостей">
+   {dependencyDirections.map(([direction,label])=><button key={direction} type="button" aria-pressed={dependencyDirection===direction} disabled={editingSystems}
+     onClick={()=>logical.onDirectionChange(direction)}>{label}</button>)}
+ </div>}
+ <div className="homeMapTools"><input aria-label="Поиск на карте" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Найти систему или ВМ…"/><Disclosure label={mode==='flows'&&selectedAreas.length?'Фильтры и слои · '+selectedAreas.length:'Фильтры и слои'}><select aria-label="Контур карты" value={environment} onChange={e=>setEnvironment(e.target.value)}><option value="all">Все контуры</option>{environments.map(e=><option key={e} value={e}>{e}</option>)}</select>
+  {!sequence&&!showLogicalRegister&&<details className="homeMapLayersDisclosure"><summary>Слои карты <span aria-hidden="true">▾</span></summary><div className="homeMapLayers" aria-label="Слои карты">{([['systems','Информационные системы']] as const).map(([key,label])=><label key={key}><input type="checkbox" checked={layers[key]} onChange={e=>setLayers(old=>({...old,[key]:e.target.checked}))}/>{label}</label>)}</div></details>}{mode==='flows'&&areaFilters}</Disclosure></div>
+  {logicalFocus&&<label className="logicalRelationDepth"><input type="checkbox" checked={showChains} disabled={editingSystems} onChange={event=>setShowChains(event.target.checked)}/> Включить цепочки зависимостей</label>}
+ {editAction}
+ {showLogicalRegister&&logical.saveRelation&&<button type="button" className="primary" onClick={()=>setRelationEditor({})}>Создать связь</button>}
+  {logicalMode&&!showLogicalRegister&&<div className="relationLayoutTools" role="group" aria-label="Раскладка логических связей">{logical.controls}
+    {Object.keys(logical.positions).length>0&&<label><input type="checkbox" disabled={editingSystems} checked={manualLayout} onChange={event=>chooseManualLayout(event.target.checked)}/> Ручная раскладка</label>}
+    {canEditLayers&&<button type="button" aria-pressed={editingSystems} onClick={logical.toggleEdit}>{editingSystems?'Завершить редактирование':'Редактировать схему'}</button>}
+  </div>}
+  {mode!=='flows'&&areaFilters}
  </>
  const searchResults=query.trim()&&<div className="homeMapSearchMatches" role="region" aria-label="Результаты поиска по архитектуре">
     <strong>Найденные ИС: {filteredSystems.length}</strong>

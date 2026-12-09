@@ -134,7 +134,10 @@ test('AH-QA-005/006: opening a flow fits both endpoints and a guest can discard 
  await expect.poll(async()=>editor.locator('.boardCanvas').evaluate(canvas=>{
   const bounds=canvas.getBoundingClientRect()
   const nodes=Array.from(canvas.querySelectorAll('.react-flow__node-boardComponent'))
-  return nodes.length===2&&nodes.every(node=>{
+  // Demo can also show neighbors; the selected flow specifically fits its two ends.
+  const endpoints=['DEMO-WEB-01','DEMO-API-01'].map(name=>nodes.find(node=>node.textContent?.includes(name)))
+  return endpoints.every(node=>{
+   if(!node)return false
    const rect=node.getBoundingClientRect()
    return rect.left>=bounds.left&&rect.right<=bounds.right&&rect.top>=bounds.top&&rect.bottom<=bounds.bottom
   })

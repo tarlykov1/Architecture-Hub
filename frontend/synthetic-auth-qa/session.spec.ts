@@ -21,7 +21,7 @@ test('synthetic viewer session survives a reload', async ({ page }) => {
   )
   // Seed the current tab once. Reload must use retained session storage, not a second init script.
   await page.goto('/', { waitUntil: 'domcontentloaded' })
-  await expect(page.getByRole('button', { name: 'Войти для редактирования' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Войти в рабочее пространство' })).toBeVisible()
   await page.evaluate((key) => sessionStorage.setItem('architecture-hub:access-token:session', key), viewerKey)
   await page.reload({ waitUntil: 'domcontentloaded' })
   await expect(page.getByRole('button', { name: 'Выйти', exact: true })).toBeVisible()

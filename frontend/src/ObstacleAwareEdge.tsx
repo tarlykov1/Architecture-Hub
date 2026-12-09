@@ -172,7 +172,12 @@ export function ObstacleAwareEdge({id,source,target,sourceX,sourceY,targetX,targ
  return <>
    <BaseEdge id={id} path={path} markerEnd={markerEnd} style={style} interactionWidth={18}/>
    {(caption||endpointEditor)&&<EdgeLabelRenderer>
-     {caption&&(onSelect?<button type="button" className="reciprocalEdgeLabel boardSelectableEdgeLabel nodrag nopan" aria-label={'Выбрать поток '+fullCaption} title={fullCaption} onContextMenu={event=>{event.preventDefault();event.stopPropagation();onContextMenu?.(event)}} onClick={event=>{event.preventDefault();event.stopPropagation();onSelect()}} style={{position:'absolute',transform:labelPosition,pointerEvents:'auto',opacity:style?.opacity??1}}>{caption}</button>:<div className="reciprocalEdgeLabel" style={{position:'absolute',transform:labelPosition,pointerEvents:'none',opacity:style?.opacity??1}}>{caption}</div>)}
+     {caption&&(onSelect?<button type="button" className="reciprocalEdgeLabel boardSelectableEdgeLabel nodrag nopan" aria-label={'Выбрать поток '+fullCaption} title={fullCaption}
+       onPointerDown={event=>{
+         // Initial auto-fit can move this label between press and release.
+         // Keep the native click on the label, not on the pane that slid under it.
+         if(event.isPrimary&&event.button===0)event.currentTarget.setPointerCapture(event.pointerId)
+       }} onContextMenu={event=>{event.preventDefault();event.stopPropagation();onContextMenu?.(event)}} onClick={event=>{event.preventDefault();event.stopPropagation();onSelect()}} style={{position:'absolute',transform:labelPosition,pointerEvents:'auto',opacity:style?.opacity??1}}>{caption}</button>:<div className="reciprocalEdgeLabel" style={{position:'absolute',transform:labelPosition,pointerEvents:'none',opacity:style?.opacity??1}}>{caption}</div>)}
      {endpointEditor&&grip('source',sourceX,sourceY)}
      {endpointEditor&&grip('target',targetX,targetY)}
    </EdgeLabelRenderer>}

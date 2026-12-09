@@ -14,7 +14,7 @@ test('password form exchanges a password for a server session and persists only 
    body:JSON.stringify({access_token:'browser-ci-development-token',token_type:'bearer',expires_in:28800})})
  })
  await page.goto('/')
- await page.getByRole('button',{name:'Войти для редактирования'}).click()
+ await page.getByRole('button',{name:'Войти в рабочее пространство'}).click()
  const dialog=page.getByRole('dialog',{name:'Вход в Architecture Hub'})
  await expect(dialog.getByRole('heading',{name:'Вход по паролю'})).toBeVisible()
  const input=dialog.getByLabel('Пароль',{exact:true})
@@ -34,7 +34,7 @@ test('wrong password reports error inside dialog and does not leave a session',a
   await route.fulfill({status:401,contentType:'application/json',body:'{"detail":"Authentication required"}'})
  })
  await page.goto('/')
- await page.getByRole('button',{name:'Войти для редактирования'}).click()
+ await page.getByRole('button',{name:'Войти в рабочее пространство'}).click()
  const dialog=page.getByRole('dialog',{name:'Вход в Architecture Hub'})
  await dialog.getByLabel('Пароль',{exact:true}).fill('wrong-password')
  await dialog.getByRole('button',{name:'Войти',exact:true}).click()
@@ -45,7 +45,7 @@ test('wrong password reports error inside dialog and does not leave a session',a
 
 test('legacy service key remains possible for administrators during migration',async({page})=>{
  await page.goto('/')
- await page.getByRole('button',{name:'Войти для редактирования'}).click()
+ await page.getByRole('button',{name:'Войти в рабочее пространство'}).click()
  const dialog=page.getByRole('dialog',{name:'Вход в Architecture Hub'})
  await dialog.getByRole('button',{name:'Служебный вход по ключу'}).click()
  await expect(dialog.getByRole('heading',{name:'Служебный вход'})).toBeVisible()

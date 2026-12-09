@@ -173,7 +173,7 @@ export function useWorkspaceKeyboard(){
     if(active){const close=active.querySelector<HTMLButtonElement>('.dialogHead button,button[aria-label^="Закрыть"]');if(close&&!close.disabled){close.click();event.preventDefault()}}
    }
    if(event.key==='Tab'&&active){
-    const focusable=Array.from(active.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],[tabindex="0"]')).filter(el=>el.getClientRects().length)
+    const focusable=Array.from(active.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],[tabindex="0"]')).filter(el=>el.tabIndex>=0&&el.getClientRects().length)
     const first=focusable[0],last=focusable[focusable.length-1]
     if(!first){event.preventDefault();return}
     if(event.shiftKey&&(document.activeElement===first||!active.contains(document.activeElement))){last.focus();event.preventDefault()}

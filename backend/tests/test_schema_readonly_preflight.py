@@ -4,7 +4,10 @@ This test never reads or mutates the real Architecture Hub VPS database.
 """
 from pathlib import Path
 import importlib.util
+import re
 import sqlite3
+
+import pytest
 
 from alembic import command
 from alembic.config import Config
@@ -69,3 +72,62 @@ def test_release_preflight_requires_exact_current_alembic_revision():
     assert "revisions[0] != expected" in body
     assert "dry_run_test_migrations.py" in body
     subprocess.run(["bash","-n",str(script)],check=True,capture_output=True,text=True)
+
+@pytest.mark.parametrize(("defect", "field", "detail"), [
+    ("wrong_column", "incompatible_scenario_indexes",
+     ("flow_scenarios", "ix_flow_scenarios_process_id")),
+    ("partial_index", "incompatible_scenario_indexes",
+     ("flow_scenarios", "ix_flow_scenarios_process_id")),
+    ("missing_fk", "missing_scenario_foreign_keys",
+     ("flow_scenario_steps", "flow_id", "data_flows", "id", "NO ACTION", "NO ACTION")),
+    ("missing_cascade", "missing_scenario_foreign_keys",
+     ("flow_scenario_steps", "scenario_id", "flow_scenarios", "id", "NO ACTION", "CASCADE")),
+    ("missing_position_unique", "missing_scenario_unique_keys",
+     ("flow_scenario_steps", ("scenario_id", "position"))),
+])
+def test_head_revision_does_not_hide_incompatible_scenario_structure(tmp_path, monkeypatch, defect, field, detail):
+    checker = _checker()
+    path = tmp_path / "QA-WORK-synthetic-scenario-schema.sqlite"
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///" + str(path))
+    backend = Path(__file__).resolve().parents[1]
+    cfg = Config(str(backend / "alembic.ini"))
+    cfg.set_main_option("script_location", str(backend / "alembic"))
+    command.upgrade(cfg, "head")
+    baseline, code = checker.check(path)
+    assert code == 0, baseline
+
+    with sqlite3.connect(path) as db:
+        if defect in {"wrong_column", "partial_index"}:
+            db.execute("DROP INDEX ix_flow_scenarios_process_id")
+            definition = (
+                "flow_scenarios(revision)" if defect == "wrong_column"
+                else "flow_scenarios(process_id) WHERE process_id IS NOT NULL"
+            )
+            db.execute("CREATE INDEX ix_flow_scenarios_process_id ON " + definition)
+        else:
+            table = db.execute(
+                "SELECT sql FROM sqlite_master WHERE name='flow_scenario_steps'"
+            ).fetchone()[0]
+            fragment = {
+                "missing_fk": r",\s+FOREIGN KEY\(flow_id\) REFERENCES data_flows \(id\)",
+                "missing_cascade": " ON DELETE CASCADE",
+                "missing_position_unique": r",\s+CONSTRAINT uq_flow_scenario_step_position UNIQUE \(scenario_id, position\)",
+            }[defect]
+            incompatible, replacements = re.subn(fragment, "", table)
+            assert replacements == 1
+            db.execute("DROP TABLE flow_scenario_steps")
+            db.execute(incompatible)
+            for col in ("scenario_id", "flow_id"):
+                db.execute(
+                    f"CREATE INDEX ix_flow_scenario_steps_{col} ON flow_scenario_steps({col})"
+                )
+
+    before = path.read_bytes()
+    report, code = checker.check(path)
+    assert path.read_bytes() == before
+    assert report["actual_revision"] == checker.EXPECTED_REVISION
+    assert report["sqlite_integrity"] == "ok"
+    assert report["broken_foreign_key_count"] == 0
+    assert not report["missing_indexes"]
+    assert report["status"] == "BLOCKED" and code == 2
+    assert report[field] == [detail]

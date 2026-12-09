@@ -47,10 +47,66 @@ REQUIRED_INDEXES = {
     ("business_process_steps", "ix_business_process_steps_system_id"),
     ("business_process_steps", "ix_business_process_steps_component_id"),
     ("business_process_steps", "ix_business_process_steps_flow_id"),
-    ("flow_scenarios", "ix_flow_scenarios_process_id"),
-    ("flow_scenario_steps", "ix_flow_scenario_steps_scenario_id"),
-    ("flow_scenario_steps", "ix_flow_scenario_steps_flow_id"),
 }
+
+
+# The migration and ORM define these structures for ordered flow scenarios.
+# Keep diagnostics about declared constraints separate from row violations.
+SCENARIO_INDEXES = {
+    "flow_scenarios": {"ix_flow_scenarios_process_id": ("process_id",)},
+    "flow_scenario_steps": {
+        "ix_flow_scenario_steps_scenario_id": ("scenario_id",),
+        "ix_flow_scenario_steps_flow_id": ("flow_id",),
+    },
+}
+REQUIRED_INDEXES.update((table, index) for table, indexes in SCENARIO_INDEXES.items() for index in indexes)
+SCENARIO_UNIQUES = {
+    "flow_scenarios": (("name",),),
+    "flow_scenario_steps": (("scenario_id", "position"),),
+}
+SCENARIO_REFERENCES = {
+    "flow_scenarios": {("process_id", "business_processes", "id", "NO ACTION", "NO ACTION")},
+    "flow_scenario_steps": {
+        ("scenario_id", "flow_scenarios", "id", "NO ACTION", "CASCADE"),
+        ("flow_id", "data_flows", "id", "NO ACTION", "NO ACTION"),
+    },
+}
+
+
+def check_scenario_structure(db: sqlite3.Connection, tables: set[str]) -> dict[str, list]:
+    problems: dict[str, list] = {
+        "incompatible_scenario_indexes": [],
+        "missing_scenario_unique_keys": [],
+        "missing_scenario_foreign_keys": [],
+    }
+    for table in sorted(SCENARIO_INDEXES.keys() & tables):
+        indexes = {
+            name: (unique, partial, tuple(
+                column for (column,) in db.execute(
+                    'SELECT name FROM pragma_index_info(?) ORDER BY seqno', (name,)
+                )
+            ))
+            for name, unique, partial in db.execute(
+                'SELECT name, "unique", partial FROM pragma_index_list(?)', (table,)
+            )
+        }
+        for name, columns in SCENARIO_INDEXES[table].items():
+            if name in indexes and indexes[name] != (0, 0, columns):
+                problems["incompatible_scenario_indexes"].append((table, name))
+        unique_keys = {cols for unique, partial, cols in indexes.values() if unique and not partial}
+        for columns in SCENARIO_UNIQUES[table]:
+            if columns not in unique_keys:
+                problems["missing_scenario_unique_keys"].append((table, columns))
+        declarations: dict[int, list[tuple]] = {}
+        for key, target, source, target_col, on_update, on_delete in db.execute(
+            'SELECT id, "table", "from", "to", on_update, on_delete FROM pragma_foreign_key_list(?)',
+            (table,),
+        ):
+            declarations.setdefault(key, []).append((source, target, target_col, on_update, on_delete))
+        actual = {rows[0] for rows in declarations.values() if len(rows) == 1}
+        for reference in sorted(SCENARIO_REFERENCES[table] - actual):
+            problems["missing_scenario_foreign_keys"].append((table, *reference))
+    return problems
 
 
 def check(path: Path) -> tuple[dict, int]:
@@ -92,7 +148,8 @@ def check(path: Path) -> tuple[dict, int]:
                     "SELECT version_num FROM alembic_version"
                 )]
                 revision = versions[0] if len(versions) == 1 else "ambiguous"
-            # Foreign-key structure is inspected without changing enforcement.
+            scenario_problems = check_scenario_structure(db, names)
+            # Count violations of declared relationships without changing enforcement.
             broken_references = len(db.execute("PRAGMA foreign_key_check").fetchall())
     except (sqlite3.Error, OSError) as exc:
         return {
@@ -106,6 +163,7 @@ def check(path: Path) -> tuple[dict, int]:
         and not missing_tables
         and not missing_columns
         and not missing_indexes
+        and not any(scenario_problems.values())
         and broken_references == 0
     )
     report = {
@@ -117,8 +175,9 @@ def check(path: Path) -> tuple[dict, int]:
         "missing_columns": missing_columns,
         "missing_indexes": missing_indexes,
         "broken_foreign_key_count": broken_references,
+        **scenario_problems,
     }
-    if revision != EXPECTED_REVISION:
+    if not passed:
         report["next_action"] = (
             "Verify a consistent SQLite backup and test Alembic migration on "
             "an isolated copy. Do not stamp or upgrade the live database."

@@ -640,6 +640,7 @@ function App() {
   const [zoneMode,setZoneMode] = useState(false)
   const [infra, setInfra] = useState<Infra[]>([])
   const [flows, setFlows] = useState<Flow[]>([])
+  const [flowCollectionLoaded,setFlowCollectionLoaded]=useState(false)
   const [layer, setLayer] = useState<Section>(()=>parseWorkspaceRoute(window.location).layer)
   const activeWorkspaceFilters=workspaceFiltersBySection[layer]??{query:'',kind:'all',verification:'all'}
   const {query:workspaceQuery,kind:workspaceKind,verification:workspaceVerified}=activeWorkspaceFilters
@@ -799,13 +800,14 @@ function App() {
   const [dirty, setDirty] = useState(false)
 
   const refresh = useCallback(async () => {
+    setFlowCollectionLoaded(false)
     const [o, r, d] = await Promise.all([
       permittedCollection<Obj>('/api/objects'),
       permittedCollection<Rel>('/api/relations'),
       permittedCollection<Diagram>('/api/diagrams'),
     ])
     setObjects(o); setRelations(r); setDiagrams(d)
-    const [i,f] = await Promise.all([permittedCollection<Infra>('/api/infra'),permittedCollection<Flow>('/api/flows')]); setInfra(i);setFlows(f); const [net,interfaces]=await Promise.all([permittedCollection<Segment>('/api/networks'),permittedCollection<Nic>('/api/network-interfaces')]);setSegments(net);setNics(interfaces);const [cat,proc,links]=await Promise.all([permittedCollection<Category>('/api/business/categories'),permittedCollection<BusinessProcess>('/api/business/processes'),permittedCollection<BusinessLink>('/api/business/system-links')]);setCategories(cat);setProcesses(proc);setBusinessLinks(links)
+    const [i,f] = await Promise.all([permittedCollection<Infra>('/api/infra'),permittedCollection<Flow>('/api/flows')]); setInfra(i);setFlows(f);setFlowCollectionLoaded(true); const [net,interfaces]=await Promise.all([permittedCollection<Segment>('/api/networks'),permittedCollection<Nic>('/api/network-interfaces')]);setSegments(net);setNics(interfaces);const [cat,proc,links]=await Promise.all([permittedCollection<Category>('/api/business/categories'),permittedCollection<BusinessProcess>('/api/business/processes'),permittedCollection<BusinessLink>('/api/business/system-links')]);setCategories(cat);setProcesses(proc);setBusinessLinks(links)
     if (d.length && !diagramId) {
       let preferred=''
       try{preferred=sessionStorage.getItem('architecture-hub:logical-diagram')||''}catch{/* Use the first available diagram. */}
@@ -1281,6 +1283,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   const visibleFlows=flows.filter(f=>!scopedFlowRegistry||(allowedComponents.has(f.source_id)&&allowedComponents.has(f.target_id))).filter(filterFlow).filter(f=>!flowComponentFocus||visibleFlowIds.has(f.id))
   // Only an actually visible flow may restrict graph nodes. A stale selectedFlow must never blank the canvas.
   const activeSelectedFlow=visibleFlows.find(f=>f.id===selectedFlow)
+  const selectedFlowHiddenByScope=Boolean(selectedFlow&&flows.some(f=>f.id===selectedFlow)&&!activeSelectedFlow)
   const renderedFlows=flowFocusOnly&&activeSelectedFlow?[activeSelectedFlow]:visibleFlows
   const renderedFlowComponentIds=new Set(renderedFlows.flatMap(f=>[f.source_id,f.target_id]))
   const nodeFocusId=renderedFlowComponentIds.has(highlightedFlowComponent)?highlightedFlowComponent:
@@ -1817,7 +1820,11 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
             <span>{infra.find(i=>i.id===activeSelectedFlow.source_id)?.name||'Источник не найден'} → {infra.find(i=>i.id===activeSelectedFlow.target_id)?.name||'Получатель не найден'}</span>
             <button type="button" onClick={()=>{setSelectedFlow('');setFlowFocusOnly(false);setExpandedFlowPair('')}}>Показать все потоки</button>
           </div>}
-          {flowView==='diagram'&&!flowEditMode&&selectedFlow&&flows.length>0&&!activeSelectedFlow&&<div role="status" className="flowContextToolbar">Выбранный поток не найден в текущем списке или скрыт фильтрами. <button type="button" onClick={()=>{setSelectedFlow('');setFlowFocusOnly(false);setWorkspaceQuery('');setWorkspaceVerified('all');setViewSystem('')}}>Сбросить фильтры</button></div>}
+          {flowView==='diagram'&&!flowEditMode&&selectedFlow&&flowCollectionLoaded&&!activeSelectedFlow&&<div role="status" aria-label="Технический поток недоступен" className="flowContextToolbar">
+            {selectedFlowHiddenByScope?'Выбранный поток скрыт фильтрами.':'Поток по ссылке недоступен. Возможно, он удалён или не входит в ваши права доступа.'}
+            {selectedFlowHiddenByScope?<button type="button" onClick={()=>{setSelectedFlow('');setFlowFocusOnly(false);setWorkspaceQuery('');setWorkspaceVerified('all');setViewSystem('')}}>Сбросить фильтры</button>:
+              <button type="button" onClick={()=>{setSelectedFlow('');setFlowFocusOnly(false);setExpandedFlowPair('')}}>Показать все потоки</button>}
+          </div>}
           {flowView==='diagram'&&!flowEditMode&&<div className="miniArchitecture" data-active-graph="flows" role="region" aria-label="Схема потоков">
             {effectiveFlowOverview?
               <ReactFlow

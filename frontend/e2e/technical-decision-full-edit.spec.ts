@@ -251,19 +251,32 @@ for(const target of ['vm','flow'] as const)test('QA-WORK: context plan for '+tar
   await node(vm.id).click()
   const form=page.getByRole('region',{name:'Паспорт выбранной ВМ'})
   await form.getByRole('textbox',{name:'Имя проектируемой ВМ'}).fill('QA-WORK-UnsavedVM')
-  const openMenu=async()=>{
-    if(target==='vm'){await node(liveId).click({button:'right'});return}
-    const edge=page.locator(`.decisionCanvas .react-flow__edge[data-id="${baselineFlow}"] .react-flow__edge-path`)
-    await expect(edge).toBeAttached()
-    const point=await edge.evaluate((element:SVGPathElement)=>{
-      const p=element.getPointAtLength(element.getTotalLength()/2)
-      const v=p.matrixTransform(element.getScreenCTM()!)
-      return {x:v.x,y:v.y}
-    })
-    await page.mouse.click(point.x,point.y,{button:'right'})
-  }
   const menu=page.getByRole('menu',{name:'Действия с объектом'})
   const plan=menu.getByRole('menuitem',{name:target==='vm'?'Запланировать изменение ВМ':'Запланировать изменение потока'})
+  const openMenu=async()=>{
+    if(target==='vm'){await node(liveId).click({button:'right'});return}
+    const group=page.locator(`.decisionCanvas .react-flow__edge[data-id="${baselineFlow}"]`)
+    const edge=group.locator('.react-flow__edge-path')
+    // The canvas refits asynchronously after its nodes are measured. Resolve
+    // a real pointer target on the exact edge again if it moves before click.
+    await expect(async()=>{
+      if(await plan.isVisible())return
+      const point=await edge.evaluate((element:SVGPathElement)=>{
+        const matrix=element.getScreenCTM()
+        const length=element.getTotalLength()
+        const parent=element.closest('.react-flow__edge')
+        if(!matrix||!parent||!length)return null
+        for(const fraction of [0.5,0.4,0.6,0.3,0.7]){
+          const {x,y}=element.getPointAtLength(length*fraction).matrixTransform(matrix)
+          if(document.elementFromPoint(x,y)?.closest('.react-flow__edge')===parent)return {x,y}
+        }
+        return null
+      },undefined,{timeout:750})
+      expect(point,'A reachable point on the exact live flow').not.toBeNull()
+      await page.mouse.click(point!.x,point!.y,{button:'right'})
+      await expect(plan).toBeVisible({timeout:350})
+    }).toPass({timeout:7000})
+  }
   await openMenu()
   await decideDiscard(page,()=>plan.click(),false)
   await expect(form).toBeVisible()

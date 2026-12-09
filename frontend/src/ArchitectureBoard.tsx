@@ -176,6 +176,14 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
  const [history,setHistory]=useState<HistoryEntry[]>([])
  const [showHistory,setShowHistory]=useState(false)
  const [showAllHistory,setShowAllHistory]=useState(false)
+ const [historyPending,setHistoryPending]=useState(false)
+ const [historyError,setHistoryError]=useState(false)
+ const historyRequest=useRef(0)
+ const historyDialogRef=useRef<HTMLDialogElement>(null)
+ useEffect(()=>{
+   const dialog=historyDialogRef.current
+   if(showHistory&&dialog&&!dialog.open)dialog.showModal()
+ },[showHistory])
  const [name,setName]=useState('')
  const [kind,setKind]=useState<'zone'|'vlan'|'vrf'>('zone')
  const [from,setFrom]=useState('')
@@ -1146,13 +1154,31 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
    setLayoutDirty(false)
    setLayoutMessage('Черновик изменений отменён. Несохранённые ВМ и сети удалены со схемы.')
  }
- const openHistory=async(allSystems=showAllHistory)=>{
-   setError('')
+ const loadHistory=async(allSystems:boolean)=>{
+   const currentRequest=++historyRequest.current
+   setShowAllHistory(allSystems)
+   setHistory([])
+   setHistoryPending(true)
+   setHistoryError(false)
    try{
      const query='/api/board/audit?limit=30'+(allSystems?'':'&system_id='+encodeURIComponent(systemId))
-     setHistory(await request<HistoryEntry[]>(query))
-     setShowHistory(true)
-   }catch(e){setError(String(e))}
+     const entries=await request<HistoryEntry[]>(query)
+     if(currentRequest===historyRequest.current)setHistory(entries)
+   }catch{
+     if(currentRequest===historyRequest.current)setHistoryError(true)
+   }finally{
+     if(currentRequest===historyRequest.current)setHistoryPending(false)
+   }
+ }
+ const openHistory=()=>{
+   setShowHistory(true)
+   void loadHistory(false)
+ }
+ const closeHistory=()=>{
+   // An earlier tab's response must not replace the active list or reopen the dialog.
+   historyRequest.current++
+   historyDialogRef.current?.close()
+   setShowHistory(false);setTool('move');setReviewOpen(changes.length>0)
  }
  const submitPreview=async()=>{
    if(demoMode)return
@@ -1198,7 +1224,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
      setChanges([]);setSelectedDraftFlowId('');setSelectedExistingFlowId('');setSelectedEdgeFlowIds([]);setPreview(null);setReason('');setDrawing(null);setReviewOpen(false)
      if(warning)setError('Запись в реестр выполнена, но есть замечания.'+warning)
      else {setError('');setLayoutMessage('Изменения сохранены в реестре и журнале. Черновик закрыт.')}
-     if(showHistory)void openHistory()
+     if(showHistory)void loadHistory(showAllHistory)
    }catch(e){setPreview(null);setError('Сохранение отклонено: '+String(e)+'. Обновите предварительный просмотр.')}
    finally{setBusy(false)}
  }
@@ -1438,7 +1464,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
      <button type="button" title="Повторить действие (Ctrl+Shift+Z / Ctrl+Y)" aria-label="Повторить действие" disabled={!redoStack.length||busy||layoutBusy||Boolean(pendingGrouping)||Boolean(preview)||showHistory||deleteBusy} onClick={redo}><Redo2 size={19} aria-hidden="true"/><span className="boardToolCaption" aria-hidden="true">Вперёд</span></button>
      <button type="button" title="Вписать всю схему в экран" aria-label="Показать всё" disabled={!layoutReady||!graphNodes.length} onClick={()=>void fitView({padding:0.25,duration:250,maxZoom:nodes.length<=2?0.75:0.9})}><Maximize2 size={19} aria-hidden="true"/><span className="boardToolCaption" aria-hidden="true">Вписать</span></button>
      <button type="button" title={changes.length?'Сохранить новые ВМ, VRF/VLAN и связи через проверку черновика':layoutDirty?'Сохранить расположение блоков':'Расположение сохранено'} aria-label={changes.length?'Сохранить изменения схемы':'Сохранить расположение'} disabled={(!layoutDirty&&!changes.length)||layoutBusy||busy} onClick={()=>void saveLayout()}><Save size={19} aria-hidden="true"/><span className="boardToolCaption" aria-hidden="true">{changes.length?'Сохранить всё':'Сохранить'}</span>{(layoutDirty||changes.length>0)&&<span className="boardUnsavedDot" aria-hidden="true"/>}</button>
-     <button type="button" title="История изменений" aria-label="История изменений" onClick={()=>void openHistory()}><History size={19} aria-hidden="true"/><span className="boardToolCaption" aria-hidden="true">История</span></button>
+     <button type="button" title="История изменений" aria-label="История изменений" onClick={openHistory}><History size={19} aria-hidden="true"/><span className="boardToolCaption" aria-hidden="true">История</span></button>
      <button type="button" className="boardChangeCount" title="Проверить и сохранить изменения в реестре" aria-label={'Черновик: '+changes.length+' изменений'} disabled={!changes.length} onClick={()=>{setReviewOpen(true);setTool('move');setInspectedId(null)}}>
        <ClipboardCheck size={18} aria-hidden="true"/><span className="boardToolCaption" aria-hidden="true">Черновик ({changes.length})</span><span className="boardCountLabel"> изменений</span>
      </button>
@@ -1582,7 +1608,10 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
      onContinue={()=>setPendingFlowExit(null)}
      onDiscard={()=>{flowDraftRef.current?.discard();setPendingFlowExit(null);pendingFlowExit()}}
      onSave={()=>{setPendingFlowExit(null);if(flowDraftRef.current?.stage())pendingFlowExit()}}/>}
-   {showHistory&&<div className="boardConfirm" role="dialog" aria-modal="true" aria-label="Журнал изменений архитектуры"><div className="boardConfirmInner"><h3>Журнал изменений схемы</h3><div className="boardHistoryScope" role="group" aria-label="Область истории"><button type="button" aria-pressed={!showAllHistory} onClick={()=>{setShowAllHistory(false);void openHistory(false)}}>Текущая ИС</button><button type="button" aria-pressed={showAllHistory} onClick={()=>{setShowAllHistory(true);void openHistory(true)}}>Весь журнал</button></div><ol>{history.map(entry=>{
+   {showHistory&&<dialog ref={historyDialogRef} className="boardConfirm boardHistoryDialog" aria-label="Журнал изменений архитектуры" onCancel={event=>{event.preventDefault();closeHistory()}}><div className="boardConfirmInner"><h3>Журнал изменений схемы</h3><div className="boardHistoryScope" role="group" aria-label="Область истории"><button type="button" aria-pressed={!showAllHistory} onClick={()=>void loadHistory(false)}>Текущая ИС</button><button type="button" aria-pressed={showAllHistory} onClick={()=>void loadHistory(true)}>Весь журнал</button></div>
+   {historyPending&&<p role="status">Загружаем журнал…</p>}
+   {historyError&&<div><p role="alert">Не удалось загрузить журнал.</p><button type="button" onClick={()=>void loadHistory(showAllHistory)}>Повторить</button></div>}
+   <ol>{history.map(entry=>{
     const confirmation=confirmationSummary(entry.changes)
     return <li key={entry.id}>
       <strong>{new Date(entry.timestamp).toLocaleString('ru-RU')}</strong> – {entry.reason}
@@ -1591,7 +1620,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
         : <> · {entry.changes.length} операций</>}
       <details><summary>Посмотреть состав</summary><pre>{JSON.stringify(entry.changes,null,2)}</pre></details>
     </li>
-   })}</ol>{!history.length&&<p>{showAllHistory?'Записей пока нет.':'По этой ИС изменений пока нет.'}</p>}<button type="button" onClick={()=>{setShowHistory(false);setTool('move');setReviewOpen(changes.length>0)}}>Вернуться к редактированию</button></div></div>}
+   })}</ol>{!historyPending&&!historyError&&!history.length&&<p>{showAllHistory?'Записей пока нет.':'По этой ИС изменений пока нет.'}</p>}<button type="button" onClick={closeHistory}>Вернуться к редактированию</button></div></dialog>}
    {preview&&<div className="boardConfirm" role="dialog" aria-modal="true" aria-label="Подтверждение изменений архитектуры"><div className="boardConfirmInner"><h3>Подтверждение изменений</h3><p>Причина: {reason}. Будет сохранено {preview.count} операций. Для существующих интерфейсов сверяется прежняя сеть.</p><ol>{preview.changes.map((change,i)=>{
       const original=changes.find(item=>item.id===change.id)
       const objectName=original?.name||allVMs.find(vm=>vm.id===change.id)?.name||flows.find(flow=>flow.id===change.id)?.name||networks.find(net=>net.id===change.id)?.name||'Объект '+change.id.slice(0,8)

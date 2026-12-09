@@ -1,6 +1,33 @@
 # Architecture Hub
 
-**Архитектурная методология и развитие продукта**
+Внутренний реестр ИТ-архитектуры: информационные системы и их компоненты, сети, потоки данных, бизнес-процессы и технические решения. Интерфейс построен на React/Vite и React Flow, API — на FastAPI. Локальный запуск ниже использует SQLite.
+
+## Начать работу
+
+- **Попробовать без входа:** на [тестовом стенде](https://test.web-tie.ru/) доступен демо-маршрут на вымышленных данных. Откройте паспорт системы, поток или бизнес-процесс с главной карты. В гостевом демо изменения в рабочий реестр не записываются.
+- **Войти в рабочее пространство:** используйте выданную учётную запись. Доступ к разделам и действиям зависит от роли. См. [описание ролей](docs/user-accounts.md) и [настройки входа](docs/password-login.md).
+- **Запустить локально на Windows:** откройте PowerShell в корне репозитория. В CI используются Python 3.12 и Node.js 22. Установите зависимости один раз или после изменений файлов зависимостей:
+
+```powershell
+py -3.12 -m venv backend\.venv
+.\backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+Push-Location frontend
+npm ci
+Pop-Location
+powershell -ExecutionPolicy Bypass -File .\start.ps1
+```
+
+Интерфейс: [127.0.0.1:5174](http://127.0.0.1:5174/). Проверка API: [127.0.0.1:8001/api/health](http://127.0.0.1:8001/api/health). Скрипт сохраняет существующую локальную SQLite перед запуском. Логи и локальные копии находятся в `.runtime`. Для остановки API и интерфейса: `powershell -ExecutionPolicy Bypass -File .\stop.ps1`.
+
+[Wiki.js](docs/wikijs.md) для демо и основного приложения не обязателен. Для интеграции потребуется настроенный Docker Desktop, его локальное хранилище и `.env` с `WIKI_DB_PASSWORD`; не меняйте пароль существующей БД. Фактическая настройка интеграции описана отдельно. Этот запуск предназначен для разработки на своём компьютере, не для публичного размещения.
+
+## Миграции и проверка выпуска
+
+Alembic используется для миграций. Сначала проверьте состояние схемы и испытайте обновление на копии по [инструкции](docs/database-migrations.md). Успешный деплой сам по себе не подтверждает применённую ревизию схемы. Проверьте также [порядок резервного копирования](docs/local-backups.md).
+
+Изменение проходит проверку в CI, затем выкладку на тестовый стенд и публичный Live QA. Последний сверяет опубликованную версию фронтенда и проверяет публичные сценарии. Вход и права ролей дополнительно проверяются на синтетических учётных записях в изолированной среде. Это **не** подтверждает доступ под рабочими учётными записями или успешное восстановление базы тестового сервера. Статус конкретных проверок и оставшиеся шаги указаны в журнале.
+
+## План и документация
 
 - [Целевой продукт и правила моделирования](docs/product/ARCHITECTURE_VISION.md)
 - [Метамодель, типы сущностей и допустимые связи](docs/product/METAMODEL_V1.md)
@@ -10,77 +37,9 @@
 - [Планируемые изменения действующей архитектуры: before/after и согласование](docs/product/DECISION_EXISTING_CHANGES.md)
 - [Сценарии обмена данными и связь с бизнес-процессами](docs/product/FLOW_SCENARIOS.md)
 - [Паспорта бизнес-процессов: шаги, ИС, потоки и матрицы](docs/product/BUSINESS_PROCESS_PASSPORTS.md)
+- [Результаты аудита интерфейса и список доработок](docs/product/INTERFACE_AUDIT_BACKLOG.md)
 - [Сквозные QA-сценарии](docs/product/ACCEPTANCE_SCENARIOS.md)
 - [Безопасная проверка SQLite / Alembic на копии перед миграцией](docs/database-migrations.md)
 - [Многослойная карта и редактор областей](docs/architecture-layer-overlays.md)
 
-Эти материалы задают **целевой архитектурный контракт**, не означают, что перечисленные функции уже доступны. Фактическое состояние определяют код, CI и тестовый стенд. Старые секции README ниже сохранены как исторические инструкции MVP; сведения об отсутствии авторизации/миграций там устарели.
-
----
-
-## Единый запуск на Windows
-
-После первоначальной установки Python/Node и настройки Wiki.js выполните **одну команду** из корня проекта:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\start.ps1
-```
-
-Скрипт проверяет и запускает API с **той же локальной SQLite-базой**, Vite и Wiki.js через существующий Docker Compose. Повторный запуск не должен создавать дубликаты сервисов. Ссылки: интерфейс http://127.0.0.1:5174, API http://127.0.0.1:8001/api/health, Wiki.js http://127.0.0.1:3000.
-
-Условия: Docker Desktop должен работать; корневой файл `.env` должен хранить **исходный** `WIKI_DB_PASSWORD` от уже созданной базы Wiki.js. **Не заменяйте пароль случайным**: Wiki.js перестанет входить в существующий PostgreSQL. Нужны `backend\.venv\Scripts\python.exe` с установленными зависимостями и `frontend\node_modules`. API-токен Wiki.js передаётся через `WIKI_API_TOKEN` окружения, как и раньше; скрипт токены не записывает и не выводит.
-
-Логи frontend/backend хранятся в `.runtime\`. Остановить запущенные скриптом frontend/backend: `powershell -ExecutionPolicy Bypass -File .\stop.ps1`. Wiki.js при этом намеренно не останавливается. Это режим локальной разработки, **не безопасная публичная публикация**; настройки авторизации backend по-прежнему требуют внимания.
-
-# Architecture Hub
-
-MVP реестра корпоративной ИТ-архитектуры и интерактивных схем.
-
-## Локальный запуск на Windows **без Docker**
-
-Требуется Python 3.12+ и Node.js 22+.
-
-### Терминал 1 – API
-
-```powershell
-cd "$env:USERPROFILE\Architecture-Hub\backend"
-py -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-```
-
-### Терминал 2 – React
-
-```powershell
-cd "$env:USERPROFILE\Architecture-Hub\frontend"
-npm install
-npm run dev
-```
-
-Открой http://localhost:5173 (интерфейс) и http://127.0.0.1:8000/docs (API).
-
-При локальном запуске используется SQLite в `backend/architecture_hub.db`. Файл **не загружается в Git**. Сохраняй резервные копии перед обновлениями схемы БД.
-
-## Запуск в Docker (с PostgreSQL)
-
-```powershell
-docker compose up --build
-```
-
-Здесь используется PostgreSQL. Docker запускается только при работающем Docker Engine.
-
-## Текущее состояние MVP
-
-- CRUD объектов (создание, просмотр, изменение и удаление через API)
-- Добавление направленных связей через UI, просмотр и удаление через API
-- Интерактивная карта React Flow, перетаскивание объектов
-- Создание схем и сохранение координат в базе данных
-
-**Ограничения:** пока нет входа, ролей, миграций Alembic и настоящей метамодели. Карта показывает все зарегистрированные объекты на каждой схеме. Не вводи конфиденциальные данные и не публикуй приложение в интернете. Это локальный прототип.
-
-
-## Architecture Hub 0.2 (experimental)
-
-The new infrastructure layer models nested services, VM, APIs and directed data flows separately from logical systems. Click a system and use the right-hand forms to add components and flows, or load the synthetic infrastructure sample via **+ Демо инфраструктуры** after **Загрузить демо**. The new tables are additive; existing objects/diagrams remain.
-
-**Caution:** network locations and transport controls in sample entries are fictional. No login or RBAC exists; use only on localhost with non-sensitive data. Back up `backend/architecture_hub.db` before pulling or starting this update. Current implementation is an intermediate model (network notes in JSON), not yet a normalized inventory of VRF/VLAN/DMZ/interfaces or a routing verification engine.
+Целевое описание и план не означают, что всё уже принято. Для фактического статуса используйте журнал выполнения. [Архив раннего MVP](docs/archive/README_MVP.md) сохранён отдельно и не является действующей инструкцией.

@@ -444,24 +444,26 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
   </div>}
   {mode!=='flows'&&areaFilters}
  </>
- const selectableMatches=query?filteredSystems.filter(system=>canSelectSystem(system.id)):[]
+ const searchMatches=query?filteredSystems.filter(system=>!compactAreas||canSelectSystem(system.id)):[]
  const searchResults=query&&<div className="homeMapSearchMatches" role="region" aria-label="Результаты поиска по архитектуре">
     <div className="homeMapSearchHeader">
-      <strong role="status">{selectableMatches.length?'Найденные ИС: '+selectableMatches.length:'В текущем представлении совпадений нет.'}</strong>
+      <strong role="status">{searchMatches.length?'Найденные ИС: '+searchMatches.length:'В текущем представлении совпадений нет.'}</strong>
       <button type="button" onClick={()=>{setQuery('');mapSearchRef.current?.focus()}}>Очистить поиск</button>
     </div>
-    {selectableMatches.slice(0,12).map(system=>{
+    {searchMatches.slice(0,12).map(system=>{
       const matches=matchesBySystem.get(system.id)||[]
+      const available=canSelectSystem(system.id)
       return <div key={system.id} className="homeMapSearchMatch">
         <div className="homeMapSearchIdentity">
           <strong>{system.name}</strong>
+          {!available&&<small>Вне выбранных бизнес-областей</small>}
           {matches.slice(0,3).map(component=><small key={component.id}>Совпадение: {component.kind==='vm'?'ВМ':'компонент'} {component.name}</small>)}
           {matches.length>3&&<small>Ещё совпадений в этой ИС: {matches.length-3}</small>}
         </div>
-        <button type="button" onClick={()=>selectSystem(system.id)} aria-label={`Открыть паспорт ИС из поиска: ${system.name}`}>Открыть паспорт ИС</button>
+        <button type="button" disabled={!available} onClick={()=>selectSystem(system.id)} aria-label={`Открыть паспорт ИС из поиска: ${system.name}`}>Открыть паспорт ИС</button>
       </div>
     })}
-    {selectableMatches.length>12&&<small>Показаны первые 12 систем. Уточните запрос.</small>}
+    {searchMatches.length>12&&<small>Показаны первые 12 систем. Уточните запрос.</small>}
   </div>
  return <section className="homeMap" aria-label="Главная карта архитектуры">
   {!sequence&&<div className="relationToolbar" role="group" aria-label="Инструменты потоков и связей">{toolbarControls}</div>}

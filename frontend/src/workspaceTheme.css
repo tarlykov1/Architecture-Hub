@@ -525,3 +525,19 @@ body :is(.editorBackdrop,.architectureDrawerBackdrop,.topologyNicBackdrop,.board
   .shell .systemRegisterControls {padding:3px 8px;gap:2px}
 
 }
+
+/* Flow maps keep business filters with the other filters, not above the canvas. */
+.shell .relationToolbar .flowMapAreaFilters {
+  display:flex; flex-wrap:wrap; align-items:center; gap:6px; flex:1 1 100%; min-width:0;
+}
+@media(max-width:700px){
+  .shell .relationToolbar .homeLayerToolbar>.businessAreaFilter {
+    min-width:0; flex-wrap:nowrap; overflow-x:auto; scrollbar-width:thin; padding:2px;
+  }
+  .shell .relationToolbar .homeLayerToolbar>.businessAreaFilter>* {
+    flex:none; white-space:nowrap;
+  }
+  .shell .relationToolbar .homeLayerToolbar>.businessAreaFilter>button {
+    max-width:100%; white-space:normal;
+  }
+}

@@ -23,4 +23,13 @@ test('mobile workspaces show the first record or canvas before scrolling',async(
     expect(box!.y,path).toBeLessThan(340)
     expect(await page.evaluate(()=>document.documentElement.scrollWidth),path).toBeLessThanOrEqual(391)
   }
+  await page.goto('/flows?map=flows')
+  const area=page.getByRole('button',{name:'Демо: работа с персоналом',exact:true})
+  await expect(area).toBeHidden()
+  await page.getByText('Фильтры и слои',{exact:true}).click()
+  await area.click()
+  await expect(area).toHaveAttribute('aria-pressed','true')
+  await page.getByText('Фильтры и слои · 1',{exact:true}).click()
+  await expect(area).toBeHidden()
+  await expect(page.locator('.homeMapGraph')).toBeInViewport()
 })

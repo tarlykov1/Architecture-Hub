@@ -18,6 +18,7 @@ type Props={initialTab?:DataTab;request:Request;flows:Flow[];systems:ObjectItem[
 
 const emptyBinding:BindingDraft={attribute:'',system:'',process:'',purpose:'',status:'draft'}
 const emptyAttribute={code:'',name:'',description:'',data_type:'string',sensitivity:'unclassified'}
+const attributeFields=['code','name','description','data_type','sensitivity'] as const
 const sensitivityNames:Record<string,string>={unclassified:'Не классифицировано',internal:'Внутренние',personal:'Персональные',restricted:'Ограниченный доступ'}
 const statuses:Record<string,string>={draft:'Черновик',assumed:'Предполагается',verified:'Подтверждено'}
 
@@ -33,6 +34,7 @@ export default function FlowDataCatalog({request,flows,systems,components,proces
   const [notice,setNotice]=useState('')
   const [query,setQuery]=useState('')
   const [attrDraft,setAttrDraft]=useState(emptyAttribute)
+  const [attrBaseline,setAttrBaseline]=useState(emptyAttribute)
   const [editId,setEditId]=useState('')
   const [attrFormOpen,setAttrFormOpen]=useState(false)
   const [bindingDrafts,setBindingDrafts]=useState<Record<string,BindingDraft>>({})
@@ -49,6 +51,7 @@ export default function FlowDataCatalog({request,flows,systems,components,proces
   const currentResult=mapQuery&&mapResult?.query===mapQuery?mapResult:null
   const map=currentResult?.state==='ready'?currentResult.data:null
   const binding=bindingDrafts[flowId]??emptyBinding
+  const attrDirty=attrFormOpen&&attributeFields.some(field=>attrDraft[field]!==attrBaseline[field])
 
   const reload=useCallback(async()=>{
     setLoading(true)
@@ -94,16 +97,32 @@ export default function FlowDataCatalog({request,flows,systems,components,proces
     setBindingDrafts(previous=>({...previous,[flowId]:{...(previous[flowId]??emptyBinding),...patch}}))
   }
   function invalidateMap(){setMapReload(value=>value+1)}
+  function canDiscardAttribute(){
+    return !busy&&(!attrDirty||window.confirm('Отменить несохранённые изменения атрибута?'))
+  }
+  function resetAttributeForm(){
+    setAttrFormOpen(false);setEditId('');setAttrDraft(emptyAttribute);setAttrBaseline(emptyAttribute)
+  }
+  function cancelAttribute(){
+    if(!canDiscardAttribute())return
+    resetAttributeForm();setError('')
+  }
   function editAttribute(a?:Attribute){
-    if(a){setEditId(a.id);setAttrDraft({code:a.code,name:a.name,description:a.description,data_type:a.data_type,sensitivity:a.sensitivity})}
-    else{setEditId('');setAttrDraft(emptyAttribute)}
+    const id=a?.id??''
+    if(busy)return
+    if(attrFormOpen&&editId===id){setTab('catalog');return}
+    if(!canDiscardAttribute())return
+    const values=a?{code:a.code,name:a.name,description:a.description,data_type:a.data_type,sensitivity:a.sensitivity}:emptyAttribute
+    setEditId(id);setAttrBaseline(values);setAttrDraft(values)
     setAttrFormOpen(true);setTab('catalog');setError('')
   }
   async function saveAttribute(e:React.FormEvent){
-    e.preventDefault();setBusy(true);setError('')
+    e.preventDefault()
+    if(busy)return
+    setBusy(true);setError('')
     try{
       await request('/api/data-attributes'+(editId?'/'+editId:''),{method:editId?'PUT':'POST',body:JSON.stringify(attrDraft)})
-      setAttrFormOpen(false);setEditId('');setNotice('Атрибут сохранён');await reload()
+      resetAttributeForm();setNotice('Атрибут сохранён');await reload()
     }catch(e){setError('Не удалось сохранить атрибут: '+String(e))}finally{setBusy(false)}
   }
   async function addLink(e:React.FormEvent){
@@ -137,12 +156,12 @@ export default function FlowDataCatalog({request,flows,systems,components,proces
     finally{setBusy(false)}
   }
   function close(){
-    if(attrFormOpen&&attrDraft.code.trim()&&!window.confirm('Закрыть справочник без сохранения атрибута?'))return
+    if(!canDiscardAttribute())return
     onClose()
   }
-  return <div className="architectureDrawerBackdrop" data-workspace-draft={Boolean(attrFormOpen&&attrDraft.code.trim())} onMouseDown={e=>{if(e.target===e.currentTarget)close()}}>
+  return <div className="architectureDrawerBackdrop" data-workspace-draft={attrDirty} data-workspace-save-pending={busy} onMouseDown={e=>{if(e.target===e.currentTarget)close()}}>
     <aside className={"architectureDrawer flowDataDrawer"+(tab==='matrix'?" flowDataMatrixDrawer":"")} role="dialog" aria-modal="true" aria-label="Атрибуты потоков данных">
-      <DrawerHeader context={tab!=='matrix'&&selected?'Поток · '+selected.name:'Потоки'} title="Атрибуты потоков" onClose={close} closeLabel="Закрыть справочник"/>
+      <DrawerHeader context={tab!=='matrix'&&selected?'Поток · '+selected.name:'Потоки'} title="Атрибуты потоков" onClose={close} closeLabel="Закрыть справочник" busy={busy}/>
       <p className="hint">Справочник хранит определения полей, но не значения персональных данных. Один атрибут может участвовать в разных потоках и бизнес-процессах.</p>
       {tab!=='matrix'&&<button type="button" disabled={busy} onClick={()=>void loadDemoAttributes()}>Загрузить демоатрибуты и привязки к потокам</button>}
       <div className="componentInspectorTabs" role="tablist" aria-label="Представление данных"><button type="button" role="tab" aria-selected={tab==='map'} className={tab==='map'?'current':''} onClick={()=>setTab('map')}>Данные потока</button><button type="button" role="tab" aria-selected={tab==='catalog'} className={tab==='catalog'?'current':''} onClick={()=>setTab('catalog')}>Справочник ({attributes.length})</button><button type="button" role="tab" aria-selected={tab==='matrix'} className={tab==='matrix'?'current':''} onClick={()=>setTab('matrix')}>Матрица</button></div>
@@ -166,7 +185,7 @@ export default function FlowDataCatalog({request,flows,systems,components,proces
         </>}
       </>}
       {tab==='catalog'&&<><div className="flowDataCatalogToolbar"><input type="search" aria-label="Поиск атрибутов" placeholder="Код, название, описание…" value={query} onChange={e=>setQuery(e.target.value)}/><button type="button" onClick={()=>editAttribute()}>+ Атрибут</button></div>
-        {attrFormOpen&&<form className="flowDataLinkForm" onSubmit={saveAttribute}><h3>{editId?'Редактировать атрибут':'Новый атрибут'}</h3><label>Уникальный код<input required pattern="[A-Za-z0-9_.-]+" maxLength={160} value={attrDraft.code} onChange={e=>setAttrDraft({...attrDraft,code:e.target.value})} placeholder="employee.department_code"/></label><label>Название<input required maxLength={250} value={attrDraft.name} onChange={e=>setAttrDraft({...attrDraft,name:e.target.value})}/></label><label>Описание<textarea maxLength={4000} value={attrDraft.description} onChange={e=>setAttrDraft({...attrDraft,description:e.target.value})}/></label><label>Тип данных<input maxLength={80} value={attrDraft.data_type} onChange={e=>setAttrDraft({...attrDraft,data_type:e.target.value})}/></label><label>Классификация<select value={attrDraft.sensitivity} onChange={e=>setAttrDraft({...attrDraft,sensitivity:e.target.value})}>{Object.entries(sensitivityNames).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label><div className="drawerFormActions"><button type="button" onClick={()=>setAttrFormOpen(false)}>Отмена</button><button className="primary" disabled={busy}>{busy?'Сохранение…':'Сохранить атрибут'}</button></div></form>}
+        {attrFormOpen&&<form className="flowDataLinkForm" onSubmit={saveAttribute}><h3>{editId?'Редактировать атрибут':'Новый атрибут'}</h3><label>Уникальный код<input required pattern={'[A-Za-z0-9_.\\-]+'} maxLength={160} disabled={busy} value={attrDraft.code} onChange={e=>setAttrDraft({...attrDraft,code:e.target.value})} placeholder="employee.department_code"/></label><label>Название<input required maxLength={250} disabled={busy} value={attrDraft.name} onChange={e=>setAttrDraft({...attrDraft,name:e.target.value})}/></label><label>Описание<textarea maxLength={4000} disabled={busy} value={attrDraft.description} onChange={e=>setAttrDraft({...attrDraft,description:e.target.value})}/></label><label>Тип данных<input maxLength={80} disabled={busy} value={attrDraft.data_type} onChange={e=>setAttrDraft({...attrDraft,data_type:e.target.value})}/></label><label>Классификация<select disabled={busy} value={attrDraft.sensitivity} onChange={e=>setAttrDraft({...attrDraft,sensitivity:e.target.value})}>{Object.entries(sensitivityNames).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label><div className="drawerFormActions"><button type="button" disabled={busy} onClick={cancelAttribute}>Отмена</button><button className="primary" disabled={busy}>{busy?'Сохранение…':'Сохранить атрибут'}</button></div></form>}
         <div className="flowDataRows">{catalogRows.map(a=><article key={a.id} className="flowDataRow"><div><strong>{a.name}</strong><code>{a.code}</code></div><p>{a.description||'Описание не заполнено'}</p><small>{a.data_type} · {sensitivityNames[a.sensitivity]||a.sensitivity}</small><button type="button" onClick={()=>editAttribute(a)}>Редактировать</button></article>)}{!catalogRows.length&&<p className="hint">Атрибуты не найдены.</p>}</div>
       </>}
     </aside>

@@ -47,7 +47,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run build
       - name: Test release revision checks
-        run: node --test live-qa/release-revision.test.mjs
+        run: node --test live-qa/release-revision.test.mjs live-qa/static-integrity.test.mjs
   compose:
     name: Docker Compose validation
     runs-on: ubuntu-latest

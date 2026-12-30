@@ -52,3 +52,25 @@ def test_network_kind_change_blocked_for_used_segment():
         c.post("/api/network-interfaces",headers=ADMIN,json={"item_id":component["id"],"name":"eth0","vrf_id":network["id"]})
         response=c.put("/api/networks/"+network["id"],headers=ADMIN,json={"name":network["name"],"kind":"vlan"})
         assert response.status_code==409,response.text
+
+
+def test_interface_identity_is_scoped_and_checked_before_write():
+    with TestClient(app) as c:
+        obj=c.post('/api/objects',headers=ADMIN,json={'name':'QA-WORK-NIC-'+uuid4().hex,'kind':'system'}).json()
+        first,second=[c.post('/api/infra',headers=ADMIN,json={'system_id':obj['id'],'name':name,'kind':'vm'}).json()['id'] for name in ['A','B']]
+        payload={'item_id':first,'name':'eth0','ip_address':'192.0.2.10/24'}
+        created=c.post('/api/network-interfaces',headers=ADMIN,json=payload)
+        assert created.status_code==201,created.text
+        row=created.json()
+        assert c.post('/api/network-interfaces',headers=ADMIN,json={**payload,'name':' ETH0 '}).status_code==409
+        assert c.post('/api/network-interfaces',headers=ADMIN,json={**payload,'name':'  '}).status_code==422
+        other=c.post('/api/network-interfaces',headers=ADMIN,json={**payload,'item_id':second}).json()
+        assert other['id']!=row['id']
+        assert c.put('/api/network-interfaces/'+other['id'],headers=ADMIN,json={**payload,'name':'ETH0'}).status_code==409
+        assert c.put('/api/network-interfaces/'+row['id'],headers=ADMIN,json={**payload,'ip_address':'192.0.2.11/24'}).status_code==200
+        current={i['id']:i for i in c.get('/api/network-interfaces',headers=ADMIN).json()}
+        assert current[other['id']]['item_id']==second
+        assert current[row['id']]['ip_address']=='192.0.2.11/24'
+        assert len([i for i in current.values() if i['item_id']==first])==1
+        assert c.post('/api/network-interfaces',headers=VIEWER,json=payload).status_code==403
+        assert c.post('/api/network-interfaces',json=payload).status_code==401

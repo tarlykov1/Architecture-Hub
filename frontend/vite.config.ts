@@ -2,6 +2,9 @@ import { defineConfig, normalizePath } from 'vite'
 import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 
 const revision = (process.env.BUILD_REVISION || (() => {
   try { return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() }
@@ -38,12 +41,18 @@ export default defineConfig({
           res.end(JSON.stringify({ revision, builtAt, application: 'Architecture Hub frontend' }))
         })
       },
-      generateBundle() {
-        this.emitFile({
-          type: 'asset',
-          fileName: 'build-info.json',
-          source: JSON.stringify({ revision, builtAt, application: 'Architecture Hub frontend' }),
-        })
+      writeBundle: {
+        order: 'post',
+        handler(options, bundle) {
+          // Vite can rewrite CSS/JS late during generation. Fingerprint only
+          // the files already written to disk, not earlier bundle source.
+          if(!options.dir)throw new Error('Expected a frontend output directory')
+          const assets=Object.values(bundle).filter(entry=>/^assets\/[^/]+\.(js|css)$/.test(entry.fileName)).map(entry=>{
+            const bytes=readFileSync(resolve(options.dir!,entry.fileName))
+            return {path:'/'+entry.fileName,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')}
+          }).sort((a,b)=>a.path.localeCompare(b.path))
+          writeFileSync(resolve(options.dir,'build-info.json'),JSON.stringify({revision,builtAt,application:'Architecture Hub frontend',assets}))
+        },
       },
     },
   ],

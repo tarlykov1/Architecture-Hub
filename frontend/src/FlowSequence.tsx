@@ -173,18 +173,18 @@ export function FlowSequence({toolbarControls,searchResults,onOpenFlow,exchanges
     }finally{setBusy(false)}
   }
   async function deleteScenario(){
-    if(!request||!current||!canManage)return
-    if(!window.confirm('Удалить общий сценарий «'+current.name+'»? Технические потоки останутся в реестре.'))return
+    if(!request||!current||!selectedScenario||!canManage||busy)return
+    if(!window.confirm('Удалить общий сценарий «'+selectedScenario.name+'» (версия '+selectedScenario.revision+')? Технические потоки останутся в реестре.'+(dirty?' Несохранённые изменения сценария будут отброшены.':'')))return
     setBusy(true);setError('');setNotice('')
     try{
-      await request('/api/flow-scenarios/'+current.id,{method:'DELETE'})
+      await request('/api/flow-scenarios/'+current.id+'?expected_revision='+selectedScenario.revision,{method:'DELETE'})
       setScenarios(old=>old.filter(row=>row.id!==current.id))
       // Deletion is already confirmed; never show an additional unsaved-form
       // prompt or leave the browser pointing to a removed server scenario.
       setSelected('');setDraft(null);setEditing(false);setCreating(false)
       try{localStorage.removeItem(selectedKey)}catch{}
       setNotice('Сценарий удалён. Технические потоки сохранены.')
-    }catch(e){setError('Не удалось удалить сценарий: '+String(e))}
+    }catch(e){setError('Не удалось удалить сценарий: '+String(e)+'. При конфликте используйте «Обновить сценарий».'+(dirty?' Черновик остаётся в редакторе.':''))}
     finally{setBusy(false)}
   }
   return <section className="flowSequence" aria-label="Диаграмма последовательности">

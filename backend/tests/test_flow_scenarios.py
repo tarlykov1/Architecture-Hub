@@ -86,7 +86,7 @@ def test_scenario_reuses_real_flows_with_repeat_steps_and_business_process(monke
         removal = c.put(url, json={**base, "steps": [], "expected_revision": 2})
         assert removal.status_code == 200, removal.text
         assert c.delete("/api/flows/" + flow_a["id"]).status_code == 204
-        assert c.delete(url).status_code == 204
+        assert c.delete(url, params={"expected_revision": 3}).status_code == 204
         assert c.get(url).status_code == 404
 
 
@@ -114,3 +114,46 @@ def test_scenario_validates_missing_flow_process_duplicates_and_permissions(monk
                 "name": "QA-WORK-Forbidden-" + suffix
             }).status_code == 403
         assert c.get("/api/flow-scenarios/" + first["id"]).status_code == 200
+
+
+def test_scenario_step_collision_and_stale_delete_do_not_change_register_or_audit(monkeypatch):
+    from sqlalchemy import func, select
+    from app.main import BoardAudit, SessionLocal
+    monkeypatch.setenv("ARCH_HUB_ACCESS_KEYS", '{"%s":"admin","%s":"viewer"}' % (ADMIN, VIEWER))
+
+    def audit_count():
+        with SessionLocal() as db:
+            return db.scalar(select(func.count()).select_from(BoardAudit))
+
+    with TestClient(app, headers={"Authorization": "Bearer " + ADMIN}, raise_server_exceptions=False) as c:
+        suffix, flow, _, _ = context(c)
+        a = create(c, "/api/flow-scenarios", {"name": "QA-A-" + suffix, "steps": [{"flow_id": flow["id"]}]})
+        b = create(c, "/api/flow-scenarios", {"name": "QA-B-" + suffix, "steps": [{"flow_id": flow["id"]}]})
+        a_url, b_url = ("/api/flow-scenarios/" + x["id"] for x in (a, b))
+        checks = audit_count()
+        collision = {"id": a["steps"][0]["id"], "flow_id": flow["id"]}
+        create_conflict = c.post("/api/flow-scenarios", json={"name": "QA-C-" + suffix, "steps": [collision]})
+        assert create_conflict.status_code == 409, create_conflict.text
+        update_conflict = c.put(b_url, json={"name": b["name"], "description": "must roll back",
+                                          "expected_revision": 1, "steps": [collision]})
+        assert update_conflict.status_code == 409, update_conflict.text
+        assert c.get(a_url).json() == a
+        assert c.get(b_url).json() == b
+        assert not any(row["name"] == "QA-C-" + suffix for row in c.get("/api/flow-scenarios").json())
+        assert audit_count() == checks
+
+        response = c.put(b_url, json={"name": b["name"], "description": "Another editor",
+                                    "expected_revision": 1, "steps": b["steps"]})
+        assert response.status_code == 200, response.text
+        revised = response.json()
+        assert revised["revision"] == 2
+        checks = audit_count()
+        assert c.delete(b_url).status_code == 422
+        assert c.delete(b_url, params={"expected_revision": 1}).status_code == 409
+        assert c.get(b_url).json() == revised
+        assert audit_count() == checks
+        assert c.delete(b_url, params={"expected_revision": 2}).status_code == 204
+        assert c.get(b_url).status_code == 404
+        assert audit_count() == checks + 1
+        assert c.get(a_url).json() == a
+        assert any(row["id"] == flow["id"] for row in c.get("/api/flows").json())

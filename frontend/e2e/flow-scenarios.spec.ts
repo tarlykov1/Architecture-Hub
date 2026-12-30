@@ -146,4 +146,27 @@ test('QA-WORK: concurrent scenario edit stays visible on conflict and can refres
   expect(final.revision).toBe(3)
   expect(final.steps[0].note).toBe('Новая согласованная правка')
   expect(final.steps.some(x=>x.flow_id===forward.id)).toBe(true)
+
+  await diagram.getByRole('button',{name:'Настроить шаги'}).click()
+  await diagram.getByRole('textbox',{name:'Примечание шага 1'}).fill('Черновик перед удалением')
+  const later=await request.put(api+'/flow-scenarios/'+server.id,{data:{
+    name,description:'Новая серверная версия',process_id:null,
+    expected_revision:3,steps:final.steps,
+  }})
+  expect(later.status(),await later.text()).toBe(200)
+  page.once('dialog',dialog=>{expect(dialog.message()).toContain('версия 3');void dialog.accept()})
+  await diagram.getByRole('button',{name:'Удалить сценарий'}).click()
+  await expect(diagram.getByRole('alert')).toContainText('При конфликте')
+  await expect(diagram.getByRole('textbox',{name:'Примечание шага 1'})).toHaveValue('Черновик перед удалением')
+  const stillThere=await (await request.get(api+'/flow-scenarios/'+server.id)).json()
+  expect(stillThere.revision).toBe(4)
+  expect(stillThere.description).toBe('Новая серверная версия')
+  page.once('dialog',dialog=>void dialog.accept())
+  await diagram.getByRole('button',{name:'Обновить сценарий'}).click()
+  await expect(diagram.getByText('Актуальная версия сценария: 4')).toBeVisible()
+  page.once('dialog',dialog=>{expect(dialog.message()).toContain('версия 4');void dialog.accept()})
+  await diagram.getByRole('button',{name:'Удалить сценарий'}).click()
+  await expect(diagram.getByText('Сценарий удалён. Технические потоки сохранены.')).toBeVisible()
+  expect((await request.get(api+'/flow-scenarios/'+server.id)).status()).toBe(404)
+  expect((await (await request.get(api+'/flows')).json()).some((flow:{id:string})=>flow.id===forward.id)).toBe(true)
 })

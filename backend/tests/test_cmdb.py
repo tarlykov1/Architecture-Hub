@@ -47,12 +47,27 @@ def test_cmdb_graph_preserves_ci_identity_and_typed_relations():
         assert "component:" + vm_b["id"] in records
         assert records["component:" + vm_b["id"]]["relations"] == ["supplies_data_to"]
         assert records["component:" + vm_b["id"]]["confidence"] == "requires_verification"
+        edge = records["component:" + vm_b["id"]]["path_edges"][0]
+        assert edge["id"] == "flow:" + flow["id"]
+        assert edge["origin"] == "data_flow" and edge["verification"] == "draft"
+        assert edge["source_name"] == vm_a["name"] and edge["target_name"] == vm_b["name"]
+        assert edge["name"] == flow["name"] and edge["verified"] is False
         assert "system:" + consumer["id"] in records
         assert affected.json()["disclaimer"].startswith("Потенциальное влияние")
 
         reverse = client.get("/api/cmdb/impact", headers=VIEWER,
                              params={"ci_id": "component:" + vm_b["id"], "depth": 3}).json()
         assert "component:" + vm_a["id"] not in {r["node"]["id"] for r in reverse["affected"]}
+        upstream = client.get("/api/cmdb/impact", headers=VIEWER,
+                              params={"ci_id": "component:" + vm_b["id"], "depth": 1,
+                                      "direction": "upstream"})
+        assert upstream.status_code == 200
+        assert upstream.json()["direction"] == "upstream"
+        upstream_row = next(r for r in upstream.json()["affected"] if r["node"]["id"] == "component:" + vm_a["id"])
+        assert upstream_row["path"] == ["component:" + vm_b["id"], "component:" + vm_a["id"]]
+        assert upstream_row["path_edges"] == [edge]
+        assert client.get("/api/cmdb/impact", headers=VIEWER,
+                          params={"ci_id": "component:" + vm_b["id"], "direction": "both"}).status_code == 422
 
 
 def test_cmdb_generic_integration_is_not_a_failure_dependency():
@@ -65,6 +80,10 @@ def test_cmdb_generic_integration_is_not_a_failure_dependency():
                             params={"ci_id": "system:" + a["id"], "depth": 1})
         assert result.status_code == 200
         assert "system:" + b["id"] not in {v["node"]["id"] for v in result.json()["affected"]}
+        upstream = client.get("/api/cmdb/impact", headers=ADMIN,
+                              params={"ci_id": "system:" + b["id"], "depth": 1, "direction": "upstream"})
+        assert upstream.status_code == 200
+        assert "system:" + a["id"] not in {v["node"]["id"] for v in upstream.json()["affected"]}
 
 
 def test_cmdb_business_process_impact_and_validation():
@@ -112,3 +131,27 @@ def test_cmdb_graph_cycle_and_stale_data_handled():
     assert records["component:b"]["confidence"] == "known_relation"
     assert records["component:c"]["confidence"] == "requires_verification"
     assert records["component:c"]["path"] == ["component:a", "component:b", "component:c"]
+
+
+def test_impact_prefers_verified_equal_length_paths_without_claiming_unverified_hops():
+    from app.cmdb import potential_impact
+    nodes = [{"id": x, "name": x.upper()} for x in "abcde"]
+    def edge(id, source, target, verified):
+        return {"id": id, "source": source, "target": target, "kind": "supplies_data_to",
+                "origin": "data_flow", "verified": verified, "impact_candidate": True}
+    graph = {"nodes": nodes, "edges": [
+        edge("a-b", "a", "b", False), edge("a-c", "a", "c", True),
+        edge("b-d", "b", "d", True), edge("c-d", "c", "d", True),
+        edge("d-e", "d", "e", False), edge("d-a", "d", "a", True),
+    ]}
+    rows = {r["node"]["id"]: r for r in potential_impact(graph, "a", 5)["affected"]}
+    assert "a" not in rows
+    assert rows["d"]["path"] == ["a", "c", "d"]
+    assert rows["d"]["confidence"] == "known_relation"
+    assert [e["id"] for e in rows["d"]["path_edges"]] == ["a-c", "c-d"]
+    assert rows["e"]["confidence"] == "requires_verification"
+    reverse = {r["node"]["id"]: r for r in potential_impact(graph, "d", 2, "upstream")["affected"]}
+    assert reverse["a"]["path"] == ["d", "c", "a"]
+    assert reverse["a"]["path_edges"][0]["source"] == "c"
+    assert reverse["a"]["path_edges"][0]["target"] == "d"
+    assert reverse["a"]["confidence"] == "known_relation"

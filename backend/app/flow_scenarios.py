@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Uuid, UniqueConstraint, select, update
 from sqlalchemy.exc import IntegrityError
@@ -145,13 +145,12 @@ def create_scenario(payload: ScenarioInput, request: Request, db: Session = Depe
     if db.scalar(select(FlowScenario.id).where(FlowScenario.name == payload.name)):
         raise HTTPException(409, "Scenario name already exists")
     row = FlowScenario(name=payload.name, description=payload.description, process_id=payload.process_id)
-    db.add(row)
-    db.flush()
-    _write_steps(row, payload, db)
-    audit_direct_edit(db, request, "create_flow_scenario", row.id, None,
-                      {"name": row.name, "steps": [step.model_dump(mode="json") for step in payload.steps]},
-                      "Создан сценарий обмена " + row.name)
     try:
+        db.add(row)
+        db.flush()
+        _write_steps(row, payload, db)
+        audit_direct_edit(db, request, "create_flow_scenario", row.id, None,
+                          _dto(row, db), "Создан сценарий обмена " + row.name)
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -172,20 +171,20 @@ def update_scenario(scenario_id: UUID, payload: ScenarioUpdate, request: Request
         raise HTTPException(409, "Scenario name already exists")
     before = _dto(row, db)
     now = datetime.now(timezone.utc)
-    result = db.execute(update(FlowScenario).where(
-        FlowScenario.id == scenario_id,
-        FlowScenario.revision == payload.expected_revision,
-    ).values(revision=payload.expected_revision + 1,
-             name=payload.name, description=payload.description,
-             process_id=payload.process_id, updated_at=now))
-    if result.rowcount != 1:
-        db.rollback()
-        raise HTTPException(409, "Scenario was changed by another editor. Refresh before saving")
-    _write_steps(row, payload, db)
-    db.refresh(row)
-    audit_direct_edit(db, request, "update_flow_scenario", row.id, before,
-                      _dto(row, db), "Изменён сценарий обмена " + row.name)
     try:
+        result = db.execute(update(FlowScenario).where(
+            FlowScenario.id == scenario_id,
+            FlowScenario.revision == payload.expected_revision,
+        ).values(revision=payload.expected_revision + 1,
+                 name=payload.name, description=payload.description,
+                 process_id=payload.process_id, updated_at=now))
+        if result.rowcount != 1:
+            db.rollback()
+            raise HTTPException(409, "Scenario was changed by another editor. Refresh before saving")
+        _write_steps(row, payload, db)
+        db.refresh(row)
+        audit_direct_edit(db, request, "update_flow_scenario", row.id, before,
+                          _dto(row, db), "Изменён сценарий обмена " + row.name)
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -194,16 +193,30 @@ def update_scenario(scenario_id: UUID, payload: ScenarioUpdate, request: Request
 
 
 @router.delete("/{scenario_id}", status_code=204)
-def delete_scenario(scenario_id: UUID, request: Request, db: Session = Depends(db_session)):
+def delete_scenario(scenario_id: UUID, request: Request,
+                    expected_revision: int = Query(ge=1), db: Session = Depends(db_session)):
     from .main import audit_direct_edit
     row = db.get(FlowScenario, scenario_id)
     if row is None:
         raise HTTPException(404, "Exchange scenario not found")
     before = _dto(row, db)
-    for step in db.scalars(select(FlowScenarioStep).where(
-        FlowScenarioStep.scenario_id == scenario_id)).all():
-        db.delete(step)
-    audit_direct_edit(db, request, "delete_flow_scenario", row.id, before, None,
-                      "Удалён сценарий обмена " + row.name)
-    db.delete(row)
-    db.commit()
+    try:
+        # Claim only the exact revision in this transaction before deleting
+        # any steps. A stale browser must not remove someone else's work.
+        result = db.execute(update(FlowScenario).where(
+            FlowScenario.id == scenario_id, FlowScenario.revision == expected_revision,
+        ).values(revision=expected_revision + 1))
+        if result.rowcount != 1:
+            db.rollback()
+            raise HTTPException(409, "Scenario was changed by another editor. Refresh before deleting")
+        for step in db.scalars(select(FlowScenarioStep).where(
+            FlowScenarioStep.scenario_id == scenario_id)).all():
+            db.delete(step)
+        db.flush()
+        audit_direct_edit(db, request, "delete_flow_scenario", row.id, before, None,
+                          "Удалён сценарий обмена " + row.name)
+        db.delete(row)
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Scenario cannot be deleted because its references changed") from exc

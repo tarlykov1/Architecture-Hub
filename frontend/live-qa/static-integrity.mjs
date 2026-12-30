@@ -1,6 +1,8 @@
 import {createHash} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import {pathToFileURL} from 'node:url'
+import {readFileSync} from 'node:fs'
+import {resolve} from 'node:path'
 import {checkPublishedBuild,expectedReleaseRevision} from './release-revision.mjs'
 
 /** All checked paths are same-origin emitted JS/CSS, never arbitrary URLs. */
@@ -50,6 +52,19 @@ export function verifyPublishedAssets(env=process.env, download=curl, log=consol
   return assets.length
 }
 
+export function verifyLocalAssets(directory,log=console.log){
+  const info=JSON.parse(readFileSync(resolve(directory,'build-info.json'),'utf8'))
+  const assets=checkedAssetManifest(info)
+  for(const entry of assets){
+    verifyAssetBytes(entry,readFileSync(resolve(directory,entry.path.slice(1))))
+    log(`Verified local ${entry.path}: ${entry.bytes} bytes`)
+  }
+  return assets.length
+}
+
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
-  try{verifyPublishedAssets()}catch(error){console.error(`Static asset integrity: FAIL — ${error.message}`);process.exitCode=1}
+  try{
+    if(process.argv[2]==='--local')verifyLocalAssets(process.argv[3]||'dist')
+    else verifyPublishedAssets()
+  }catch(error){console.error(`Static asset integrity: FAIL — ${error.message}`);process.exitCode=1}
 }

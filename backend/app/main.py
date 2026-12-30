@@ -1281,9 +1281,10 @@ def cmdb_graph(db: Session = Depends(db_session)):
 @app.get("/api/cmdb/impact")
 def cmdb_impact(ci_id: str = Query(min_length=1, max_length=120),
                 depth: int = Query(default=3, ge=1, le=5),
+                direction: Literal["downstream", "upstream"] = "downstream",
                 db: Session = Depends(db_session)):
     try:
-        return potential_impact(_cmdb_data(db), ci_id, depth)
+        return potential_impact(_cmdb_data(db), ci_id, depth, direction)
     except KeyError:
         raise HTTPException(404, "Configuration item not found")
 

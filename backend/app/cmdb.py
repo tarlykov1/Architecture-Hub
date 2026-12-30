@@ -5,7 +5,7 @@ views over existing objects instead of duplicating inventory records.
 """
 from __future__ import annotations
 
-from collections import defaultdict, deque
+from collections import defaultdict
 from typing import Any
 
 
@@ -85,7 +85,7 @@ def ci_graph(systems: list[Any], components: list[Any], relations: list[Any],
             edges.append({
                 "id": f"flow:{flow.id}", "source": source, "target": target,
                 "kind": "supplies_data_to", "verified": flow.verification == "verified",
-                "impact_candidate": True, "origin": "data_flow",
+                "impact_candidate": True, "origin": "data_flow", "name": flow.name,
                 "protocol": flow.protocol or None, "port": flow.port or None,
                 "verification": flow.verification or "draft",
             })
@@ -94,44 +94,69 @@ def ci_graph(systems: list[Any], components: list[Any], relations: list[Any],
             "edges": sorted(edges, key=lambda x: x["id"])}
 
 
-def potential_impact(graph: dict, ci_id: str, depth: int = 3) -> dict:
-    """Follow directed, explicit candidate dependencies, not mere visual links.
+def potential_impact(graph: dict, ci_id: str, depth: int = 3,
+                     direction: str = "downstream") -> dict:
+    """Trace explicit candidate dependencies in the selected direction.
 
     Results are POTENTIAL impact, not confirmed incidents or health states.
-    Cycles and repeated edges are deduplicated. The shortest path wins.
+    Cycles are excluded. Shortest path wins; among equally short paths prefer
+    the one with every edge explicitly verified. The returned evidence is the
+    selected path, not proof that all alternative paths are known.
     """
+    if direction not in {"downstream", "upstream"}:
+        raise ValueError("Invalid impact direction")
     node_by_id = {node["id"]: node for node in graph["nodes"]}
     if ci_id not in node_by_id:
         raise KeyError(ci_id)
     adjacency = defaultdict(list)
     for edge in graph["edges"]:
         if edge["impact_candidate"]:
-            adjacency[edge["source"]].append(edge)
+            start, end = ((edge["target"], edge["source"]) if direction == "upstream"
+                          else (edge["source"], edge["target"]))
+            adjacency[start].append((end, edge))
     for group in adjacency.values():
-        group.sort(key=lambda edge: (edge["target"], edge["id"]))
+        group.sort(key=lambda pair: (pair[0], pair[1]["id"]))
+
+    def evidence(edge):
+        return {
+            "id": edge["id"], "kind": edge["kind"],
+            "origin": edge.get("origin", "unknown"),
+            "source": edge["source"], "target": edge["target"],
+            "source_name": node_by_id[edge["source"]]["name"],
+            "target_name": node_by_id[edge["target"]]["name"],
+            "name": edge.get("name"),
+            "verified": bool(edge["verified"]),
+            "verification": edge.get("verification") or ("verified" if edge["verified"] else "unverified"),
+        }
 
     visited = {ci_id}
-    queue = deque([(ci_id, 0, [ci_id], [], True)])
+    frontier = [(ci_id, [ci_id], [], True)]
     affected = []
-    while queue:
-        current, distance, path, relations, fully_verified = queue.popleft()
-        if distance >= depth:
-            continue
-        for edge in adjacency[current]:
-            target = edge["target"]
-            if target in visited:
-                continue
+    for distance in range(1, depth + 1):
+        next_level = {}
+        for current, path, edges, fully_verified in frontier:
+            for target, edge in adjacency[current]:
+                if target in visited:
+                    continue
+                route = path + [target]
+                via = edges + [evidence(edge)]
+                verified = fully_verified and bool(edge["verified"])
+                old = next_level.get(target)
+                if old is None or (verified and not old[3]):
+                    next_level[target] = (target, route, via, verified)
+        frontier = list(next_level.values())
+        if not frontier:
+            break
+        for target, route, via, verified in frontier:
             visited.add(target)
-            route = path + [target]
-            via = relations + [edge["kind"]]
             affected.append({
-                "node": node_by_id[target], "depth": distance + 1,
-                "path": route, "relations": via,
-                "confidence": "known_relation" if fully_verified and edge["verified"] else "requires_verification",
+                "node": node_by_id[target], "depth": distance,
+                "path": route, "relations": [edge["kind"] for edge in via],
+                "path_edges": via,
+                "confidence": "known_relation" if verified else "requires_verification",
             })
-            queue.append((target, distance + 1, route, via, fully_verified and edge["verified"]))
     return {
-        "root": node_by_id[ci_id], "depth": depth,
+        "root": node_by_id[ci_id], "depth": depth, "direction": direction,
         "affected": affected, "count": len(affected),
         "disclaimer": "Потенциальное влияние по зарегистрированным связям; не подтверждает отказ и не заменяет анализ критичности и отказоустойчивости.",
     }

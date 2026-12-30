@@ -33,6 +33,7 @@ import UserManagement,{ChangePasswordDialog,roleLabel,type AuthProfile} from './
 import {canAccess,canOpenSection,sectionWriteLayer,type PermissionLayer} from './permissions'
 import CmdbImpact from './CmdbImpact'
 import CmdbRecord from './CmdbRecord'
+import CmdbQuality from './CmdbQuality'
 import {DiagramComponentLabel,DiagramNodeLabel,diagramCardStyle} from './DiagramVisual'
 import {SystemLogo,logoFromAttributes,prepareSystemLogo} from './SystemLogo'
 import {SystemSecurityEditor,SystemSecurityMarker,SystemSecuritySummary,readSystemSecurity,pdnLevelLabel,gisClassLabel,type SystemSecurityProfile} from './SystemSecurity'
@@ -177,6 +178,7 @@ function readBusinessView() {
 }
 function App() {
   useWorkspaceKeyboard()
+  const [qualityOpen,setQualityOpen]=useState(false)
   const [componentGroupMode,setComponentGroupMode]=useState<'auto'|'environment'|'zone'|'components'>('auto')
   const [expandedComponentGroup,setExpandedComponentGroup]=useState('')
   const [componentView,setComponentView]=useState<'diagram'|'registry'|'cards'|'composition'|'resources'>(readComponentView)
@@ -1411,7 +1413,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   const navSection=layer==='infrastructure'?'systems':layer==='flows'?'home':layer
   const relationType=layer==='flows'?'flows':homeEntry
   function resetWorkspacePanels(){
-    setInspectorOpen(false);setInspectorExpanded(false);setPanelTab('overview')
+    setQualityOpen(false);setInspectorOpen(false);setInspectorExpanded(false);setPanelTab('overview')
     setSelected('');setSelectedFlow('');setLinkedFlowCard('');setNetworkDetailId('');setProcessDetailId('')
     setBusinessPassportId('');setBusinessEditorOpen(false);setSystemDataId('')
     setFlowDataOpen(false);setNetworkPathOpen(false);setComponentInspectId('')
@@ -1727,6 +1729,10 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
           {businessLinks.filter(l=>l.process_id===currentProcess.id).map(l=><button key={l.id} onClick={()=>{if(!leaveWorkspace())return;setEquipmentOpen(false);setSystemsShowTechnologyInventory(false);setSelected(l.system_id);setInspectorOpen(true);setPanelTab('overview');setLayer('systems')}}>{objects.find(o=>o.id===l.system_id)?.name||'Система'}</button>)}
         </RegistrySelection>}</div>
       </section></>}</> : layer==='systems' ? <section className="systemsWorkspace" data-filters-open={systemFiltersOpen} data-full-table={fullSystemTable} aria-label="Реестр информационных систем">
+        {!equipmentOpen&&!systemsShowTechnologyInventory&&tokenReady&&canSee('systems')&&<div className="systemRegisterControls"><button type="button" aria-expanded={qualityOpen} onClick={()=>setQualityOpen(v=>!v)}>{qualityOpen?'Скрыть качество CMDB':'Качество данных CMDB'}</button></div>}
+        {qualityOpen&&!equipmentOpen&&!systemsShowTechnologyInventory&&tokenReady&&canSee('systems')&&<CmdbQuality request={request}
+          canOpen={key=>{const [kind,id]=key.split(':');return kind==='system'?objects.some(o=>o.id===id):kind==='component'&&canSee('infrastructure')?infra.some(o=>o.id===id):kind==='process'&&canSee('business')&&processes.some(o=>o.id===id)}}
+          onOpen={key=>{const [kind,id]=key.split(':');if(!leaveWorkspace())return;if(kind==='system'){setSelected(id);setInspectorOpen(true);setPanelTab('overview')}else if(kind==='component'){setComponentInspectId(id);setComponentInspectTab('governance')}else if(kind==='process'){setBusinessPassportId(id)}}}/>}
         {!equipmentOpen&&!systemsShowTechnologyInventory&&<div className="systemRegisterControls">{workspaceFilters}
         <div id="systems-security-filters" className="systemSecurityFilterBar" role="group" aria-label="Фильтры защиты информации">
           <strong>Обработка ПДн: {objects.filter(o=>readSystemSecurity(o.attributes).personal_data==='yes').length} ИС</strong>

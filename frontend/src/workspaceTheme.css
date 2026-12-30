@@ -387,7 +387,7 @@ body :is(.editorBackdrop,.architectureDrawerBackdrop,.topologyNicBackdrop,.board
 .networkFacts { margin:12px 0; padding-block:10px; border-block:1px solid var(--hub-line) }
 @media (max-width:700px) {
   .shell .mobileSystemsFilterToggle { display:inline-flex; align-items:center; min-height:36px }
-  .systemsWorkspace[data-filters-open=false] :is(.systemSecurityFilterBar,.workspaceFilters > select,.workspaceFilters > .workspaceViewMenu,.workspaceFilters > button:not(.mobileSystemsFilterToggle)) { display:none }
+  .systemsWorkspace[data-filters-open=false] :is(.systemSecurityFilterBar,.workspaceFilters > select,.workspaceFilters > .workspaceViewMenu,.workspaceFilters > button:not(.mobileSystemsFilterToggle):not(.systemQualityToggle)) { display:none }
   .shell .systemsWorkspace .workspaceFilters { gap:6px; padding:6px 10px }
   .shell .systemsWorkspace .workspaceFilters input { min-width:0; flex:1 1 50% }
   .shell .systemsWorkspace .systemSecurityFilterBar { flex-direction:row; flex-wrap:wrap; gap:6px 12px }
@@ -523,6 +523,8 @@ body :is(.editorBackdrop,.architectureDrawerBackdrop,.topologyNicBackdrop,.board
 .shell .systemRegisterControls .workspaceFiltersCompact input {min-width:100px;flex:1 1 125px}
 @media(max-width:700px){
   .shell .systemRegisterControls {padding:3px 8px;gap:2px}
+  .shell .systemsWorkspace .systemRegisterControls .workspaceFiltersCompact input {flex:1 1 0;min-width:80px}
+  .shell .systemsWorkspace .systemQualityToggle {flex:0 0 auto;white-space:nowrap;min-height:36px}
 
 }
 

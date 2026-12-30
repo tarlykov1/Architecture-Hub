@@ -21,7 +21,17 @@ for(const width of [1440,390]){
     expect(verify.ok(),await verify.text()).toBe(true)
     await page.goto('/')
     await page.getByRole('navigation',{name:'Разделы архитектуры'}).getByRole('button',{name:'Системы',exact:true}).click()
-    await page.getByRole('button',{name:'Качество данных CMDB',exact:true}).click()
+    const qualityToggle=page.getByRole('button',{name:'Качество данных CMDB',exact:true})
+    await expect(qualityToggle).toBeVisible()
+    if(width===390){
+      const search=page.getByRole('textbox',{name:'Фильтр по названию'})
+      const first=page.locator('.systemsTable tbody tr').first()
+      await expect(first).toBeVisible()
+      const [buttonBox,searchBox,firstBox]=await Promise.all([qualityToggle.boundingBox(),search.boundingBox(),first.boundingBox()])
+      expect(Math.abs(buttonBox!.y-searchBox!.y)).toBeLessThan(3)
+      expect(firstBox!.y).toBeLessThan(340)
+    }
+    await qualityToggle.click()
     const panel=page.getByRole('region',{name:'Качество данных CMDB'})
     await panel.getByRole('searchbox',{name:'Поиск КЕ'}).fill(prefix)
     const results=panel.getByRole('region',{name:'Результаты качества КЕ'})

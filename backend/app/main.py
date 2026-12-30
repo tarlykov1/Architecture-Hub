@@ -3739,7 +3739,7 @@ def layout_audit_id(commit_id: UUID) -> UUID:
 
 def public_board_changes(changes: list) -> list:
     return [{key: value for key, value in change.items()
-             if key not in {"_layout_receipt", "_layout_parent"}}
+             if key not in {"_layout_receipt", "_layout_parent", "_implementation_mappings"}}
             if isinstance(change, dict) else change for change in changes]
 
 
@@ -4173,7 +4173,8 @@ app.include_router(monitoring_router)
 REVIEW_SERVICES = {"engineer", "security", "business_owner", "architect"}
 from .decision_change_plans import (
     ExistingChangeInput, compare_registered_change, eligible_business_links, eligible_business_processes,
-    eligible_segments, read_staged, reconcile_existing_changes,
+    eligible_segments, read_staged, reconcile_existing_changes, ProposalMapping,
+    normalize_proposal_mappings, reconcile_new_proposals,
     staged_architecture_stale, verify_staged_architecture, write_staged,
 )
 
@@ -4229,6 +4230,10 @@ class TechnicalDecisionDraftInput(BaseModel):
 
 class TechnicalDecisionTransition(BaseModel):
     expected_revision: int = Field(ge=1)
+
+
+class DecisionImplementationInput(TechnicalDecisionTransition):
+    mappings: list[ProposalMapping] = Field(default_factory=list, max_length=400)
 
 
 class TechnicalDecisionCommentInput(BaseModel):
@@ -4555,11 +4560,18 @@ def _can_confirm_implementation(request: Request) -> bool:
             and getattr(request.state, "role", None) in ("admin", "architect"))
 
 
-def _implementation_matches(row: TechnicalDecision, db: Session, checks: list[dict[str, Any]]) -> bool:
+def _implementation_matches(row: TechnicalDecision, db: Session, checks: list[dict[str, Any]],
+                            new_checks: list[dict[str, Any]]) -> bool:
     # Hidden or unsupported items must not disappear from the acceptance scope.
-    return (not row.proposed_vms and not row.proposed_flows and bool(checks)
+    return (bool(checks or new_checks)
             and len(checks) == len(read_staged(row, db))
-            and all(check["result"] in ("matches", "absent") for check in checks))
+            and len(new_checks) == len(row.proposed_vms) + len(row.proposed_flows)
+            and all(check["result"] in ("matches", "absent") for check in checks)
+            and all(check["result"] == "matches" for check in new_checks))
+
+
+def _confirmed_mappings(event: BoardAudit | None) -> list[dict[str, str]]:
+    return (event.changes[0].get("_implementation_mappings", []) if event else [])
 
 
 def _implementation_receipt(db: Session, event: BoardAudit) -> dict:
@@ -4575,16 +4587,16 @@ def _implementation_receipt(db: Session, event: BoardAudit) -> dict:
     }
 
 
-@app.get("/api/technical-decisions/{decision_id}/reconciliation")
-def get_decision_reconciliation(decision_id: UUID, request: Request, db: Session = Depends(db_session)):
-    row = _decision_item(decision_id, db)
-    if row.status != "published":
-        raise HTTPException(409, "Сверка доступна после публикации документа")
-    checks = reconcile_existing_changes(row, db, lambda layer: _can_read_decision_layer(request, layer))
+def _decision_reconciliation(row: TechnicalDecision, request: Request, db: Session,
+                             mappings: list[dict[str, str]], event: BoardAudit | None):
+    can_read = lambda layer: _can_read_decision_layer(request, layer)
+    checks = reconcile_existing_changes(row, db, can_read)
+    new_checks = reconcile_new_proposals(row, db, can_read, mappings)
     result: dict[str, Any] = {"revision": row.revision, "checks": checks}
+    if row.proposed_vms or row.proposed_flows:
+        result["new_checks"] = new_checks
     if _can_confirm_implementation(request):
-        event = db.get(BoardAudit, _decision_implementation_audit_id(row))
-        matches = _implementation_matches(row, db, checks)
+        matches = _implementation_matches(row, db, checks, new_checks)
         result["implementation"] = {
             "can_confirm": matches and event is None,
             "matches_now": matches,
@@ -4593,27 +4605,62 @@ def get_decision_reconciliation(decision_id: UUID, request: Request, db: Session
     return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
 
 
+@app.get("/api/technical-decisions/{decision_id}/reconciliation")
+def get_decision_reconciliation(decision_id: UUID, request: Request, db: Session = Depends(db_session)):
+    row = _decision_item(decision_id, db)
+    if row.status != "published":
+        raise HTTPException(409, "Сверка доступна после публикации документа")
+    event = db.get(BoardAudit, _decision_implementation_audit_id(row))
+    # Only the named reviewers can see stored correspondence; other roles
+    # retain the existing layer-filtered, non-confirming read-only view.
+    mappings = _confirmed_mappings(event) if _can_confirm_implementation(request) else []
+    return _decision_reconciliation(row, request, db, mappings, event)
+
+
+@app.post("/api/technical-decisions/{decision_id}/reconciliation")
+def preview_decision_reconciliation(decision_id: UUID, payload: DecisionImplementationInput,
+                                    request: Request, db: Session = Depends(db_session)):
+    """Read-only preview of an explicit mapping; no audit or registry writes."""
+    if not _can_confirm_implementation(request):
+        raise HTTPException(403, "Требуется персональный вход архитектора или администратора")
+    row = _decision_item(decision_id, db)
+    if row.status != "published" or row.revision != payload.expected_revision:
+        raise HTTPException(409, "Откройте актуальную опубликованную версию решения")
+    event = db.get(BoardAudit, _decision_implementation_audit_id(row))
+    mappings = normalize_proposal_mappings(row, db, payload.mappings)
+    if event and mappings != _confirmed_mappings(event):
+        raise HTTPException(409, "Соответствие уже зафиксировано в истории")
+    return _decision_reconciliation(row, request, db, mappings, event)
+
+
 @app.post("/api/technical-decisions/{decision_id}/implementation-confirmation")
-def confirm_decision_implementation(decision_id: UUID, payload: TechnicalDecisionTransition,
+def confirm_decision_implementation(decision_id: UUID, payload: DecisionImplementationInput,
                                     request: Request, db: Session = Depends(db_session)):
     if not _can_confirm_implementation(request):
         raise HTTPException(403, "Требуется персональный вход архитектора или администратора")
     row = _decision_item(decision_id, db)
     if row.status != "published" or row.revision != payload.expected_revision:
         raise HTTPException(409, "Откройте актуальную опубликованную версию решения")
+    mappings = normalize_proposal_mappings(row, db, payload.mappings)
     event_id = _decision_implementation_audit_id(row)
     event = db.get(BoardAudit, event_id)
+    if event is not None and mappings != _confirmed_mappings(event):
+        raise HTTPException(409, "Соответствие уже зафиксировано в истории")
     if event is None:
-        # Re-read the registry at confirmation; never trust a result from the browser.
-        checks = reconcile_existing_changes(row, db, lambda layer: _can_read_decision_layer(request, layer))
-        if not _implementation_matches(row, db, checks):
+        # Re-read both canonical registries at confirmation, never trust preview.
+        can_read = lambda layer: _can_read_decision_layer(request, layer)
+        checks = reconcile_existing_changes(row, db, can_read)
+        new_checks = reconcile_new_proposals(row, db, can_read, mappings)
+        if not _implementation_matches(row, db, checks, new_checks):
             raise HTTPException(409, "Не все изменения можно сверить или они не совпадают с реестром")
+        receipt_data = {"revision": row.revision, "checks_count": len(checks) + len(new_checks)}
         event = BoardAudit(
             id=event_id, actor=board_actor(request),
             reason="Подтверждена сверка внедрения технического решения",
             changes=[{
                 "action": "confirm_technical_decision_implementation", "id": str(row.id),
-                "system_id": str(row.system_id), "before": None, "after": {"revision": row.revision, "checks_count": len(checks)},
+                "system_id": str(row.system_id), "before": None, "after": receipt_data,
+                **({"_implementation_mappings": mappings} if mappings else {}),
             }],
         )
         db.add(event)
@@ -4624,6 +4671,8 @@ def confirm_decision_implementation(decision_id: UUID, payload: TechnicalDecisio
             event = db.get(BoardAudit, event_id)
             if event is None:
                 raise
+            if mappings != _confirmed_mappings(event):
+                raise HTTPException(409, "Соответствие уже зафиксировано в истории")
     return JSONResponse(_implementation_receipt(db, event), headers={"Cache-Control": "private, no-store"})
 
 

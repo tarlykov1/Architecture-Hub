@@ -571,7 +571,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
             if(kind==='vm'){setTab('items');openSchema();inspectVM(id)}
             else {const f=baseFlows.find(item=>item.id===id);if(f){setTab('items');openSchema();inspectFlow(f)}}
           }}/>
-        {row.status==='published'&&<DecisionReconciliation key={row.id+':'+row.revision} id={row.id} revision={row.revision} request={request}/>}
+        {row.status==='published'&&<DecisionReconciliation key={row.id+':'+row.revision} id={row.id} revision={row.revision} request={request} systemId={row.system_id} items={items} flows={flows}/>}
         {row.status!=='published'&&row.base_changed&&<p role="alert">Исходная архитектура изменилась. Перед публикацией потребуется пересогласование новой версии.</p>}
         <small>План изменений и документ согласуются без внесения изменений в действующий реестр. Внедрение подтверждается отдельным процессом.</small>
       </section>:<>

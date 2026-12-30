@@ -491,3 +491,132 @@ def reconcile_existing_changes(row: Any, db: Session, can_read: Callable[[str], 
             } for k in fields] if action == "update" else [],
         })
     return checks
+
+
+class ProposalMapping(BaseModel):
+    """Explicit selection of a canonical register ID, never a name match."""
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["vm", "flow"]
+    proposal_id: UUID
+    actual_id: UUID
+
+
+def normalize_proposal_mappings(row: Any, db: Session, mappings: list[ProposalMapping]) -> list[dict[str, str]]:
+    expected = {(kind, str(proposal["id"])) for kind, proposals in
+                (("vm", row.proposed_vms), ("flow", row.proposed_flows)) for proposal in proposals}
+    existing = {(change["kind"], change["id"]) for change in read_staged(row, db)}
+    new_vm_ids = {str(item["id"]) for item in row.proposed_vms}
+    # A proposed object must not collapse into an unchanged endpoint that the
+    # published plan explicitly treats as a different, existing object.
+    references = [item.get("parent_id") for item in row.proposed_vms]
+    references += [item[key] for item in row.proposed_flows for key in ("source_id", "target_id")]
+    existing.update(("vm", str(item)) for item in references if item and str(item) not in new_vm_ids)
+    by_proposal = set()
+    by_actual = set()
+    result = []
+    for mapping in mappings:
+        key = mapping.kind, str(mapping.proposal_id)
+        actual = mapping.kind, str(mapping.actual_id)
+        if key not in expected:
+            raise HTTPException(422, "Неизвестный проектируемый объект")
+        if key in by_proposal or actual in by_actual or actual in existing:
+            raise HTTPException(422, "Сопоставление должно быть однозначным; действующее изменение нельзя учитывать повторно")
+        by_proposal.add(key)
+        by_actual.add(actual)
+        result.append({"kind": key[0], "proposal_id": key[1], "actual_id": actual[1]})
+    return sorted(result, key=lambda item: (item["kind"], item["proposal_id"]))
+
+
+def reconcile_new_proposals(row: Any, db: Session, can_read: Callable[[str], bool],
+                            mappings: list[dict[str, str]]) -> list[dict[str, Any]]:
+    """Compare only explicitly selected canonical entities and mapped endpoints.
+
+    A match proves current register correspondence, not the creation date
+    or that deployment was carried out by Architecture Hub.
+    """
+    from .main import DataFlow, InfrastructureItem
+
+    selected = {(item["kind"], item["proposal_id"]): item["actual_id"] for item in mappings}
+    new_vm_ids = {str(item["id"]) for item in row.proposed_vms}
+    vm_by_proposal = {}
+    checks = []
+
+    def result(kind, proposal, mapped, outcome, fields):
+        return {"kind": kind, "id": str(proposal["id"]), "name": proposal["name"],
+                "action": "create", "result": outcome, "actual_id": mapped, "fields": fields}
+
+    def add_fields(planned, actual):
+        return [{"key": key, "before": None, "planned": str(value),
+                 "actual": str(actual.get(key, "")) if actual is not None else None}
+                for key, value in planned.items()]
+
+    def field_match(fields):
+        return all(field["actual"] == field["planned"] for field in fields)
+
+    # Resolve all component identities first, regardless of proposal order.
+    if can_read("infrastructure"):
+        for proposal in row.proposed_vms:
+            mapped = selected.get(("vm", str(proposal["id"])))
+            actual = db.get(InfrastructureItem, UUID(mapped)) if mapped else None
+            if actual and actual.system_id == row.system_id:
+                vm_by_proposal[str(proposal["id"])] = actual
+
+    def endpoint(proposal_id):
+        # A proposed endpoint cannot be silently interpreted as an old live ID.
+        if proposal_id in new_vm_ids:
+            actual = vm_by_proposal.get(proposal_id)
+            return str(actual.id) if actual else None
+        return proposal_id if db.get(InfrastructureItem, UUID(proposal_id)) else None
+
+    if can_read("infrastructure"):
+        for proposal in row.proposed_vms:
+            mapped = selected.get(("vm", str(proposal["id"])))
+            actual = vm_by_proposal.get(str(proposal["id"]))
+            parent = str(proposal.get("parent_id") or "")
+            mapped_parent = endpoint(parent) if parent else ""
+            if mapped_parent:
+                live_parent = db.get(InfrastructureItem, UUID(mapped_parent))
+                if not live_parent or live_parent.system_id != row.system_id or live_parent.kind not in {"vm", "server", "host"}:
+                    mapped_parent = None
+            planned = {"system_id": str(row.system_id), "name": proposal["name"],
+                       "kind": proposal["kind"], "parent_id": mapped_parent if mapped_parent is not None else parent}
+            for key in ("description", "environment"):
+                if key in proposal:
+                    planned[key] = proposal[key]
+            current = None if actual is None else {
+                "system_id": str(actual.system_id), "name": actual.name, "kind": actual.kind,
+                "parent_id": str(actual.parent_id or ""), "description": actual.description or "",
+                "environment": str((actual.details or {}).get("environment") or ""),
+            }
+            fields = add_fields(planned, current)
+            status = ("unmapped" if not mapped else "missing" if actual is None
+                      else "unresolved_endpoint" if mapped_parent is None
+                      else "matches" if field_match(fields) else "differs")
+            checks.append(result("vm", proposal, mapped, status, fields))
+
+    if can_read("flows") and can_read("infrastructure"):
+        for proposal in row.proposed_flows:
+            mapped = selected.get(("flow", str(proposal["id"])))
+            actual = db.get(DataFlow, UUID(mapped)) if mapped else None
+            # Do not expose details of unrelated flows, even if an arbitrary
+            # UUID is entered. Both endpoints must exist, one in this IS.
+            if actual:
+                source = db.get(InfrastructureItem, actual.source_id)
+                target = db.get(InfrastructureItem, actual.target_id)
+                if not source or not target or row.system_id not in (source.system_id, target.system_id):
+                    actual = None
+            source_id, target_id = endpoint(str(proposal["source_id"])), endpoint(str(proposal["target_id"]))
+            planned = {"source_id": source_id or str(proposal["source_id"]),
+                       "target_id": target_id or str(proposal["target_id"]),
+                       "name": proposal["name"], "protocol": proposal.get("protocol", ""),
+                       "port": proposal.get("port", "")}
+            for key in ("data_description", "security", "schedule", "verification"):
+                if key in proposal:
+                    planned[key] = proposal[key]
+            current = None if actual is None else {key: str(getattr(actual, key) or "") for key in planned}
+            fields = add_fields(planned, current)
+            status = ("unmapped" if not mapped else "missing" if actual is None
+                      else "unresolved_endpoint" if not source_id or not target_id
+                      else "matches" if field_match(fields) else "differs")
+            checks.append(result("flow", proposal, mapped, status, fields))
+    return checks

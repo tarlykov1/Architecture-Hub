@@ -37,3 +37,25 @@ export function ipAddressError(value: string): string {
   }
   return ''
 }
+
+/** Compare hosts rather than textual prefixes; IPv6 is canonicalized by URL parsing. */
+export function canonicalInterfaceHost(value:string):string {
+  const host=value.trim().split('/')[0]
+  if (!host || ipAddressError(value)) return ''
+  return host.includes(':') ? new URL('http://['+host+']/').hostname : host
+}
+
+type InterfaceAddress={id?:string;ip_address:string;vrf_id:string|null}
+export function matchingInterfaceAddresses<T extends InterfaceAddress>(
+  draft:InterfaceAddress, interfaces:readonly T[], currentId?:string
+):{sameVrf:T[];unknownVrf:T[]} {
+  const sameVrf:T[]=[], unknownVrf:T[]=[]
+  const host=canonicalInterfaceHost(draft.ip_address)
+  if(!host)return {sameVrf,unknownVrf}
+  for(const entry of interfaces){
+    if(entry.id===currentId||canonicalInterfaceHost(entry.ip_address)!==host)continue
+    if(!draft.vrf_id||!entry.vrf_id)unknownVrf.push(entry)
+    else if(draft.vrf_id===entry.vrf_id)sameVrf.push(entry)
+  }
+  return {sameVrf,unknownVrf}
+}

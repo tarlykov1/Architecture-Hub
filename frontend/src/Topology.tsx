@@ -2,7 +2,7 @@ import {DrawerHeader} from './DrawerHeader'
 import {workspaceTraversalAccepted,writeWorkspaceUrl} from './workspaceHistory'
 import React, {useEffect, useMemo, useRef, useState} from 'react'
 import {Disclosure} from './WorkspaceUI'
-import {flowPortError,ipAddressError} from './fieldValidation'
+import {flowPortError,ipAddressError,matchingInterfaceAddresses} from './fieldValidation'
 import {DiagramNodeLabel,diagramCardStyle} from './DiagramVisual'
 import {ReactFlow,ConnectionMode,Background,Controls,MarkerType,Position,useReactFlow,type Node,type Edge} from '@xyflow/react'
 
@@ -120,6 +120,9 @@ export default function Topology({systems,items,segments,interfaces,flows,saveIn
  const [nicError,setNicError]=useState('')
  const [nicSaving,setNicSaving]=useState(false)
  const [nicConfirm,setNicConfirm]=useState(false)
+ const addressConflicts=nicDraft?matchingInterfaceAddresses(nicDraft,interfaces,nicEditor?.id):{sameVrf:[],unknownVrf:[]}
+ const hasAddressConflict=addressConflicts.sameVrf.length+addressConflicts.unknownVrf.length>0
+
  function editNic(item:Item,nic?:Nic){
    if(!allowDiscard())return
    clearDrafts()
@@ -135,7 +138,7 @@ export default function Topology({systems,items,segments,interfaces,flows,saveIn
    const duplicates=interfaces.filter(n=>n.item_id===nicDraft.item_id&&n.id!==nicEditor?.id&&n.name.trim().toLocaleLowerCase()===nicDraft.name.trim().toLocaleLowerCase())
    if(duplicates.length){setNicError('У компонента уже есть интерфейс с таким именем.');return}
    if(ipAddressError(nicDraft.ip_address)){setNicError(ipAddressError(nicDraft.ip_address));return}
-   if(nicEditor&&!nicConfirm){setNicConfirm(true);return}
+   if((nicEditor||hasAddressConflict)&&!nicConfirm){setNicConfirm(true);return}
    setNicSaving(true);setNicError('')
    try{await saveInterface(nicDraft,nicEditor?.id);setNicDraft(null);setNicEditor(null)}
    catch(e){setNicError(String(e))}
@@ -373,9 +376,16 @@ export default function Topology({systems,items,segments,interfaces,flows,saveIn
        <option value="">Не определено</option>{segments.filter(s=>s.kind===kind).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
       </select></label>
      })}
+     {hasAddressConflict&&<div role="status" className="networkAddressWarning" aria-label="Проверка IP-адреса">
+       <strong>Адрес уже указан в реестре</strong>
+       {addressConflicts.sameVrf.length>0&&<p>В той же VRF: {addressConflicts.sameVrf.length}. Возможен конфликт адресов.</p>}
+       {addressConflicts.unknownVrf.length>0&&<p>VRF не определена для одной из сторон: {addressConflicts.unknownVrf.length}. Совпадение может быть допустимым.</p>}
+       <ul>{[...addressConflicts.sameVrf,...addressConflicts.unknownVrf].slice(0,5).map(n=><li key={n.id}>{items.find(i=>i.id===n.item_id)?.name||'Компонент'} · {n.name} · {n.ip_address}</li>)}</ul>
+       <small>Это проверка записей, а не диагностика сети. Общий виртуальный IP возможен. Проверьте назначение перед сохранением.</small>
+     </div>}
      {nicEditor&&<div style={{border:'1px solid #c3d1e5',borderRadius:8,padding:12,display:'grid',gap:6}} aria-label="Предварительный просмотр изменений"><strong>До и после</strong><small>До: {nicEditor.name} · {nicEditor.ip_address||'IP не указан'} · VRF {name(nicEditor.vrf_id)} · VLAN {name(nicEditor.vlan_id)} · зона {name(nicEditor.zone_id)}</small><small>После: {nicDraft.name} · {nicDraft.ip_address||'IP не указан'} · VRF {name(nicDraft.vrf_id)} · VLAN {name(nicDraft.vlan_id)} · зона {name(nicDraft.zone_id)}</small><small>Изменяется только выбранный интерфейс, не другие интерфейсы или потоки.</small></div>}{nicConfirm&&<p role="status">Проверьте изменения и подтвердите сохранение.</p>}
      {nicError&&<p className="kisError" role="alert">{nicError}</p>}
-     <button className="primary" disabled={nicSaving}>{nicSaving?'Сохранение…':nicConfirm?'Подтвердить и сохранить':nicEditor?'Проверить изменения':'Сохранить сеть компонента'}</button>
+     <button className="primary" disabled={nicSaving}>{nicSaving?'Сохранение…':nicConfirm?'Подтвердить и сохранить':nicEditor||hasAddressConflict?'Проверить изменения':'Сохранить сеть компонента'}</button>
     </fieldset></form>
   </TopologyEditor>}
  </section>

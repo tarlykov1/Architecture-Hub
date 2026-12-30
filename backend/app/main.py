@@ -3196,6 +3196,17 @@ def update_network(segment_id: UUID, payload: SegmentInput, request: Request, db
     return segment
 
 
+def require_distinct_interface_name(db: Session, item_id: UUID, name: str,
+                                    interface_id: UUID | None = None) -> None:
+    """Protect names within a component, without treating IP aliases as identities."""
+    normalized = name.strip().casefold()
+    if not normalized:
+        raise HTTPException(422, "Укажите имя сетевого интерфейса")
+    interfaces = db.scalars(select(NetworkInterface).where(NetworkInterface.item_id == item_id))
+    if any(row.id != interface_id and row.name.strip().casefold() == normalized for row in interfaces):
+        raise HTTPException(409, "У компонента уже есть интерфейс с таким именем")
+
+
 @app.get("/api/network-interfaces", response_model=list[NICOutput])
 def get_nics(db: Session = Depends(db_session)):
     return db.scalars(select(NetworkInterface)).all()
@@ -3212,6 +3223,7 @@ def add_nic(payload: NICInput, request: Request, db: Session = Depends(db_sessio
             segment = db.get(NetworkSegment, value)
             if not segment or segment.kind != kind:
                 raise HTTPException(422, "Invalid " + field)
+    require_distinct_interface_name(db, payload.item_id, payload.name)
     row = NetworkInterface(**payload.model_dump())
     db.add(row)
     db.flush()
@@ -3236,6 +3248,11 @@ def update_nic(interface_id: UUID, payload: NICInput, request: Request, db: Sess
             segment = db.get(NetworkSegment, segment_id)
             if segment is None or segment.kind != kind:
                 raise HTTPException(422, "Invalid " + field)
+    # Existing historical duplicates may still have other fields corrected.
+    if payload.item_id != row.item_id or payload.name.strip().casefold() != row.name.strip().casefold():
+        require_distinct_interface_name(db, payload.item_id, payload.name, row.id)
+    elif not payload.name.strip():
+        raise HTTPException(422, "Укажите имя сетевого интерфейса")
     before = {field: getattr(row, field) for field in payload.model_fields}
     for field, value in payload.model_dump().items():
         setattr(row, field, value)
@@ -3891,11 +3908,7 @@ def apply_board_changes(payload: BoardBatch, db: Session) -> list[dict[str, Any]
             expected_kind = {"zone_id": "zone", "vlan_id": "vlan", "vrf_id": "vrf"}[change.network_field]
             if network is None or network.kind != expected_kind:
                 raise HTTPException(422, "Network type mismatch")
-            if db.scalars(select(NetworkInterface).where(
-                NetworkInterface.item_id == change.item_id,
-                NetworkInterface.name == change.interface_name,
-            )).first():
-                raise HTTPException(409, "Interface with that name already exists")
+            require_distinct_interface_name(db, change.item_id, change.interface_name)
             nic = NetworkInterface(id=change.id, item_id=change.item_id,
                                    name=change.interface_name, ip_address="",
                                    **{change.network_field: change.network_id})

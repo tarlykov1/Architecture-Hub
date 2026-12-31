@@ -72,6 +72,7 @@ def test_planned_nic_explicit_reconciliation_and_immutable_receipt(monkeypatch):
         uri="/api/technical-decisions/"+decision["id"]
         suffix=uuid4().hex
         segment=planned("new_segment",name="Future zone "+suffix,kind="zone")
+        segment["geometry"]={"x":0,"y":0,"width":500,"height":220}
         future=planned("new_system",name="Future IS "+suffix)
         component=vm(future["id"],"Future VM "+suffix)
         nic=planned("new_nic",name="eth0",item_id=component["id"],zone_id=segment["id"],ip_address="2001:db8::1/64")
@@ -103,6 +104,10 @@ def test_planned_nic_explicit_reconciliation_and_immutable_receipt(monkeypatch):
             assert check["result"]!="matches" and not report["implementation"]["can_confirm"]
         report,check=preview(pairs)
         assert check["result"]=="matches" and report["implementation"]["can_confirm"]
+        network_check=next(c for c in report["new_checks"] if c["id"]==segment["id"])
+        assert network_check["result"]=="matches"
+        assert "geometry" not in {f["key"] for f in network_check["fields"]}
+        assert put(client,row,[{**segment,"geometry":None},future,nic],proposed_vms=[component]).status_code==409
         assert {field["key"]:field["planned"] for field in check["fields"]}["item_id"]==actual["id"]
         assert {field["key"]:field["planned"] for field in check["fields"]}["zone_id"]==network["id"]
         with monkeypatch.context() as scoped:

@@ -2,7 +2,7 @@ import {DrawerHeader} from './DrawerHeader'
 import {ActionButton} from './ActionButton'
 import {useEffect, useState} from 'react'
 import {ArrowLeft, FileText, Plus, Undo2, Redo2, MousePointer2, GitBranch, Monitor, Maximize2} from 'lucide-react'
-import {Background, ConnectionMode, Controls, MarkerType, ReactFlow, type Connection} from '@xyflow/react'
+import {Background, ConnectionMode, Controls, MarkerType, ReactFlow, type Connection,type Node} from '@xyflow/react'
 import {SystemComposition} from './SystemComposition'
 import {DiagramNodeLabel, diagramCardStyle} from './DiagramVisual'
 import {diagramPortNodes,useDiagramMeasurements} from './DiagramPortNode'
@@ -13,7 +13,8 @@ import {AutoFit} from './WorkspaceUI'
 import {SectionHeader} from './SectionHeader'
 import type {AuthProfile} from './UserManagement'
 import {buildTechnicalDecisionMarkdown} from './technicalDecisionDocument'
-import {DecisionExistingChanges,type DecisionSegment,type DecisionBusinessLink,type DecisionBusinessProcess,type ExistingChange,type ExistingInput,existingSummary} from './DecisionExistingChanges'
+import {DecisionExistingChanges,type DecisionSegment,type DecisionBusinessLink,type DecisionBusinessProcess,type ExistingChange,type ExistingInput,type ProjectNetworkGeometry,existingInput,existingSummary} from './DecisionExistingChanges'
+import {frameId,isFrame,segmentId,segmentLabel,plannedNetworkGeometry,frameFields,networkFrameNodes,frameNode,NetworkGeometryForm,type FrameFields} from './DecisionNetworkFrames'
 import {DecisionReconciliation} from './DecisionReconciliation'
 import {DecisionAdr} from './DecisionAdr'
 import './technicalDecisions.css'
@@ -29,6 +30,7 @@ type VMForm = {name:string;kind:string;system_id:string;parent_id:string;descrip
 type ProposalSnapshot = {vms:ProposedVM[];flows:Link[];existing:ExistingChange[]}
 const blankVM = ():VMForm=>({name:'',kind:'vm',system_id:'',parent_id:'',description:'',environment:''})
 const decisionEdgeTypes={proposal:ObstacleAwareEdge}
+const decisionNodeTypes={...diagramPortNodes,...networkFrameNodes}
 const emptyFlow:Link={id:'',source_id:'',target_id:'',source_handle:'',target_handle:'',name:'',protocol:'',port:'',data_description:'',security:'',schedule:'',verification:'draft'}
 const states = {draft:'Черновик', in_review:'На согласовании', changes_requested:'На доработке', approved:'Согласовано', published:'Опубликовано'}
 const services = {architect:'Архитектура', engineer:'Инфраструктура', security:'Информационная безопасность', business_owner:'Владелец процесса'}
@@ -130,7 +132,9 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
   const [selectedVMId,setSelectedVMId]=useState('')
   const [vmForm,setVmForm]=useState<VMForm>(blankVM)
   const [menu,setMenu]=useState<null|{kind:'vm'|'flow';id:string;x:number;y:number}>(null)
-  const [changeFocus,setChangeFocus]=useState<null|{kind:'vm'|'flow';id:string}>(null)
+  const [changeFocus,setChangeFocus]=useState<null|{kind:'vm'|'flow'|'new_segment';id:string}>(null)
+  const [selectedSegmentId,setSelectedSegmentId]=useState('')
+  const [segmentForm,setSegmentForm]=useState<FrameFields>({x:'',y:'',width:'',height:''})
   const [existingFormDirty,setExistingFormDirty]=useState(false)
   const [adrDirty,setAdrDirty]=useState(false)
   const [undoStack,setUndoStack]=useState<ProposalSnapshot[]>([])
@@ -154,7 +158,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
     setBusy(true);setError('')
     try {
       const next=await request<Details>(path+'/'+id+suffix,{method,body:JSON.stringify(body)})
-      setRow(next);setRoute(next.required_services);update(next);setViewFlowId('');setSelectedVMId('');setTool(null);setName('');setComment('');setDiscussion('')
+      setRow(next);setRoute(next.required_services);update(next);setViewFlowId('');setSelectedVMId('');setSelectedSegmentId('');setTool(null);setName('');setComment('');setDiscussion('')
       if(suffix!=='/comments'){setUndoStack([]);setRedoStack([])}
     }catch(err){setError((err as Error).message)}finally{setBusy(false)}
   }
@@ -256,12 +260,16 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
   const newVMFormDirty=tool==='vm'&&Boolean(name.trim()||newVM.system_id!==initialNewVM.system_id||newVM.parent_id!==initialNewVM.parent_id
     ||newVM.kind!==initialNewVM.kind||newVM.description.trim()!==initialNewVM.description.trim()
     ||newVM.environment.trim()!==initialNewVM.environment.trim())
-  const hasUnsavedForm=vmFormDirty||flowFormDirty||newVMFormDirty||existingFormDirty||adrDirty
+  const frames=plannedNetworkGeometry(loaded.existing_changes)
+  const selectedFrame=frames.find(f=>f.change.id===selectedSegmentId)
+  const frameDirty=!!selectedFrame&&JSON.stringify(segmentForm)!==JSON.stringify(frameFields(selectedFrame.geometry))
+  const frameEditable=editable&&!loaded.registry_scope_limited
+  const hasUnsavedForm=vmFormDirty||flowFormDirty||newVMFormDirty||existingFormDirty||adrDirty||frameDirty
   function canDiscardForm(){
     return !busy&&(!hasUnsavedForm||window.confirm('Отбросить несохранённые изменения?'))
   }
   function clearSelection(){
-    setTool(null);setSelectedVMId('');setViewFlowId('')
+    setTool(null);setSelectedVMId('');setViewFlowId('');setSelectedSegmentId('')
   }
   function openNewVM(defaults:VMForm){
     if(!canDiscardForm())return
@@ -273,7 +281,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
     if(!canDiscardForm())return
     setMenu(null);clearSelection()
   }
-  function planExistingChange(kind:'vm'|'flow',id:string){
+  function planExistingChange(kind:'vm'|'flow'|'new_segment',id:string){
     if(!canDiscardForm())return
     clearSelection();setChangeFocus({kind,id});setTab('changes');setMenu(null)
   }
@@ -281,12 +289,26 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
     if(hasUnsavedForm&&!window.confirm('Есть несохранённые изменения. Закрыть без сохранения?'))return
     close()
   }
+  function inspectSegment(networkId:string){
+    if(!canDiscardForm())return
+    const frame=frames.find(f=>f.change.id===networkId)
+    if(!frame)return
+    clearSelection();setTab('items');setSelectedSegmentId(networkId);setSegmentForm(frameFields(frame.geometry));setMenu(null)
+  }
+  function linkedNics(networkId:string){
+    return loaded.existing_changes.filter(c=>c.kind==='new_nic'&&['zone_id','vrf_id','vlan_id'].some(key=>c.after?.[key]===networkId))
+  }
+  function saveGeometry(networkId:string,geometry:ProjectNetworkGeometry|null){
+    if(!frameEditable||busy)return
+    void writeProposal(loaded.proposed_vms,loaded.proposed_flows,'edit',loaded.existing_changes.map(c=>
+      c.kind==='new_segment'&&c.id===networkId?{...existingInput(c),geometry}:existingInput(c)))
+  }
   function inspectVM(vmId:string){
     if(busy)return
     if(hasUnsavedForm&&!window.confirm('Отбросить несохранённые изменения?'))return
     const vm=choices.find(x=>x.id===vmId)
     if(!vm)return
-    setMenu(null);setSelectedVMId(vmId);setViewFlowId('');setTool(null);setTab('items');setError('')
+    setMenu(null);setSelectedSegmentId('');setSelectedVMId(vmId);setViewFlowId('');setTool(null);setTab('items');setError('')
     setVmForm({name:vm.name,kind:vm.kind,system_id:vm.system_id,parent_id:vm.parent_id||'',description:(vm as ProposedVM).description||'',environment:(vm as ProposedVM).environment||''})
   }
   function deleteProposedVM(vmId:string){
@@ -310,7 +332,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
     }while(proposedPositions.some(vm=>Math.abs(vm.x-point.x)<260&&Math.abs(vm.y-point.y)<110))
     return point
   }
-  const nodes=[...baseline.map(i=>{
+  const componentNodes:Node[]=[...baseline.map(i=>{
       const change=currentChanges.get('vm:'+i.id)
       const projected=change?.action==='update'?{...i,...change.after}:i
       const parent=items.find(item=>item.id===i.parent_id)
@@ -320,18 +342,21 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
         style:diagramCardStyle(change?{border:change.action==='remove'?'2px dashed #ae7648':'2px solid #6550ad'}:{})}
     }),
     ...loaded.proposed_vms.map(vm=>({type:'diagramPort',id:vm.id,position:dragPositions[vm.id]||{x:vm.x,y:vm.y},draggable:editable&&!busy,data:{label:<DiagramNodeLabel name={vm.name} kind={vm.kind} subtitle={componentKinds[vm.kind]} detail={[vm.system_id!==loaded.system_id?'Проектируемая ИС: '+systemName(vm.system_id):'',choices.find(parent=>parent.id===vm.parent_id)?.name].filter(Boolean).join(' · ')||undefined}/>},style:diagramCardStyle({border:'1px dashed #a46c26'})}))]
-  const positions=new Map(nodes.map(n=>[n.id,n.position]))
+  const positions=new Map(componentNodes.map(n=>[n.id,n.position]))
+  const nodes=[...frames.map(({change,geometry})=>frameNode(change,geometry,dragPositions[frameId(change.id)]||geometry,frameEditable&&!busy,
+    (!loaded.registry_scope_limited||loaded.can_plan_nics)?linkedNics(change.id).length:undefined,()=>inspectSegment(change.id))),
+    ...componentNodes.map(node=>frames.length?{...node,zIndex:2}:node)]
   const proposedIds=new Set(loaded.proposed_flows.map(f=>f.id))
   function openFlow(flow:Link) {
     if(hasUnsavedForm&&!window.confirm('Отбросить несохранённые изменения?'))return
-    setMenu(null);setSelectedVMId('');setViewFlowId('');setTool('flow');setDraft({...emptyFlow,...flow});setTab('items');setError('')
+    setMenu(null);setSelectedVMId('');setSelectedSegmentId('');setViewFlowId('');setTool('flow');setDraft({...emptyFlow,...flow});setTab('items');setError('')
   }
   const viewedFlow=lines.find(f=>f.id===viewFlowId)
   function inspectFlow(f:Link){
     if(busy)return
     if(editable&&proposedIds.has(f.id)){openFlow(f);return}
     if(hasUnsavedForm&&!window.confirm('Отбросить несохранённые изменения?'))return
-    setSelectedVMId('');setTool(null);setViewFlowId(f.id);setTab('items')
+    setSelectedVMId('');setSelectedSegmentId('');setTool(null);setViewFlowId(f.id);setTab('items')
   }
   const edges=canvasLines.flatMap(f=>{
     const a=positions.get(f.source_id),b=positions.get(f.target_id)
@@ -352,22 +377,22 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
   const sameEnds=!!draft.source_id&&draft.source_id===draft.target_id
   const outside=!!draft.source_id&&!!draft.target_id&&!choices.some(i=>decisionSystemIds.has(i.system_id)&&(i.id===draft.source_id||i.id===draft.target_id))
   function connect(c:Connection){
-    if(!editable||busy||c.source===c.target)return
+    if(!editable||busy||c.source===c.target||!positions.has(c.source)||!positions.has(c.target))return
     openFlow({...emptyFlow,source_id:c.source,target_id:c.target,source_handle:c.sourceHandle||'',target_handle:(c.targetHandle||'').replace('out-','in-')})
   }
   async function writeProposal(vms:ProposedVM[],links:Link[],action:'edit'|'undo'|'redo'='edit',existing:ExistingInput[]=loaded.existing_changes) {
     if(!editable||busy)return false
     const before={vms:loaded.proposed_vms,flows:loaded.proposed_flows,existing:loaded.existing_changes}
     if(JSON.stringify(before.vms)===JSON.stringify(vms)&&JSON.stringify(before.flows)===JSON.stringify(links)
-      &&JSON.stringify(before.existing.map(c=>({kind:c.kind,id:c.id,action:c.action,fields:c.fields})))===JSON.stringify(existing.map(c=>({kind:c.kind,id:c.id,action:c.action,fields:c.fields}))))return true
+      &&JSON.stringify(before.existing.map(existingInput))===JSON.stringify(existing.map(existingInput)))return true
     setBusy(true);setError('')
     try{
       const next=await request<Details>(path+'/'+id,{method:'PUT',body:JSON.stringify({
         ...revision,title:loaded.title,description:loaded.description,required_services:loaded.required_services,
-        proposed_vms:vms,proposed_flows:links,existing_changes:existing,
+        proposed_vms:vms,proposed_flows:links,existing_changes:existing.map(existingInput),
       })})
       setRow(next);setRoute(next.required_services);update(next)
-      setTool(null);setViewFlowId('');setSelectedVMId('');setMenu(null);setDragPositions({})
+      setTool(null);setViewFlowId('');setSelectedVMId('');setSelectedSegmentId('');setMenu(null);setDragPositions({})
       if(action==='edit'){setUndoStack(stack=>[...stack.slice(-39),before]);setRedoStack([])}
       else if(action==='undo'){setUndoStack(stack=>stack.slice(0,-1));setRedoStack(stack=>[...stack.slice(-39),before])}
       else {setRedoStack(stack=>stack.slice(0,-1));setUndoStack(stack=>[...stack.slice(-39),before])}
@@ -421,7 +446,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
       <div className="decisionCanvas">{nodes.length?<ReactFlow nodes={measurements.apply(nodes)} edges={edges} onNodesChange={changes=>{
         measurements.record(changes)
         if(!editable||busy)return
-        const positionChanges=changes.filter(change=>change.type==='position'&&change.position&&proposedVmIds.has(change.id))
+        const positionChanges=changes.filter(change=>change.type==='position'&&change.position&&(proposedVmIds.has(change.id)||(frameEditable&&isFrame(change.id))))
         if(positionChanges.length)setDragPositions(previous=>{
           const next={...previous}
           for(const change of positionChanges)if(change.type==='position'&&change.position){
@@ -429,11 +454,20 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
           }
           return next
         })
-      }} nodeTypes={diagramPortNodes} edgeTypes={decisionEdgeTypes} connectionMode={ConnectionMode.Loose} nodesDraggable={editable&&!busy} nodesConnectable={editable&&!busy} deleteKeyCode={null}
-        onNodeDragStop={(_,node)=>{if(proposedVmIds.has(node.id))void moveProposedVm(node.id,node.position)}}
-        onNodeClick={(_,node)=>inspectVM(node.id)}
+      }} nodeTypes={decisionNodeTypes} edgeTypes={decisionEdgeTypes} connectionMode={ConnectionMode.Loose} nodesDraggable={editable&&!busy} nodesConnectable={editable&&!busy} deleteKeyCode={null}
+        onNodeDragStop={(_,node)=>{
+          if(proposedVmIds.has(node.id))void moveProposedVm(node.id,node.position)
+          else if(isFrame(node.id)){
+            const frame=frames.find(f=>f.change.id===segmentId(node.id))
+            setDragPositions({})
+            if(frame&&frameEditable&&canDiscardForm()&&(Math.abs(node.position.x-frame.geometry.x)>=0.5||Math.abs(node.position.y-frame.geometry.y)>=0.5))
+              saveGeometry(frame.change.id,{...frame.geometry,...node.position})
+          }
+        }}
+        onNodeClick={(_,node)=>{if(isFrame(node.id))inspectSegment(segmentId(node.id));else inspectVM(node.id)}}
         onNodeContextMenu={(event,node)=>{
           event.preventDefault()
+          if(isFrame(node.id)){inspectSegment(segmentId(node.id));return}
           setMenu({kind:'vm',id:node.id,x:Math.min(event.clientX,window.innerWidth-250),y:Math.min(event.clientY,window.innerHeight-210)})
         }}
         onEdgeContextMenu={(event,edge)=>{
@@ -443,14 +477,15 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
         }}
         onConnectStart={()=>setDrawing(true)} onConnectEnd={()=>setDrawing(false)} onConnect={connect}
         onEdgeClick={(_,edge)=>{if(edge.id===previewId)return;const f=lines.find(f=>f.id===edge.id);if(f)inspectFlow(f)}}
-        isValidConnection={c=>c.source!==c.target} fitView><AutoFit layoutKey={id} settleDelayMs={0} suspended={drawing}/><Background gap={20}/><Controls showInteractive={false}/></ReactFlow>:<p>В этой системе пока нет компонентов.</p>}
+        isValidConnection={c=>c.source!==c.target&&positions.has(c.source)&&positions.has(c.target)} fitView><AutoFit layoutKey={id} settleDelayMs={0} suspended={drawing}/><Background gap={20}/><Controls showInteractive={false}/></ReactFlow>:<p>В этой системе пока нет компонентов.</p>}
         {editable&&<div role="toolbar" aria-label="Инструменты решения" className="decisionTools">
           <button type="button" disabled={busy} title="Выбрать объект" aria-label="Выбрать объект" onClick={selectTool}><MousePointer2 size={16}/> Выбрать</button>
           <button type="button" disabled={busy} onClick={()=>openNewVM(blankVM())}><Monitor size={15}/> ＋ ВМ</button>
           <button type="button" disabled={busy} onClick={()=>openFlow(emptyFlow)}><GitBranch size={15}/> ＋ Поток</button>
+          {loaded.eligible_segments&&<button type="button" disabled={busy} onClick={()=>planExistingChange('new_segment',crypto.randomUUID())}>＋ Сеть</button>}
           <button type="button" data-decision-undo title="Отменить последнее изменение черновика (Ctrl+Z)" aria-label="Отменить изменение черновика" disabled={busy||!undoStack.length} onClick={undoProposal}><Undo2 size={16}/></button>
           <button type="button" data-decision-redo title="Повторить изменение черновика (Ctrl+Shift+Z)" aria-label="Повторить изменение черновика" disabled={busy||!redoStack.length} onClick={redoProposal}><Redo2 size={16}/></button>
-          <span className="decisionToolCount" title="Действующая архитектура отображается только для чтения">{row.proposed_vms.length} объектов · {row.proposed_flows.length} потоков</span>
+          <span className="decisionToolCount" title="Действующая архитектура отображается только для чтения">{row.proposed_vms.length} объектов · {row.proposed_flows.length} потоков{frames.length>0?' · '+frames.length+' сетей':''}</span>
         </div>}
         {menu&&<div className="decisionContextMenu" role="menu" aria-label="Действия с объектом" style={{position:'fixed',left:Math.max(8,menu.x),top:Math.max(8,menu.y),zIndex:250}}>
           <button type="button" role="menuitem" onClick={()=>{
@@ -484,7 +519,15 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
       {tab==='items'?<>
         {row.description&&<p>{row.description}</p>}
         {schema&&<details><summary>Размещение по техрешению</summary>{decisionSystems.map(entry=><div key={entry.id}>{proposedSystems.length>0&&<h4>{entry.name}{entry.id!==loaded.system_id?' · проектируемая ИС':''}</h4>}<SystemComposition flows={lines.filter(flow=>currentChanges.get('flow:'+flow.id)?.action!=='remove')} items={compositionItems.filter(item=>item.system_id===entry.id)} onOpen={inspectVM}/></div>)}</details>}
-        {schema&&selectedVM?<section className="decisionVmDetails" aria-label={isHost(selectedVM.kind)?'Паспорт выбранной ВМ':'Паспорт компонента'}>
+        {schema&&selectedFrame?<section className="decisionVmDetails" aria-label="Проектный сетевой сегмент">
+          <h4>{segmentLabel(selectedFrame.change.after?.kind)} · {selectedFrame.change.after?.name}</h4>
+          <small>Проектная рамка. Расположение объектов внутри не определяет сетевое подключение.</small>
+          {(!loaded.registry_scope_limited||loaded.can_plan_nics)?<div><strong>Явные проектные подключения NIC</strong>{linkedNics(selectedFrame.change.id).map(nic=><div key={nic.id}>{choices.find(vm=>vm.id===nic.after?.item_id)?.name||'Компонент'} · {nic.after?.name}</div>)}{!linkedNics(selectedFrame.change.id).length&&<p>Пока не заданы.</p>}</div>:<small>Сведения о NIC недоступны в текущей области прав.</small>}
+          {frameEditable?<NetworkGeometryForm value={segmentForm} onChange={setSegmentForm} busy={busy} dirty={frameDirty}
+            onSave={geometry=>saveGeometry(selectedFrame.change.id,geometry)}
+            onReset={selectedFrame.change.geometry?()=>{if(canDiscardForm())saveGeometry(selectedFrame.change.id,null)}:undefined}/>:<small>Расположение: {selectedFrame.geometry.x}, {selectedFrame.geometry.y}; {selectedFrame.geometry.width} × {selectedFrame.geometry.height}</small>}
+          <button type="button" onClick={()=>planExistingChange('new_segment',selectedFrame.change.id)}>План сегмента</button>
+        </section>:schema&&selectedVM?<section className="decisionVmDetails" aria-label={isHost(selectedVM.kind)?'Паспорт выбранной ВМ':'Паспорт компонента'}>
           <h4>{selectedProposedVM?(isHost(selectedProposedVM.kind)?'Проектируемая ВМ':'Проектируемый компонент'):['vm','server','host'].includes(selectedVM.kind)?'Действующая ВМ или сервер':'Действующий компонент'}</h4>
           {selectedProposedVM&&editable?<form onSubmit={event=>{event.preventDefault();saveVMProperties()}}>
             <label>{isHost(vmForm.kind)?'Имя проектируемой ВМ':'Имя компонента'}<input aria-label={isHost(vmForm.kind)?'Имя проектируемой ВМ':'Имя компонента'} required maxLength={250} value={vmForm.name} onChange={event=>setVmForm({...vmForm,name:event.target.value})}/></label>
@@ -572,10 +615,11 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
             <button onClick={()=>{openSchema();inspectFlow(f)}}>{f.name}</button><small>Новый поток</small>
             <small className="decisionFlowSummary">{choices.find(i=>i.id===f.source_id)?.name||'Компонент'} → {choices.find(i=>i.id===f.target_id)?.name||'Компонент'}{[f.protocol,f.port].some(Boolean)&&' · '+[f.protocol,f.port].filter(Boolean).join(' ')}</small>
           </div>)}
-          {!row.proposed_vms.length&&!row.proposed_flows.length&&<p>В черновике пока нет изменений.</p>}
+          {frames.map(({change})=><div className="decisionItem" key={change.id}><button type="button" onClick={()=>{openSchema();inspectSegment(change.id)}}>{change.after?.name}</button><small>{segmentLabel(change.after?.kind)} · проект</small></div>)}
+          {!row.proposed_vms.length&&!row.proposed_flows.length&&!row.existing_changes.length&&<p>В черновике пока нет изменений.</p>}
         </>}
         {!schema&&<button onClick={openSchema}>Открыть схему</button>}
-        {editable&&!tool&&!vmFormDirty&&(row.proposed_vms.length+row.proposed_flows.length+row.existing_changes.length>0)&&<button className="primary" disabled={busy||routeChanged} title={routeChanged?'Сохраните изменённый маршрут согласования на вкладке «Согласование»':undefined} onClick={()=>void change('/submit',revision)}>На согласование</button>}
+        {editable&&!tool&&!vmFormDirty&&!frameDirty&&(row.proposed_vms.length+row.proposed_flows.length+row.existing_changes.length>0)&&<button className="primary" disabled={busy||routeChanged} title={routeChanged?'Сохраните изменённый маршрут согласования на вкладке «Согласование»':undefined} onClick={()=>void change('/submit',revision)}>На согласование</button>}
       </>:tab==='changes'?<section className="decisionChanges" aria-label="Изменения технического решения">
         <div className="decisionActions workspaceActionBar"><h4>Предлагаемые изменения</h4><button type="button" onClick={downloadDocument}>Скачать техническое решение (.md)</button></div>
         <p>Действующая архитектура остаётся без изменений. Новые объекты появятся в реестре только после отдельного подтверждённого внедрения.</p>
@@ -602,6 +646,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
           onSave={existing=>writeProposal(row.proposed_vms,row.proposed_flows,'edit',existing)}
           onFocus={(kind,id)=>{
             if(kind==='vm'){setTab('items');openSchema();inspectVM(id)}
+            else if(kind==='new_segment'){openSchema();inspectSegment(id)}
             else {const f=baseFlows.find(item=>item.id===id);if(f){setTab('items');openSchema();inspectFlow(f)}}
           }}/>
         {row.status==='published'&&<DecisionReconciliation key={row.id+':'+row.revision} id={row.id} revision={row.revision} request={request} systemId={row.system_id} items={items} flows={flows}/>}

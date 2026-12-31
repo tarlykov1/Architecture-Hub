@@ -59,6 +59,15 @@ LENGTHS = {
 }
 
 
+class ProjectNetworkGeometry(BaseModel):
+    """Presentation only; never included in the before/after network passport."""
+    model_config = ConfigDict(extra="forbid")
+    x: float = Field(ge=-100000, le=100000, allow_inf_nan=False)
+    y: float = Field(ge=-100000, le=100000, allow_inf_nan=False)
+    width: float = Field(ge=140, le=10000, allow_inf_nan=False)
+    height: float = Field(ge=90, le=10000, allow_inf_nan=False)
+
+
 class ExistingChangeInput(BaseModel):
     """Client sends desired changes; the backend owns original fact snapshots."""
     model_config = ConfigDict(extra="forbid")
@@ -70,9 +79,12 @@ class ExistingChangeInput(BaseModel):
     before: dict[str, str] | None = None
     after: dict[str, str] | None = None
     impacts: list[str] | None = None
+    geometry: ProjectNetworkGeometry | None = None
 
     @model_validator(mode="after")
     def validate_fields(self):
+        if self.geometry is not None and self.kind != "new_segment":
+            raise ValueError("Geometry is only valid for a project network frame")
         allowed = {
             "system": SYSTEM_FIELDS, "vm": VM_FIELDS,
             "flow": FLOW_FIELDS, "segment": SEGMENT_FIELDS, "business_link": {"role"},
@@ -356,8 +368,18 @@ def compare_registered_change(
         if change.kind in NEW_ARCHITECTURE_KINDS:
             if new_architecture_id_exists(change.kind, change.id, db):
                 raise HTTPException(409, "Proposed object ID already exists in the live register")
-            output.append({"kind": change.kind, "id": str(change.id), "action": "create",
-                           "fields": change.fields, "before": {}, "after": dict(change.fields), "impacts": []})
+            entry = {"kind": change.kind, "id": str(change.id), "action": "create",
+                     "fields": change.fields, "before": {}, "after": dict(change.fields), "impacts": []}
+            if change.kind == "new_segment":
+                # Older clients omit geometry; retain it. Explicit null resets
+                # only the presentation, including undo to a default position.
+                if "geometry" in change.model_fields_set:
+                    geometry = change.geometry.model_dump(mode="json") if change.geometry is not None else None
+                else:
+                    geometry = existing.get((change.kind, str(change.id)), {}).get("geometry")
+                if geometry is not None:
+                    entry["geometry"] = geometry
+            output.append(entry)
             continue
         if change.kind == "new_business_link":
             after = proposed_business_link(row.system_id, change.id, change.fields["role"], db)

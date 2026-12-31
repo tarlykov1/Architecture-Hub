@@ -6,6 +6,7 @@ export type DecisionBusinessProcess={id:string;name:string}
 export type DecisionBusinessLink={id:string;name:string;role:string}
 export type DecisionSegment={id:string;name:string;kind:'zone'|'vlan'|'vrf';description:string}
 type System={id:string;name:string;description?:string}
+export type ProjectNetworkGeometry={x:number;y:number;width:number;height:number}
 export type ExistingChange={
   id:string
   kind:ExistingKind
@@ -14,8 +15,12 @@ export type ExistingChange={
   before:Record<string,string>
   after:Record<string,string>|null
   impacts?:string[]
+  geometry?:ProjectNetworkGeometry|null
 }
-export type ExistingInput=Pick<ExistingChange,'id'|'kind'|'action'|'fields'>
+export type ExistingInput=Pick<ExistingChange,'id'|'kind'|'action'|'fields'|'geometry'>
+export function existingInput(c:ExistingInput):ExistingInput{
+  return {id:c.id,kind:c.kind,action:c.action,fields:c.fields,...(c.kind==='new_segment'?{geometry:c.geometry??null}:{})}
+}
 
 type Vm={id:string;name:string;kind:string;system_id:string;description?:string;details?:Record<string,unknown>}
 type Flow={id:string;name:string;source_id:string;target_id:string;protocol:string;port:string;data_description?:string;security?:string;schedule?:string;verification?:string}
@@ -73,9 +78,9 @@ export function DecisionExistingChanges({
   busy:boolean
   onSave:(changes:ExistingInput[])=>Promise<boolean>
   onDirtyChange?:(dirty:boolean)=>void
-  onFocus?:(kind:'vm'|'flow',id:string)=>void
+  onFocus?:(kind:'vm'|'flow'|'new_segment',id:string)=>void
   scopeLimited?:boolean
-  initialTarget?:{kind:'vm'|'flow';id:string}|null
+  initialTarget?:{kind:'vm'|'flow'|'new_segment';id:string}|null
 }){
   const local=useMemo(()=>items.filter(i=>i.system_id===systemId),[items,systemId])
   const localIds=useMemo(()=>new Set(local.map(i=>i.id)),[local])
@@ -184,11 +189,9 @@ export function DecisionExistingChanges({
     }
     setError('')
     const next:ExistingInput={
-      id,kind,action,fields:action==='remove'?{}:fields,
+      id,kind,action,fields:action==='remove'?{}:fields,...(kind==='new_segment'?{geometry:selectedChange?.geometry??null}:{}),
     }
-    const accepted=await onSave([...changes.filter(c=>c.id!==id||c.kind!==kind).map(c=>({
-      id:c.id,kind:c.kind,action:c.action,fields:c.fields,
-    })),next])
+    const accepted=await onSave([...changes.filter(c=>c.id!==id||c.kind!==kind).map(existingInput),next])
     if(accepted)setEditing(false)
   }
   const count=existingSummary(changes)
@@ -218,15 +221,13 @@ export function DecisionExistingChanges({
             {change.impacts.map(x=><span key={x}>{x}</span>)}
           </div>}
           <div className="decisionExistingActions">
-            {onFocus&&(change.kind==='vm'||change.kind==='flow')&&<button type="button" onClick={()=>{
+            {onFocus&&(change.kind==='vm'||change.kind==='flow'||change.kind==='new_segment')&&<button type="button" onClick={()=>{
               if(unsaved&&!window.confirm('Отбросить несохранённые изменения перед переходом на схему?'))return
-              if(change.kind==='vm'||change.kind==='flow')onFocus(change.kind,change.id)
+              if(change.kind==='vm'||change.kind==='flow'||change.kind==='new_segment')onFocus(change.kind,change.id)
             }}>На схеме</button>}
             {editable&&<button type="button" disabled={busy} onClick={()=>{
               if(!window.confirm('Убрать запланированное изменение? Действующий объект останется без изменений.'))return
-              void onSave(changes.filter(c=>c.id!==change.id||c.kind!==change.kind).map(c=>({
-                id:c.id,kind:c.kind,action:c.action,fields:c.fields,
-              })))
+              void onSave(changes.filter(c=>c.id!==change.id||c.kind!==change.kind).map(existingInput))
             }}>Отменить план</button>}
           </div>
         </article>

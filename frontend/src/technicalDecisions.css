@@ -120,3 +120,9 @@
 .decisionAdr textarea{max-width:100%;width:100%;box-sizing:border-box}
 .decisionPreviewNote{display:block;border-left:3px solid #b36a12;padding:6px 9px;background:#fff8e9;line-height:1.4}
 .decisionFlowFields select{min-width:0;width:100%}
+/* A project frame is only a diagram annotation. Its transparent interior
+   never intercepts component/flow interaction. Only its header is interactive. */
+.decisionNetworkFrame{width:100%;height:100%;box-sizing:border-box;border:2px dashed currentColor;border-radius:12px;background:color-mix(in srgb,currentColor 8%,transparent);pointer-events:none}
+.decisionNetworkHeader{pointer-events:auto;display:flex;align-items:center;gap:7px;flex-wrap:wrap;padding:6px 8px;max-width:100%;font-size:12px;cursor:grab;background:rgba(255,255,255,.92);border-radius:9px 9px 0 0}
+.decisionNetworkHeader button{font-weight:650;color:inherit;background:transparent;border:0;padding:2px 3px;text-align:left;overflow-wrap:anywhere;max-width:100%}
+.decisionNetworkHeader small{margin-left:auto;font-size:10px;font-weight:600}

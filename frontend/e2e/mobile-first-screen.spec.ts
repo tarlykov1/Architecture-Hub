@@ -4,14 +4,16 @@ import {publicDemoResponse} from '../src/publicDemo'
 test('mobile workspaces show the first record or canvas before scrolling',async({page})=>{
   await page.setViewportSize({width:390,height:680})
   await page.addInitScript(()=>sessionStorage.setItem('architecture-hub:access-token:session','browser-ci-development-token'))
-  await page.route('**/api/**',route=>{
+  await page.route('**/api/**',async route=>{
     const path=new URL(route.request().url()).pathname
+    // A delayed collection must not let an empty placeholder pass as a record.
+    if(path==='/api/objects')await new Promise(resolve=>setTimeout(resolve,250))
     const data=path==='/api/auth/me'?{role:'admin',auth_kind:'development'}:publicDemoResponse(path)
     return route.fulfill({json:data})
   })
-  for(const [path,content] of [
-    ['/systems','.systemsTable tbody tr'],
-    ['/networks','.networkTable tbody tr'],
+  for(const [path,content,record] of [
+    ['/systems','.systemsTable tbody tr:has(button.entityName)','Демо: портал сотрудников'],
+    ['/networks','.networkTable tbody tr:has(button.entityName)','DEMO-ZONE'],
     ['/flows?map=flows','.homeMapGraph'],
     ['/topology','.topologyCanvas'],
     ['/','.homeMapGraph'],
@@ -19,8 +21,14 @@ test('mobile workspaces show the first record or canvas before scrolling',async(
     await page.goto(path)
     const first=page.locator(content).first()
     await expect(first).toBeVisible()
-    const box=await first.boundingBox()
-    expect(box!.y,path).toBeLessThan(340)
+    if(record)await expect(first.getByRole('button',{name:record,exact:true})).toBeVisible()
+    // Rendering may replace a node between a visibility check and geometry read.
+    // Never pass on null or on a placeholder; keep the original viewport limit.
+    await expect.poll(async()=>{
+      const box=await first.boundingBox()
+      return box?.y??Infinity
+    },{message:path}).toBeLessThan(340)
+    expect(await page.evaluate(()=>window.scrollY),path).toBe(0)
     expect(await page.evaluate(()=>document.documentElement.scrollWidth),path).toBeLessThanOrEqual(391)
   }
   await page.goto('/flows?map=flows')

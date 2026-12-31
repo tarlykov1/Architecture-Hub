@@ -220,12 +220,13 @@ test('QA-WORK: an archived vote stays attached to its revision in the exported d
   expect(markdown).toContain('| ВМ · removed-vm |')
 })
 
-test('QA-WORK: plan only description of NIC-linked segment, reload and export without registry writes',async({page,request})=>{
+test('QA-WORK: plan only description of shared NIC-linked segment, reload and export without registry writes',async({page,request})=>{
   const {title,vm,external,url}=await setup(request)
   const vlan=await created(request,'/networks',{kind:'vlan',name:'QA-WORK-linked-'+vm.id,description:'Описание в реестре'})
   const foreign=await created(request,'/networks',{kind:'vlan',name:'QA-WORK-other-'+external.id})
   const nic=await created(request,'/network-interfaces',{item_id:vm.id,name:'test local interface',vlan_id:vlan.id})
   await created(request,'/network-interfaces',{item_id:external.id,name:'test external interface',vlan_id:foreign.id})
+  await created(request,'/network-interfaces',{item_id:external.id,name:'test shared interface',vlan_id:vlan.id})
   const {inspector,planner}=await open(page,title)
   await planner.getByRole('combobox',{name:'Тип изменяемого объекта'}).selectOption('segment')
   const candidates=planner.getByRole('combobox',{name:'Действующий объект для изменения'})

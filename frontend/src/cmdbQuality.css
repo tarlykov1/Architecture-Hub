@@ -19,3 +19,11 @@
 .cmdbQualityTable progress{display:block;width:85px;height:8px;margin-top:8px;accent-color:var(--hub-accent,#6554bd)}
 .cmdbQualityPagination{margin-top:12px;justify-content:center}
 @media(max-width:700px){.cmdbQualityPanel{margin:8px;padding:10px}.cmdbQualityFilters,.cmdbQualityMetrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.cmdbQualityMetrics button{padding:9px}.cmdbQualityMetrics strong{font-size:22px}}
+.cmdbPortfolioSetup{padding:12px;border:1px solid var(--hub-line,#dedee7);border-radius:8px;margin:12px 0}
+.cmdbPortfolioSetup h4{margin:0 0 8px}
+.cmdbPortfolioSetup ul{padding-left:22px}
+.cmdbPortfolioSetup label{display:grid;gap:6px;max-width:560px}
+.cmdbPortfolioSetup input{width:100%;min-width:0}
+.cmdbPortfolioFilters{grid-template-columns:repeat(2,minmax(0,1fr))}
+.cmdbPortfolioTable{min-width:980px}
+.cmdbPortfolioTable th{white-space:normal;min-width:100px}

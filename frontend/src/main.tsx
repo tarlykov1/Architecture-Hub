@@ -183,6 +183,7 @@ function readBusinessView() {
 function App() {
   useWorkspaceKeyboard()
   const [qualityOpen,setQualityOpen]=useState(false)
+  const [qualityRefresh,setQualityRefresh]=useState(0)
   const [cmdbPassportId,setCmdbPassportId]=useState('')
   const [componentGroupMode,setComponentGroupMode]=useState<'auto'|'environment'|'zone'|'components'>('auto')
   const [expandedComponentGroup,setExpandedComponentGroup]=useState('')
@@ -1185,7 +1186,14 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     {layer==='systems'&&<button type="button" className="mobileSystemsFilterToggle" aria-expanded={systemFiltersOpen} aria-controls="systems-security-filters" onClick={()=>setSystemFiltersOpen(open=>!open)}>
       Фильтры{activeSystemFilters>0?' · '+activeSystemFilters:''}
     </button>}
-    {layer==='systems'&&!equipmentOpen&&!systemsShowTechnologyInventory&&tokenReady&&canOpenSection(authProfile,tokenReady,'systems')&&<button type="button" className="systemQualityToggle" aria-label={qualityOpen?'Скрыть качество CMDB':'Качество данных CMDB'} aria-expanded={qualityOpen} onClick={()=>setQualityOpen(v=>!v)}>{qualityOpen?'Скрыть качество':'Качество CMDB'}</button>}
+    {layer==='systems'&&!equipmentOpen&&!systemsShowTechnologyInventory&&tokenReady&&canOpenSection(authProfile,tokenReady,'systems')&&<button type="button" className="systemQualityToggle" aria-label={qualityOpen?'Скрыть качество CMDB':'Качество данных CMDB'} aria-expanded={qualityOpen} onClick={()=>{
+      if(qualityOpen){
+        const portfolio=document.querySelector('.cmdbPortfolioPanel')
+        if(portfolio?.matches('[data-workspace-save-pending="true"]'))return
+        if(portfolio?.matches('[data-workspace-draft="true"]')&&!window.confirm('Не сохранять причину настройки портфеля?'))return
+      }
+      setQualityOpen(v=>!v)
+    }}>{qualityOpen?'Скрыть качество':'Качество CMDB'}</button>}
     {(layer==='systems'||layer==='infrastructure')&&<select aria-label="Фильтр типа объекта" value={workspaceKind} onChange={e=>setWorkspaceKind(e.target.value)}><option value="all">Все типы</option>{Array.from(new Set((layer==='systems'?objects:infra).map(x=>x.kind))).sort().map(k=><option key={k} value={k}>{cmdbKinds.find(kind=>kind.id===k)?.label||({system:'Информационная система',vm:'Виртуальная машина',database:'База данных',application:'Приложение',service:'Сервис',server:'Сервер',queue:'Очередь'} as Record<string,string>)[k]||k}</option>)}</select>}
     {layer==='flows'&&<select aria-label="Фильтр достоверности" value={workspaceVerified} onChange={e=>setWorkspaceVerified(e.target.value)}><option value="all">Все статусы</option><option value="draft">Черновик</option><option value="assumed">Предположение</option><option value="verified">Подтверждено</option></select>}
     <button type="button" onClick={()=>{setWorkspaceQuery('');setWorkspaceKind('all');setWorkspaceVerified('all');if(layer==='systems'){setSystemPdFilter('all');setSystemProtectionFilter('all')}}} disabled={!workspaceQuery&&workspaceKind==='all'&&workspaceVerified==='all'&&(layer!=='systems'||(systemPdFilter==='all'&&systemProtectionFilter==='all'))}>Сбросить</button>
@@ -1725,9 +1733,9 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
 
           <label className="mobileFullSystemTable"><input type="checkbox" checked={fullSystemTable} onChange={event=>setFullSystemTable(event.target.checked)}/> Все столбцы реестра</label>
         </div></div>}
-        {qualityOpen&&!equipmentOpen&&!systemsShowTechnologyInventory&&tokenReady&&canSee('systems')&&<CmdbQuality request={request}
+        {qualityOpen&&!equipmentOpen&&!systemsShowTechnologyInventory&&tokenReady&&canSee('systems')&&<CmdbQuality request={request} refreshKey={qualityRefresh} canManageSchema={canWrite('systems')&&authProfile?.auth_kind!=='open_access'&&(authProfile?.role==='admin'||authProfile?.auth_kind==='development')}
           canOpen={key=>{const [kind,id]=key.split(':');return kind==='system'?objects.some(o=>o.id===id):kind==='component'&&canSee('infrastructure')?infra.some(o=>o.id===id):kind==='process'&&canSee('business')&&processes.some(o=>o.id===id)}}
-          onOpen={key=>{const [kind,id]=key.split(':');if(!leaveWorkspace())return;if(kind==='component'){setComponentInspectId(id);setComponentInspectTab('governance')}else if(kind==='system'||kind==='process'){setCmdbPassportId(key)}}}/>}
+          onOpen={key=>{const [kind,id]=key.split(':');if(!leaveWorkspace())return;setQualityOpen(true);if(kind==='component'){setComponentInspectId(id);setComponentInspectTab('governance')}else if(kind==='system'||kind==='process'){setCmdbPassportId(key)}}}/>}
         {equipmentOpen&&canSee('networks') ? <NetworkPathCatalog inventory initialAssetId={inventoryAssetId} systems={objects} canEditAssets={canWrite('networks')} request={request} flows={flows} components={infra} interfaces={nics} segments={segments} initialFlowId={selectedFlow} onClose={()=>setEquipmentOpen(false)}/> : systemsShowTechnologyInventory ? <TechnologyInventory request={request} onOpenSystem={id=>{setSystemsShowTechnologyInventory(false);setSelected(id);setInspectorOpen(true);setPanelTab('technologies')}}/> : <div className="systemsTableWrap">
                 <table className="workspaceTable systemsTable"><thead><tr><th>Система</th><th>Тип</th><th>Статус</th><th>ПДн</th><th>УЗ ПДн</th><th>Класс ГИС</th><th>Внутренний класс ИБ</th><th>Компоненты</th><th>Действия</th></tr></thead><tbody>
           {registrySystems.map(o=><tr key={o.id} className={inspectorOpen && selected === o.id ? 'inspectedRow' : undefined}><td><button type="button" className="systemNameLink entityName" onClick={()=>{setSelected(o.id);setInspectorOpen(true);setPanelTab('overview')}}><span className="systemNameWithLogo"><SystemLogo size="small" logo={logoFromAttributes(o.attributes)}/>{o.name}</span></button>{o.description&&<small className="systemDescription">{o.description}</small>}</td><td>{o.kind==='system'?'ИС':o.kind||'ИС'}</td><td><span className="tag">{({active:'Действует',draft:'Черновик',planned:'Планируется',retired:'Выведена'} as Record<string,string>)[o.status]||o.status||'Не указан'}</span></td><td><SystemSecurityMarker profile={readSystemSecurity(o.attributes)}/></td><td>{readSystemSecurity(o.attributes).personal_data==='yes'?pdnLevelLabel(readSystemSecurity(o.attributes).pdn_level):'—'}</td><td>{gisClassLabel(readSystemSecurity(o.attributes).gis_class)}</td><td>{readSystemSecurity(o.attributes).internal_class||'—'}</td><td>{infra.filter(i=>i.system_id===o.id).length}</td><td><div className="systemRowActions"><button type="button" onClick={()=>{setSelected(o.id);setInspectorOpen(true);setPanelTab('overview')}}>Паспорт</button><button type="button" onClick={()=>{if(!leaveWorkspace())return;setViewSystem(o.id);setComponentView('diagram');setLayer('infrastructure');setInspectorOpen(false)}}>Компоненты</button>{canSee('infrastructure')&&<button onClick={()=>openResourceMap(o.id)}>Ресурсная карта</button>}{canSee('home')&&<button type="button" onClick={()=>openSystemDependencies(o.id)}>Схема зависимостей</button>}</div></td></tr>)}
@@ -2085,7 +2093,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
       const row=kind==='system'?objects.find(o=>o.id===id):kind==='process'&&canSee('business')?processes.find(o=>o.id===id):undefined
       return row?<CmdbPassportDrawer key={cmdbPassportId} ciId={cmdbPassportId} name={row.name} request={request}
         canEdit={canWrite('systems')} canManageSchema={canWrite('systems')&&(authProfile?.role==='admin'||authProfile?.auth_kind==='development')}
-        onClose={()=>setCmdbPassportId('')}/>:null
+        onClose={()=>{setCmdbPassportId('');setQualityRefresh(v=>v+1)}}/>:null
     })()}
     {businessEditorOpen&&<div className="editorBackdrop" onClick={()=>!businessSaving&&setBusinessEditorOpen(false)}><div className="editorDialog architectureDrawer" role="dialog" aria-modal="true" aria-label="Редактор бизнес-процесса" onClick={e=>e.stopPropagation()}><DrawerHeader context={processes.find(p=>p.id===businessEditId)?.name}
       title={businessEditId?'Редактировать бизнес-процесс':'Новый бизнес-процесс'} busy={businessSaving}

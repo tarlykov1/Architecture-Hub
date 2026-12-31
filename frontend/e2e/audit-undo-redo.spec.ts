@@ -75,6 +75,7 @@ test('AH-QA-19: moving an existing VM restores coordinates and clears history af
   await tools.getByRole('button',{name:'Повторить действие'}).click()
   await expect.poll(async()=> (await position()).x).toBeCloseTo(moved.x,0)
   await tools.getByRole('button',{name:'Сохранить расположение'}).click()
+  await expect(board.getByRole('status')).toContainText('Расположение схемы сохранено.')
   await expect(tools.getByRole('button',{name:'Отменить действие'})).toBeDisabled()
   await expect(tools.getByRole('button',{name:'Повторить действие'})).toBeDisabled()
   const layout=await page.request.get(api+'/api/board/layout/'+system)
@@ -161,10 +162,36 @@ for(const kind of ['vrf','vlan'] as const)test('AH-QA-19: resize and move '+kind
   await expect(redo).toBeDisabled()
   const readLayout=async()=>(await (await page.request.get(api+'/api/board/layout/'+system)).json()).positions as Record<string,{x:number;width:number}>
   expect((await readLayout())['network:'+network]).toMatchObject({x:30,width:600})
-  await tools.getByRole('button',{name:'Сохранить расположение'}).click()
-  await expect(tools.getByRole('button',{name:'Отменить действие'})).toBeDisabled()
+  // The disabled Undo button is also rendered while a PUT is pending;
+  // it is not evidence that the server has committed the new geometry.
+  // Hold the real request and prove the old layout remains until it finishes.
+  const finalWidth=await node.evaluate(el=>parseFloat((el as HTMLElement).style.width))
+  expect(finalWidth).toBeGreaterThan(600)
+  const saveButton=tools.getByRole('button',{name:'Сохранить расположение'})
+  let release!:()=>void
+  const gate=new Promise<void>(resolve=>{release=resolve})
+  await page.route('**/api/board/layout/'+system,async route=>{
+    if(route.request().method()==='PUT')await gate
+    await route.continue()
+  })
+  const isSave=(request:import('@playwright/test').Request)=>request.method()==='PUT'&&request.url().endsWith('/api/board/layout/'+system)
+  const pendingRequest=page.waitForRequest(isSave)
+  const savedResponse=page.waitForResponse(response=>isSave(response.request()))
+  try{
+    await saveButton.click()
+    await pendingRequest
+    await expect(saveButton).toBeDisabled()
+    await expect(undo).toBeDisabled()
+    expect((await readLayout())['network:'+network]).toMatchObject({x:30,width:600})
+  }finally{release()}
+  const response=await savedResponse
+  expect(response.status(),await response.text()).toBe(200)
+  await expect(board.getByRole('status')).toContainText('Расположение схемы сохранено.')
+  await expect(undo).toBeDisabled()
+  await expect(saveButton).toBeDisabled()
   const saved=await readLayout()
   expect(saved['network:'+network].width).toBeGreaterThan(600)
+  expect(saved['network:'+network].width).toBeCloseTo(finalWidth,2)
   expect(saved['network:'+network].x).toBeCloseTo(movedX,2)
   await page.getByRole('button',{name:'Завершить редактирование'}).click()
   await page.reload()

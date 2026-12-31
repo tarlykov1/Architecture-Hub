@@ -4187,7 +4187,7 @@ app.include_router(monitoring_router)
 # "Published" publishes an approved document/diagram, never deploys a VM or flow.
 REVIEW_SERVICES = {"engineer", "security", "business_owner", "architect"}
 from .decision_change_plans import (
-    ExistingChangeInput, compare_registered_change, eligible_business_links, eligible_business_processes,
+    ExistingChangeInput, NEW_ARCHITECTURE_KINDS, compare_registered_change, eligible_business_links, eligible_business_processes,
     eligible_segments, read_staged, reconcile_existing_changes, ProposalMapping,
     normalize_proposal_mappings, reconcile_new_proposals,
     staged_architecture_stale, verify_staged_architecture, write_staged,
@@ -4253,7 +4253,7 @@ class DecisionImplementationInput(TechnicalDecisionTransition):
 
 class TechnicalDecisionCommentInput(BaseModel):
     body: str = Field(min_length=1, max_length=2000)
-    anchor_kind: Literal["decision", "vm", "flow", "system", "segment", "business_link"] = "decision"
+    anchor_kind: Literal["decision", "vm", "flow", "system", "segment", "business_link", "new_system", "new_segment"] = "decision"
     anchor_id: str = Field(default="", max_length=100)
 
 
@@ -4459,6 +4459,7 @@ def _can_read_decision_layer(request: Request, layer: str) -> bool:
 _DECISION_CHANGE_LAYERS = {
     "system": "systems", "vm": "infrastructure", "flow": "flows",
     "segment": "networks", "business_link": "business", "new_business_link": "business",
+    "new_system": "systems", "new_segment": "networks",
 }
 
 
@@ -4619,8 +4620,9 @@ def _implementation_matches(row: TechnicalDecision, db: Session, checks: list[di
                             new_checks: list[dict[str, Any]]) -> bool:
     # Hidden or unsupported items must not disappear from the acceptance scope.
     return (bool(checks or new_checks)
-            and len(checks) == len(read_staged(row, db))
-            and len(new_checks) == len(row.proposed_vms) + len(row.proposed_flows)
+            and len(checks) == sum(c["kind"] not in NEW_ARCHITECTURE_KINDS for c in read_staged(row, db))
+            and len(new_checks) == len(row.proposed_vms) + len(row.proposed_flows) + sum(
+                c["kind"] in NEW_ARCHITECTURE_KINDS for c in read_staged(row, db))
             and all(check["result"] in ("matches", "absent") for check in checks)
             and all(check["result"] == "matches" for check in new_checks))
 
@@ -4648,7 +4650,7 @@ def _decision_reconciliation(row: TechnicalDecision, request: Request, db: Sessi
     checks = reconcile_existing_changes(row, db, can_read)
     new_checks = reconcile_new_proposals(row, db, can_read, mappings)
     result: dict[str, Any] = {"revision": row.revision, "checks": checks}
-    if row.proposed_vms or row.proposed_flows:
+    if row.proposed_vms or row.proposed_flows or new_checks:
         result["new_checks"] = new_checks
     if _can_confirm_implementation(request):
         matches = _implementation_matches(row, db, checks, new_checks)
@@ -4753,6 +4755,9 @@ def edit_technical_decision(decision_id: UUID, payload: TechnicalDecisionDraftIn
     else:
         verify_staged_architecture(row, db)
         planned = staged_before
+    new_object_ids = {str(change["id"]) for change in planned if change["kind"] in NEW_ARCHITECTURE_KINDS}
+    if new_object_ids & {str(item.id) for item in [*payload.proposed_vms, *payload.proposed_flows]}:
+        raise HTTPException(422, "Proposed object IDs must be distinct from other draft objects")
     removed_hosts = {str(change["id"]) for change in planned if change["kind"] == "vm" and change["action"] == "remove"}
     if any(str(item.parent_id) in removed_hosts for item in payload.proposed_vms):
         raise HTTPException(422, "На удаляемой ВМ запланированы компоненты")

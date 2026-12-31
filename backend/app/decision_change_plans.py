@@ -41,6 +41,8 @@ def write_staged(row: Any, changes: list[dict[str, Any]], db: Session) -> None:
 
 
 SYSTEM_FIELDS = frozenset({"name", "description"})
+NEW_SEGMENT_FIELDS = frozenset({"name", "kind", "description"})
+NEW_ARCHITECTURE_KINDS = frozenset({"new_system", "new_segment"})
 SEGMENT_FIELDS = frozenset({"description"})
 VM_FIELDS = frozenset({"name", "kind", "description", "environment"})
 FLOW_FIELDS = frozenset({
@@ -58,7 +60,7 @@ LENGTHS = {
 class ExistingChangeInput(BaseModel):
     """Client sends desired changes; the backend owns original fact snapshots."""
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["system", "vm", "flow", "segment", "business_link", "new_business_link"]
+    kind: Literal["system", "vm", "flow", "segment", "business_link", "new_business_link", "new_system", "new_segment"]
     action: Literal["update", "remove", "create"]
     id: UUID
     fields: dict[str, str] = Field(default_factory=dict, max_length=10)
@@ -72,12 +74,18 @@ class ExistingChangeInput(BaseModel):
         allowed = {
             "system": SYSTEM_FIELDS, "vm": VM_FIELDS,
             "flow": FLOW_FIELDS, "segment": SEGMENT_FIELDS, "business_link": {"role"},
-            "new_business_link": {"role"},
+            "new_business_link": {"role"}, "new_system": SYSTEM_FIELDS, "new_segment": NEW_SEGMENT_FIELDS,
         }[self.kind]
-        if (self.kind == "new_business_link") != (self.action == "create"):
-            raise ValueError("Create is only supported for a proposed business link")
-        if self.action == "create" and set(self.fields) != {"role"}:
+        if (self.kind == "new_business_link" or self.kind in NEW_ARCHITECTURE_KINDS) != (self.action == "create"):
+            raise ValueError("Create requires a proposed object or business link")
+        if self.kind == "new_business_link" and set(self.fields) != {"role"}:
             raise ValueError("Choose a role for the proposed business link")
+        if self.kind in NEW_ARCHITECTURE_KINDS:
+            required = {"name", "kind"} if self.kind == "new_segment" else {"name"}
+            if not required.issubset(self.fields):
+                raise ValueError("Choose a name and, for a network, a segment type")
+            if "description" not in self.fields:
+                self.fields["description"] = ""
         if self.kind == "business_link" and self.action == "remove":
             raise ValueError("Business link removal is not supported in a decision draft")
         if self.kind == "segment" and self.action == "remove":
@@ -91,17 +99,22 @@ class ExistingChangeInput(BaseModel):
         for key, value in self.fields.items():
             if key not in allowed:
                 raise ValueError("Unsupported property for this architecture object")
-            limit = 2000 if self.kind == "segment" else LENGTHS[key]
+            limit = 2000 if self.kind in {"segment", "new_segment"} and key == "description" else LENGTHS[key]
             if not isinstance(value, str) or len(value) > limit:
                 raise ValueError("Invalid architecture property length")
             if key == "role":
                 if not value.strip() or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
                     raise ValueError("Business link role must be nonblank single-line text")
                 self.fields[key] = value.strip()
-            if key == "name" and not value.strip():
-                raise ValueError("Architecture object name must not be empty")
-            if key == "kind" and value not in {"vm", "server", "host"}:
-                raise ValueError("Invalid VM kind")
+            if key == "name":
+                if not value.strip():
+                    raise ValueError("Architecture object name must not be empty")
+                if self.kind in NEW_ARCHITECTURE_KINDS:
+                    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+                        raise ValueError("Proposed name must be single-line text")
+                    self.fields[key] = value.strip()
+            if key == "kind" and value not in ({"zone", "vrf", "vlan"} if self.kind == "new_segment" else {"vm", "server", "host"}):
+                raise ValueError("Invalid architecture object kind")
             if key == "verification" and value not in {"draft", "assumed", "verified"}:
                 raise ValueError("Invalid verification state")
         return self
@@ -152,6 +165,11 @@ def proposed_business_link(system_id: UUID, process_id: UUID, role: str, db: Ses
         raise HTTPException(409, "Связь этой ИС с бизнес-процессом уже есть в реестре")
     return {"name": process.name, "process_id": str(process.id),
             "system_id": str(system_id), "role": role}
+
+
+def new_architecture_id_exists(kind: str, item_id: UUID, db: Session) -> bool:
+    from .main import ArchitectureObject, NetworkSegment
+    return db.get(ArchitectureObject if kind == "new_system" else NetworkSegment, item_id) is not None
 
 
 def snapshot(kind: str, item_id: UUID, db: Session) -> dict[str, str] | None:
@@ -274,8 +292,19 @@ def compare_registered_change(
     segment_ids = {s.id for s in eligible_segments(row.system_id, db)} if any(
         c.kind == "segment" for c in changes
     ) else set()
+    new_object_ids = [change.id for change in changes if change.kind in NEW_ARCHITECTURE_KINDS]
+    flow_ids = {UUID(str(get_field(flow, "id"))) for flow in proposed_flow_rows}
+    if (len(new_object_ids) != len(set(new_object_ids))
+            or set(new_object_ids) & (proposed_ids | flow_ids | {c.id for c in changes if c.kind not in NEW_ARCHITECTURE_KINDS})):
+        raise HTTPException(422, "Proposed object IDs must be distinct from other draft objects")
     output: list[dict[str, Any]] = []
     for change in changes:
+        if change.kind in NEW_ARCHITECTURE_KINDS:
+            if new_architecture_id_exists(change.kind, change.id, db):
+                raise HTTPException(409, "Proposed object ID already exists in the live register")
+            output.append({"kind": change.kind, "id": str(change.id), "action": "create",
+                           "fields": change.fields, "before": {}, "after": dict(change.fields), "impacts": []})
+            continue
         if change.kind == "new_business_link":
             after = proposed_business_link(row.system_id, change.id, change.fields["role"], db)
             output.append({
@@ -386,6 +415,10 @@ def staged_architecture_stale(row: Any, db: Session) -> bool:
     ) else set()
     for changed in changes:
         item_id = UUID(str(changed["id"]))
+        if changed["kind"] in NEW_ARCHITECTURE_KINDS:
+            if new_architecture_id_exists(changed["kind"], item_id, db):
+                return True
+            continue
         if changed["kind"] == "new_business_link":
             try:
                 after = proposed_business_link(row.system_id, item_id, changed["fields"]["role"], db)
@@ -496,7 +529,7 @@ def reconcile_existing_changes(row: Any, db: Session, can_read: Callable[[str], 
 class ProposalMapping(BaseModel):
     """Explicit selection of a canonical register ID, never a name match."""
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["vm", "flow"]
+    kind: Literal["vm", "flow", "new_system", "new_segment"]
     proposal_id: UUID
     actual_id: UUID
 
@@ -504,7 +537,13 @@ class ProposalMapping(BaseModel):
 def normalize_proposal_mappings(row: Any, db: Session, mappings: list[ProposalMapping]) -> list[dict[str, str]]:
     expected = {(kind, str(proposal["id"])) for kind, proposals in
                 (("vm", row.proposed_vms), ("flow", row.proposed_flows)) for proposal in proposals}
-    existing = {(change["kind"], change["id"]) for change in read_staged(row, db)}
+    staged = read_staged(row, db)
+    expected.update((change["kind"], change["id"]) for change in staged
+                    if change["kind"] in NEW_ARCHITECTURE_KINDS)
+    existing = {(change["kind"], change["id"]) for change in staged}
+    existing.add(("new_system", str(row.system_id)))
+    existing.update(("new_system" if change["kind"] == "system" else "new_segment", change["id"])
+                    for change in staged if change["kind"] in {"system", "segment"})
     new_vm_ids = {str(item["id"]) for item in row.proposed_vms}
     # A proposed object must not collapse into an unchanged endpoint that the
     # published plan explicitly treats as a different, existing object.
@@ -552,6 +591,23 @@ def reconcile_new_proposals(row: Any, db: Session, can_read: Callable[[str], boo
 
     def field_match(fields):
         return all(field["actual"] == field["planned"] for field in fields)
+
+    # New systems and segments have their own proposed IDs. A mapped live
+    # ID must have the correct canonical type; comparison is by explicit ID.
+    for change in read_staged(row, db):
+        kind = change["kind"]
+        if kind not in NEW_ARCHITECTURE_KINDS:
+            continue
+        canonical_kind = "system" if kind == "new_system" else "segment"
+        if not can_read("systems" if kind == "new_system" else "networks"):
+            continue
+        mapped = selected.get((kind, change["id"]))
+        current = snapshot(canonical_kind, UUID(mapped), db) if mapped else None
+        planned = change["after"]
+        fields = add_fields(planned, current)
+        outcome = ("unmapped" if not mapped else "missing" if current is None
+                   else "matches" if field_match(fields) else "differs")
+        checks.append(result(kind, {**planned, "id": change["id"]}, mapped, outcome, fields))
 
     # Resolve all component identities first, regardless of proposal order.
     if can_read("infrastructure"):

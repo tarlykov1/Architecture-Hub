@@ -140,7 +140,7 @@ export function DecisionReconciliation({id,revision,request,systemId,items,flows
     </article>)}
     {!!report?.new_checks?.length&&<section aria-label="Сопоставление новых объектов">
       <h5>Новые объекты и потоки</h5>
-      <p>Выберите фактически внесённый объект по названию и ID. Затем обновите сверку: проверяются тип, размещение, направление потока и поля плана.</p>
+      <p>Выберите фактически внесённый объект по названию и ID. Затем обновите сверку: проверяются тип, размещение, направление потока и поля плана. Для перенаправления действующего потока сначала сопоставьте проектные конечные точки.</p>
       {report.new_checks.map(row=>{
         const current=mappings.find(m=>m.kind+':'+m.proposal_id===mappingKey(row))?.actual_id||''
         const taken=new Set(mappings.filter(m=>m.kind===row.kind&&m.proposal_id!==row.id).map(m=>m.actual_id))

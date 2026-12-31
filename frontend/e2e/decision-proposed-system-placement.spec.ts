@@ -97,7 +97,8 @@ for(const width of [1440,390])test('AH-05-02: mapping owner unlocks only matchin
  const project='proposal-owner',pvm='proposal-component',anchor='anchor-actual',owner='actual-owner'
  const row={id,title,system_id:anchor,status:'published',author:'user:qa',revision:4,updated_at:'2026-12-01T10:00:00Z',
   description:'',required_services:[],approvals:[],review_history:[],comments:[],base_changed:false,
-  existing_changes:[{id:project,kind:'new_system',action:'create',fields:{name:'Будущая ИС'},before:{},after:{name:'Будущая ИС'}}],
+  existing_changes:[{id:project,kind:'new_system',action:'create',fields:{name:'Будущая ИС'},before:{},after:{name:'Будущая ИС'}},
+   {id:'existing-flow',kind:'flow',action:'update',fields:{target_id:pvm},before:{name:'Действующий поток',target_id:'old-target'},after:{name:'Действующий поток',target_id:pvm}}],
   proposed_vms:[{id:pvm,name:'Будущая ВМ',system_id:project,kind:'vm',x:0,y:0}],proposed_flows:[]}
  type M={kind:string;proposal_id:string;actual_id:string}
  const previews:M[][]=[],confirmations:unknown[]=[]
@@ -111,7 +112,7 @@ for(const width of [1440,390])test('AH-05-02: mapping owner unlocks only matchin
    const actualOwner=mappings.find(m=>m.kind==='new_system')?.actual_id||null
    const actualVm=mappings.find(m=>m.kind==='vm')?.actual_id||null
    const match=actualOwner===owner&&actualVm==='correct-vm'
-   return route.fulfill({json:{revision:4,checks:[],implementation:{can_confirm:match,matches_now:match,receipt:null},new_checks:[
+   return route.fulfill({json:{revision:4,checks:[{kind:'flow',id:'existing-flow',name:'Действующий поток',action:'update',result:match?'matches':'unresolved_endpoint',fields:[{key:'target_id',before:'old-target',planned:match?'correct-vm':pvm,actual:'correct-vm'}]}],implementation:{can_confirm:match,matches_now:match,receipt:null},new_checks:[
     {kind:'new_system',id:project,name:'Будущая ИС',action:'create',actual_id:actualOwner,result:actualOwner?'matches':'unmapped',fields:[]},
     {kind:'vm',id:pvm,name:'Будущая ВМ',action:'create',actual_id:actualVm,result:match?'matches':'unmapped',
      fields:[{key:'system_id',before:null,planned:actualOwner||project,actual:actualVm?owner:null}]}
@@ -135,6 +136,9 @@ for(const width of [1440,390])test('AH-05-02: mapping owner unlocks only matchin
  await page.getByRole('complementary',{name:'Карточка технического решения'}).getByRole('button',{name:'Изменения',exact:true}).click()
  const panel=page.getByRole('region',{name:'Сверка с реестром'})
  await panel.getByRole('button',{name:'Сверить с реестром',exact:true}).click()
+ const rewire=panel.locator('article').filter({has:page.getByText('Действующий поток',{exact:true})})
+ await expect(rewire).toContainText('Не сопоставлено размещение или конечная точка')
+ await expect(rewire.getByRole('cell',{name:pvm,exact:true})).toBeVisible()
  const system=panel.getByRole('combobox',{name:'Соответствие Будущая ИС'})
  const component=panel.getByRole('combobox',{name:'Соответствие Будущая ВМ'})
  await expect(component.locator('option')).toHaveCount(1)
@@ -147,6 +151,9 @@ for(const width of [1440,390])test('AH-05-02: mapping owner unlocks only matchin
  await expect(confirm).toHaveCount(0)
  await component.selectOption('correct-vm')
  await panel.getByRole('button',{name:'Обновить сверку'}).click()
+ await expect(rewire).toContainText('Совпадает с планом')
+ await expect(rewire.getByRole('cell',{name:'correct-vm',exact:true})).toHaveCount(2)
+ await expect(rewire.getByRole('cell',{name:pvm,exact:true})).toHaveCount(0)
  await confirm.click()
  await panel.getByRole('button',{name:'Записать подтверждение'}).click()
  await expect(panel.getByText('Подтвердил: QA-WORK.',{exact:false})).toBeVisible()

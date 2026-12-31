@@ -4678,8 +4678,8 @@ def _implementation_receipt(db: Session, event: BoardAudit) -> dict:
 def _decision_reconciliation(row: TechnicalDecision, request: Request, db: Session,
                              mappings: list[dict[str, str]], event: BoardAudit | None):
     can_read = lambda layer: _can_read_decision_layer(request, layer)
-    checks = reconcile_existing_changes(row, db, can_read)
     new_checks = reconcile_new_proposals(row, db, can_read, mappings)
+    checks = reconcile_existing_changes(row, db, can_read, new_checks)
     result: dict[str, Any] = {"revision": row.revision, "checks": checks}
     if row.proposed_vms or row.proposed_flows or new_checks:
         result["new_checks"] = new_checks
@@ -4737,8 +4737,8 @@ def confirm_decision_implementation(decision_id: UUID, payload: DecisionImplemen
     if event is None:
         # Re-read both canonical registries at confirmation, never trust preview.
         can_read = lambda layer: _can_read_decision_layer(request, layer)
-        checks = reconcile_existing_changes(row, db, can_read)
         new_checks = reconcile_new_proposals(row, db, can_read, mappings)
+        checks = reconcile_existing_changes(row, db, can_read, new_checks)
         if not _implementation_matches(row, db, checks, new_checks):
             raise HTTPException(409, "Не все изменения можно сверить или они не совпадают с реестром")
         receipt_data = {"revision": row.revision, "checks_count": len(checks) + len(new_checks)}

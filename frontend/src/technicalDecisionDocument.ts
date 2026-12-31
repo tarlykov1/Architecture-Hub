@@ -24,7 +24,7 @@ export type DecisionDocument={
   author?: string
   author_name?: string
   updated_at?: string
-  proposed_vms:Array<{id:string;name:string;kind:string;parent_id?:string|null;x:number;y:number;description?:string;environment?:string}>
+  proposed_vms:Array<{id:string;name:string;kind:string;system_id?:string;parent_id?:string|null;x:number;y:number;description?:string;environment?:string}>
   existing_changes?:Array<{
     id:string;kind:'system'|'vm'|'flow'|'segment'|'business_link'|'new_business_link'|'new_system'|'new_segment';action:'update'|'remove'|'create'
     fields:Record<string,string>;before:Record<string,string>;after:Record<string,string>|null;impacts?:string[]
@@ -42,6 +42,7 @@ const cell=(text:string)=>text.replace(/\|/g,'\\|').replace(/[\r\n]+/g,' ')
 export function buildTechnicalDecisionMarkdown(decision:DecisionDocument,systemName:string,components:ReadonlyArray<{id:string;name:string}>):string{
   const names=new Map(components.map(item=>[item.id,item.name]))
   for(const vm of decision.proposed_vms)names.set(vm.id,vm.name)
+  const projectedSystems=new Map((decision.existing_changes||[]).filter(change=>change.kind==='new_system').map(change=>[change.id,change.after?.name||change.id]))
   const rows=[
     '# '+decision.title,
     '',
@@ -60,14 +61,14 @@ export function buildTechnicalDecisionMarkdown(decision:DecisionDocument,systemN
     '',
     '## Проектируемые ВМ и серверы'+(decision.proposed_vms.some(item=>!['vm','server','host'].includes(item.kind))?' и их компоненты':''),
     '',
-    '| Объект | Тип | Среда | Описание | Положение на схеме | Размещение |',
-    '| --- | --- | --- | --- | --- | --- |',
+    '| Объект | Тип | Среда | Описание | Положение на схеме | Размещение | ИС |',
+    '| --- | --- | --- | --- | --- | --- | --- |',
   ]
   for(const vm of decision.proposed_vms)rows.push(
     '| '+cell(vm.name)+' | '+cell(vm.kind)+' | '+cell(value(vm.environment))+' | '+cell(value(vm.description))+
-    ' | '+Math.round(vm.x)+', '+Math.round(vm.y)+' | '+cell(vm.parent_id?(names.get(vm.parent_id)||vm.parent_id):'—')+' |'
+    ' | '+Math.round(vm.x)+', '+Math.round(vm.y)+' | '+cell(vm.parent_id?(names.get(vm.parent_id)||vm.parent_id):'—')+' | '+cell(vm.system_id&&projectedSystems.has(vm.system_id)?projectedSystems.get(vm.system_id)+' (проектная, '+vm.system_id+')':systemName||'—')+' |'
   )
-  if(!decision.proposed_vms.length)rows.push('| Нет проектируемых объектов | — | — | — | — | — |')
+  if(!decision.proposed_vms.length)rows.push('| Нет проектируемых объектов | — | — | — | — | — | — |')
   rows.push('','## Проектируемые потоки','','| Поток | Источник → получатель | Протокол / порт | Данные | Защита | Периодичность | Достоверность |',
     '| --- | --- | --- | --- | --- | --- | --- |')
   for(const flow of decision.proposed_flows)rows.push(

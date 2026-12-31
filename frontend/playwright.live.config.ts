@@ -39,8 +39,9 @@ export default defineConfig({
     browserName: 'chromium',
     proxy: browserProxy(),
     headless: true,
-    trace: 'retain-on-failure',
-    screenshot: 'on',
+    // A public runner must not capture registry DOM, network data or imagery.
+    trace: process.env.CI ? 'off' : 'retain-on-failure',
+    screenshot: process.env.CI ? 'off' : 'on',
     actionTimeout: 10000,
   },
   projects: [

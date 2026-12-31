@@ -48,7 +48,7 @@ jobs:
       - run: npm run build
       - name: Test release revision checks
         run: |
-          node --test live-qa/release-revision.test.mjs live-qa/static-integrity.test.mjs
+          node --test live-qa/release-revision.test.mjs live-qa/static-integrity.test.mjs live-qa/safe-report.test.mjs
           node live-qa/static-integrity.mjs --local dist
   compose:
     name: Docker Compose validation

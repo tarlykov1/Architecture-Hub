@@ -255,20 +255,32 @@ test('dragged VM saves its own coordinates and never mutates flows or NICs',asyn
   await page.getByRole('combobox',{name:'Выбрать ИС для редактора компонентов'}).selectOption(id)
   const editor=page.getByRole('region',{name:'Редактор архитектурной схемы'})
   const tools=editor.getByRole('toolbar',{name:'Инструменты архитектуры'})
-  const source=editor.locator('.react-flow__node-boardComponent').filter({hasText:'QA-WORK-Editor source'})
+  const source=editor.locator('.react-flow__node-boardComponent[data-id="'+vm!.id+'"]')
+  await expect(editor).toHaveAttribute('aria-busy','false')
   await expect(source).toBeVisible()
+  const modelPosition=()=>source.evaluate(node=>{const matrix=new DOMMatrix((node as HTMLElement).style.transform);return {x:matrix.m41,y:matrix.m42}})
+  // Wait for the initial fit to settle and start the drag on the exact VM,
+  // not on the pane at a stale screen coordinate.
+  await expect.poll(async()=>{
+    const before=await source.boundingBox();await page.waitForTimeout(120);const after=await source.boundingBox()
+    return Boolean(before&&after&&Math.abs(before.x-after.x)+Math.abs(before.y-after.y)<1)
+  }).toBe(true)
+  const modelBefore=await modelPosition()
   const bounds=await source.boundingBox()
   expect(bounds).not.toBeNull()
   const start={x:bounds!.x+bounds!.width/2,y:bounds!.y+24}
   await page.mouse.move(start.x,start.y)
+  await expect.poll(()=>page.evaluate(({x,y,id})=>document.elementFromPoint(x,y)?.closest('.react-flow__node')?.getAttribute('data-id')===id,{...start,id:vm!.id})).toBe(true)
   await page.mouse.down()
   await page.mouse.move(start.x+115,start.y+90,{steps:12})
   await page.mouse.up()
-  // A real drag must move the rendered VM before the save becomes enabled.
+  // A camera pan can change screen coordinates without moving this VM.
+  // Require changed model geometry, not only a client bounding box.
   await expect.poll(async()=>{
-    const now=await source.boundingBox()
-    return Boolean(now&&Math.hypot(now.x-bounds!.x,now.y-bounds!.y)>30)
+    const now=await modelPosition()
+    return Math.hypot(now.x-modelBefore.x,now.y-modelBefore.y) > 30
   }).toBe(true)
+  const moved=await modelPosition()
   await expect(tools.getByRole('button',{name:'Сохранить расположение'})).toBeEnabled()
   await tools.getByRole('button',{name:'Сохранить расположение'}).click()
   await expect(editor.getByText('Расположение схемы сохранено.',{exact:false})).toBeVisible()
@@ -279,6 +291,8 @@ test('dragged VM saves its own coordinates and never mutates flows or NICs',asyn
   expect(layout.positions[vm!.id]).toBeDefined()
   const saved={...layout.positions[vm!.id]}
   expect(Number.isFinite(saved.x)&&Number.isFinite(saved.y)).toBe(true)
+  expect(saved.x).toBeCloseTo(moved.x,0)
+  expect(saved.y).toBeCloseTo(moved.y,0)
   expect(await scopedFlows()).toEqual(beforeFlows)
   expect(await scopedInterfaces()).toEqual(beforeNICs)
 
@@ -295,6 +309,49 @@ test('dragged VM saves its own coordinates and never mutates flows or NICs',asyn
   }).toBe(true)
   expect(await scopedFlows()).toEqual(beforeFlows)
   expect(await scopedInterfaces()).toEqual(beforeNICs)
+})
+
+test('hydration blocks VM drag until saved geometry is available',async({page})=>{
+  const id=await seedSystem(page),api='http://127.0.0.1:8001/api'
+  const items=(await (await page.request.get(api+'/infra')).json() as Array<{id:string;system_id:string;name:string}>).filter(item=>item.system_id===id)
+  const a=items.find(item=>item.name==='QA-WORK-Editor source')!, b=items.find(item=>item.id!==a.id)!
+  const url=api+'/board/layout/'+id
+  expect((await page.request.put(url,{data:{positions:{[a.id]:{x:100,y:100},[b.id]:{x:500,y:100}}}})).ok()).toBeTruthy()
+  let unlock!:()=>void
+  const held=new Promise<void>(resolve=>{unlock=resolve})
+  await page.route('**/api/board/layout/'+id,async route=>{if(route.request().method()==='GET')await held;return route.continue()})
+  await page.goto('/components')
+  await page.getByRole('group',{name:'Представление компонентов'}).getByRole('button',{name:'Схема'}).click()
+  await page.getByRole('button',{name:'Редактировать схему'}).click()
+  await page.getByRole('combobox',{name:'Выбрать ИС для редактора компонентов'}).selectOption(id)
+  const editor=page.getByRole('region',{name:'Редактор архитектурной схемы'})
+  const vm=editor.locator('.react-flow__node[data-id="'+a.id+'"]')
+  const save=editor.getByRole('button',{name:'Сохранить расположение'})
+  const model=()=>vm.evaluate(node=>(node as HTMLElement).style.transform)
+  await expect(editor).toHaveAttribute('aria-busy','true')
+  await expect(vm).toBeVisible()
+  const initial=await model()
+  await expect.poll(async()=>{const before=await vm.boundingBox();await page.waitForTimeout(100);const after=await vm.boundingBox();return Boolean(before&&after&&Math.abs(before.x-after.x)+Math.abs(before.y-after.y)<1)}).toBe(true)
+  const box=(await vm.boundingBox())!, x=box.x+box.width/2,y=box.y+24
+  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+115,y+90,{steps:12});await page.mouse.up()
+  // In the old build this changes temporary VM geometry; the late GET then
+  // overwrites the move. Early movement must not be accepted as saved layout.
+  expect(await model()).toBe(initial)
+  await expect(save).toBeDisabled()
+  // A stationary pointer tap started on the VM still opens its passport
+  // even when a late layout changes its screen position before pointer-up.
+  const tapBox=(await vm.boundingBox())!,tap={x:tapBox.x+tapBox.width/2,y:tapBox.y+24}
+  await page.mouse.move(tap.x,tap.y)
+  await expect.poll(()=>page.evaluate(({x,y,id})=>document.elementFromPoint(x,y)?.closest('.react-flow__node')?.getAttribute('data-id')===id,{...tap,id:a.id})).toBe(true)
+  await page.mouse.down()
+  unlock()
+  await expect(editor).toHaveAttribute('aria-busy','false')
+  await expect.poll(model).toBe('translate(100px, 100px)')
+  await page.mouse.up()
+  await expect(editor.getByRole('dialog',{name:'Паспорт компонента '+a.name})).toBeVisible()
+  await expect(save).toBeDisabled()
+  const stored=await (await page.request.get(url)).json()
+  expect(stored.positions[a.id]).toMatchObject({x:100,y:100})
 })
 
 test('closing KIS passport editor keeps the selected system card open',async({page})=>{
@@ -679,7 +736,8 @@ test('saved flow edits are reviewed from VM passport and survive reloading the d
   await page.getByRole('button',{name:'Редактировать схему'}).click()
   await page.getByRole('combobox',{name:'Выбрать ИС для редактора компонентов'}).selectOption(systemId)
   const editor=page.getByRole('region',{name:'Редактор архитектурной схемы'})
-  await editor.locator('.react-flow__node').filter({hasText:'QA-WORK-Editor source'}).click()
+  await expect(editor).toHaveAttribute('aria-busy','false')
+  await editor.locator('.react-flow__node[data-id="'+source.id+'"]').click()
   const inspector=editor.getByRole('dialog',{name:'Паспорт компонента QA-WORK-Editor source'})
   await expect(inspector.getByRole('button',{name:'Открыть параметры потока'})).toBeVisible()
   await inspector.getByRole('button',{name:'Открыть параметры потока'}).click()
@@ -718,7 +776,8 @@ test('saved flow edits are reviewed from VM passport and survive reloading the d
   const chooser=page.getByRole('combobox',{name:'Выбрать ИС для редактора компонентов'})
   if(await chooser.isVisible())await chooser.selectOption(systemId)
   const refreshed=page.getByRole('region',{name:'Редактор архитектурной схемы'})
-  await refreshed.locator('.react-flow__node').filter({hasText:'QA-WORK-Editor source'}).click()
+  await expect(refreshed).toHaveAttribute('aria-busy','false')
+  await refreshed.locator('.react-flow__node[data-id="'+source.id+'"]').click()
   await refreshed.getByRole('dialog',{name:'Паспорт компонента QA-WORK-Editor source'}).getByRole('button',{name:'Открыть параметры потока'}).click()
   await expect(refreshed.getByRole('form',{name:'Редактирование существующего потока'}).getByRole('textbox',{name:'Порт'})).toHaveValue('8443')
 })

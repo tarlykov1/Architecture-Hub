@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react'
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import {createPortal} from 'react-dom'
 import './board.css'
 import {DiagramComponentLabel, DiagramNodeLabel, diagramCardStyle} from './DiagramVisual'
@@ -145,7 +145,13 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
  },[contextMenu])
  const [drawingConnection,setDrawingConnection]=useState(false)
  const [draggingNode,setDraggingNode]=useState(false)
- const [canvasInteracted,setCanvasInteracted]=useState(false)
+ const [canvasInteracted,setCanvasInteractedState]=useState(false)
+ // The queued fit callback can run before React applies the state change.
+ // Freeze the camera synchronously as soon as the user takes the canvas.
+ const canvasInteractedRef=useRef(false)
+ const setCanvasInteracted=useCallback((value:boolean)=>{
+   canvasInteractedRef.current=value;setCanvasInteractedState(value)
+ },[])
  const boardCanvasRef=useRef<HTMLDivElement>(null)
  // A React Flow click may be lost while its node remounts or AutoFit settles.
  // Track a short pointer tap independently of the delegated node click.
@@ -160,7 +166,12 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
  const [editingPassport,setEditingPassport]=useState(false)
  const [passportDraft,setPassportDraft]=useState({name:'',description:'',purpose:'',environment:''})
  const [changes,setChanges]=useState<Change[]>(()=>restoredDraft?.changes||[])
- const [layoutDirty,setLayoutDirty]=useState(false)
+ const [layoutDirty,setLayoutDirtyState]=useState(false)
+ const layoutDirtyRef=useRef(false)
+ const hydratedLayout=useRef(false)
+ const setLayoutDirty=useCallback((value:boolean)=>{
+   layoutDirtyRef.current=value;setLayoutDirtyState(value)
+ },[])
  const [layoutReady,setLayoutReady]=useState(false)
  const [layoutBusy,setLayoutBusy]=useState(false)
  const [layoutMessage,setLayoutMessage]=useState('')
@@ -469,7 +480,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
  const allNetworks=[...networks,...changes.filter(c=>c.action==='create_network').map(c=>({id:c.id!,name:c.name!,kind:c.kind!}))]
  const visibleRects=rectangles.filter(r=>allNetworks.some(n=>n.id===r.id))
  const draftNetworks=new Set(changes.filter(c=>c.action==='create_network').map(c=>c.id))
- const backgroundNodes:Node[]=visibleRects.map(r=>({id:'network:'+r.id,type:'boardNetwork',position:{x:r.x,y:r.y},width:r.width,height:r.height,measured:{width:r.width,height:r.height},draggable:false,selectable:true,connectable:false,data:{onPointerDown:(event:React.PointerEvent<HTMLDivElement>)=>beginManualNetworkDrag(r.id,event),onPointerMove:(event:React.PointerEvent<HTMLDivElement>)=>moveManualNetworkDrag(r.id,event),onPointerUp:(event:React.PointerEvent<HTMLDivElement>)=>finishManualNetworkDrag(r.id,event),onPointerCancel:(event:React.PointerEvent<HTMLDivElement>)=>cancelManualNetworkDrag(r.id,event),resizable:tool==='move',onResize:(size:{x:number;y:number;width:number;height:number})=>updateNetworkSize(r.id,size),onResizeEnd:()=>{resizeRecorded.current=null},label:<div className="boardNetworkLabel"><strong>{r.name} · {r.kind.toUpperCase()}</strong><small>{draftNetworks.has(r.id)?'Черновик · ещё не сохранён':parents['network:'+r.id]?'В группе: '+(allNetworks.find(n=>'network:'+n.id===parents['network:'+r.id])?.name||'сеть'):'Свободная зона'} · {tool==='move'?'Тяните край для изменения размера':''}</small></div>},style:{width:r.width,height:r.height,background:draftNetworks.has(r.id)?'#fff7ed29':'#dbeafe15',border:draftNetworks.has(r.id)?'2px dashed #d97706':'2px dashed #2563eb',borderRadius:9,zIndex:10+(()=>{let depth=0,p=parents['network:'+r.id];while(p&&depth<10){depth++;p=parents[p]}return depth})(),pointerEvents:'none',textAlign:'left',padding:12,fontSize:13,color:'#1e40af'}}))
+ const backgroundNodes:Node[]=visibleRects.map(r=>({id:'network:'+r.id,type:'boardNetwork',position:{x:r.x,y:r.y},width:r.width,height:r.height,measured:{width:r.width,height:r.height},draggable:false,selectable:true,connectable:false,data:{onPointerDown:(event:React.PointerEvent<HTMLDivElement>)=>beginManualNetworkDrag(r.id,event),onPointerMove:(event:React.PointerEvent<HTMLDivElement>)=>moveManualNetworkDrag(r.id,event),onPointerUp:(event:React.PointerEvent<HTMLDivElement>)=>finishManualNetworkDrag(r.id,event),onPointerCancel:(event:React.PointerEvent<HTMLDivElement>)=>cancelManualNetworkDrag(r.id,event),resizable:layoutReady&&tool==='move',onResize:(size:{x:number;y:number;width:number;height:number})=>updateNetworkSize(r.id,size),onResizeEnd:()=>{resizeRecorded.current=null},label:<div className="boardNetworkLabel"><strong>{r.name} · {r.kind.toUpperCase()}</strong><small>{draftNetworks.has(r.id)?'Черновик · ещё не сохранён':parents['network:'+r.id]?'В группе: '+(allNetworks.find(n=>'network:'+n.id===parents['network:'+r.id])?.name||'сеть'):'Свободная зона'} · {tool==='move'?'Тяните край для изменения размера':''}</small></div>},style:{width:r.width,height:r.height,background:draftNetworks.has(r.id)?'#fff7ed29':'#dbeafe15',border:draftNetworks.has(r.id)?'2px dashed #d97706':'2px dashed #2563eb',borderRadius:9,zIndex:10+(()=>{let depth=0,p=parents['network:'+r.id];while(p&&depth<10){depth++;p=parents[p]}return depth})(),pointerEvents:'none',textAlign:'left',padding:12,fontSize:13,color:'#1e40af'}}))
  const noteNodes:Node[]=notes.map(note=>({id:'note:'+note.id,type:'default',position:{x:note.x,y:note.y},initialWidth:200,initialHeight:90,measured:{width:200,height:90},draggable:tool==='move',selectable:true,data:{label:<div className="boardStickyNote"><strong>Заметка</strong><p>{note.text}</p></div>},style:{width:200,padding:12,background:'#fff4c2',border:'1px solid #d1aa3d',borderRadius:9,boxShadow:'0 3px 8px #00000019',whiteSpace:'pre-wrap',overflowWrap:'anywhere',zIndex:35}}))
  const graphNodes=[...backgroundNodes,...nodes,...noteNodes]
  // A pair of machines has one readable connection; its technical flows stay separate records.
@@ -734,7 +745,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
    }else stageDirectedFlow(from,id,preferredSourceHandle?{...automaticPorts(from,id),source_handle:preferredSourceHandle}:undefined)
  }
  const displayedNodes=graphNodes.map(n=>({...n,
-   draggable:!n.id.startsWith('network:')&&tool==='move',
+   draggable:layoutReady&&!n.id.startsWith('network:')&&tool==='move',
    data:n.id.startsWith('network:')?n.data:{...n.data,flowMode:tool==='flow',
      onDirectClick:()=>selectFlowComponent(n.id),
      onInspectClick:tool==='move'?()=>openPassport(n.id):undefined,
@@ -1074,13 +1085,15 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
  // The visual layout is saved independently from technical changes.
  useEffect(()=>{
    let active=true
-   // Keep the graph visible and passports clickable during hydration,
-   // but do not permit network-container dragging on temporary positions.
+   // A late collection refresh must not replace already edited geometry.
+   // During initial hydration, cards remain visible and passports clickable,
+   // but movement and saving are disabled until stored positions are known.
+   if(hydratedLayout.current&&layoutDirtyRef.current){setLayoutReady(true);return}
    setLayoutReady(false)
    setLayoutDirty(false);setLayoutMessage('')
    void request<{positions:Record<string,Geometry>;flow_anchors?:Record<string,FlowPortPair>;notes?:BoardNote[]}>('/api/board/layout/'+systemId)
      .then(result=>{
-       if(!active||!result.positions)return
+       if(!active||!result.positions||(hydratedLayout.current&&layoutDirtyRef.current))return
        setNodes(previous=>previous.map(node=>{
          const position=result.positions[node.id]||savedPositions[node.id]
          return position?{...node,position:{x:position.x,y:position.y}}:node
@@ -1103,9 +1116,9 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
        persistedFlowAnchors.current=result.flow_anchors||{}
        setFlowAnchors({...persistedFlowAnchors.current,...(restoredDraft?.flowAnchors||{})})
      }).catch(()=>{/* Browser positions remain the fallback. */})
-     .finally(()=>{if(active)setLayoutReady(true)})
+     .finally(()=>{if(active){hydratedLayout.current=true;setLayoutReady(true)}})
    return ()=>{active=false}
- },[systemId,request,setNodes,networks])
+ },[systemId,request,setNodes,networks,setLayoutDirty])
 
  const collectLayout=(extraVMIds:string[]=[],extraNetworkIds:string[]=[])=>{
    const vmIds=new Set([...items.map(item=>item.id),...extraVMIds])
@@ -1122,7 +1135,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
    return Object.fromEntries(Object.entries(flowAnchors).filter(([id])=>known.has(id)))
  }
  const saveLayout=async()=>{
-   if(layoutBusy)return
+   if(layoutBusy||!layoutReady)return
    if(changes.length){
      setReviewOpen(true);setTool('move')
      if(demoMode)return
@@ -1378,8 +1391,10 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
           onPointerUpCapture={event=>{
             const tap=vmTap.current;vmTap.current=null
             if(tool==='move'&&tap&&!tap.moved&&Math.hypot(event.clientX-tap.x,event.clientY-tap.y)<=5){
-              const vm=(event.target as Element).closest<HTMLElement>('.react-flow__node-boardComponent')
-              if(vm?.dataset.id===tap.id)openPassport(tap.id)
+              // The exact VM was captured at pointer-down. Saved layout can
+              // move the card beneath a stationary pointer before pointer-up;
+              // a short tap still belongs to that original component.
+              openPassport(tap.id)
             }
             if(retargetGesture.current)endReattach(event)
             else if(flowGesture.current)endFlowPointer(event)
@@ -1418,7 +1433,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
     setLayoutMessage('Расположение ВМ изменено. Сохраните схему.')
   }
   onNodesChange(updates.filter(change=>!('id' in change)||(!change.id.startsWith('network:')&&!change.id.startsWith('note:'))))
- }} nodesDraggable={tool==='move'} snapToGrid={snapToGrid} snapGrid={[20,20]} nodesConnectable={tool==='flow'} onConnectStart={()=>setDrawingConnection(true)} onConnectEnd={()=>setDrawingConnection(false)} onConnect={connection=>{if(tool==='flow'&&connection.source&&connection.target){stageDirectedFlow(connection.source,connection.target);setInspectedId(null)}}} onEdgeClick={(_,edge)=>selectCanvasEdge(edge.source,edge.target,(edge.data?.flowIds as string[]|undefined)||[])}
+ }} nodesDraggable={layoutReady&&tool==='move'} snapToGrid={snapToGrid} snapGrid={[20,20]} nodesConnectable={tool==='flow'} onConnectStart={()=>setDrawingConnection(true)} onConnectEnd={()=>setDrawingConnection(false)} onConnect={connection=>{if(tool==='flow'&&connection.source&&connection.target){stageDirectedFlow(connection.source,connection.target);setInspectedId(null)}}} onEdgeClick={(_,edge)=>selectCanvasEdge(edge.source,edge.target,(edge.data?.flowIds as string[]|undefined)||[])}
  onNodeContextMenu={(event,node)=>openContextMenu(event,node.id.startsWith('note:')?'note':node.id.startsWith('network:')?'network':'vm',node.id.startsWith('note:')?node.id.slice(5):node.id.startsWith('network:')?node.id.slice(8):node.id)}
  onEdgeContextMenu={(event,edge)=>{const ids=(edge.data?.flowIds as string[]|undefined)||[];openContextMenu(event,'flow',ids.length===1?ids[0]:'',ids)}}
  onPaneContextMenu={event=>{
@@ -1437,7 +1452,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
  setInspectedNetworkId(null)
  if(tool==='flow')selectFlowComponent(node.id)
  else if(tool==='move'){openPassport(node.id);setFocusDependencies(false)}
-}} onNodeDragStart={(_,node)=>{recordUndo();dragHistoryRecorded.current=true;setDraggingNode(true);if(!node.id.startsWith('note:'))startVisualGroupDrag(node)}} onNodeDrag={(_,node)=>updateVisualGroupDrag(node)} onNodeDragStop={(_,node)=>{if(!node.id.startsWith('note:')){finishVisualDrop(node);moveNode(node)}else{setLayoutDirty(true);dragHistoryRecorded.current=false}setDraggingNode(false)} } onPaneClick={handlePaneClick} minZoom={0.08} fitViewOptions={{padding:0.2,maxZoom:nodes.length<=2?0.75:0.9}}><AutoFit layoutKey={systemId+':'+items.length+':'+flows.length} maxFitZoom={nodes.length<=2?0.75:0.9} focusIds={selectedFlowEndpoints} suspended={drawingConnection||draggingNode||(!selectedFlowEndpoints.length&&(tool!=='move'||canvasInteracted))} settleDelayMs={0}/><Background gap={20}/><Controls showInteractive={false}/></ReactFlow>
+}} onNodeDragStart={(_,node)=>{recordUndo();dragHistoryRecorded.current=true;setDraggingNode(true);if(!node.id.startsWith('note:'))startVisualGroupDrag(node)}} onNodeDrag={(_,node)=>updateVisualGroupDrag(node)} onNodeDragStop={(_,node)=>{if(!node.id.startsWith('note:')){finishVisualDrop(node);moveNode(node)}else{setLayoutDirty(true);dragHistoryRecorded.current=false}setDraggingNode(false)} } onPaneClick={handlePaneClick} minZoom={0.08} fitViewOptions={{padding:0.2,maxZoom:nodes.length<=2?0.75:0.9}}><AutoFit layoutKey={systemId+':'+items.length+':'+flows.length} maxFitZoom={nodes.length<=2?0.75:0.9} focusIds={selectedFlowEndpoints} suspended={drawingConnection||draggingNode||(!selectedFlowEndpoints.length&&(tool!=='move'||canvasInteracted))} isFitPaused={()=>!selectedFlowEndpoints.length&&canvasInteractedRef.current} settleDelayMs={0}/><Background gap={20}/><Controls showInteractive={false}/></ReactFlow>
      {flowGhost&&<svg className="boardFlowGesturePreview" aria-hidden="true" width="100%" height="100%">
        <defs><marker id="board-flow-ghost-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#176bc1"/></marker></defs>
        <line x1={flowGhost.start.x} y1={flowGhost.start.y} x2={flowGhost.end.x} y2={flowGhost.end.y} stroke="#176bc1" strokeWidth="2.5" strokeDasharray="6 3" markerEnd="url(#board-flow-ghost-arrow)"/>
@@ -1457,7 +1472,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
        {key:'network',title:'▭ Сеть / контейнер',caption:'Контейнер',icon:SquareDashed,help:'Введите название справа, нажмите на холст или нарисуйте прямоугольник'},
        {key:'note',title:'Заметка',caption:'Заметка',icon:StickyNote,help:'Напишите текст справа и нажмите на свободное место холста'},
      ] as const).map(({key,title,caption,icon:Icon,help})=>
-        <button type="button" key={key} title={caption+' – '+help} aria-label={title} data-tool={key} aria-pressed={tool===key}
+        <button type="button" key={key} title={caption+' – '+help} aria-label={title} data-tool={key} aria-pressed={tool===key} disabled={!layoutReady&&key!=='move'}
           onClick={()=>{
             const activate=()=>{setDockCollapsed(false);setTool(key);setInspectedId(null);setInspectedNetworkId(null);setFocusDependencies(false);setDrawing(null);setError('');setLayoutMessage('');setReviewOpen(false);cancelNetworkDrag()}
             if(key===tool)activate()
@@ -1469,7 +1484,7 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
      <button type="button" title="Отменить последнее действие (Ctrl+Z)" aria-label="Отменить действие" disabled={!undoStack.length||busy||layoutBusy||Boolean(pendingGrouping)||Boolean(preview)||showHistory||deleteBusy} onClick={undo}><Undo2 size={19} aria-hidden="true"/><span className="boardToolCaption" aria-hidden="true">Назад</span></button>
      <button type="button" title="Повторить действие (Ctrl+Shift+Z / Ctrl+Y)" aria-label="Повторить действие" disabled={!redoStack.length||busy||layoutBusy||Boolean(pendingGrouping)||Boolean(preview)||showHistory||deleteBusy} onClick={redo}><Redo2 size={19} aria-hidden="true"/><span className="boardToolCaption" aria-hidden="true">Вперёд</span></button>
      <button type="button" title="Вписать всю схему в экран" aria-label="Показать всё" disabled={!layoutReady||!graphNodes.length} onClick={()=>void fitView({padding:0.25,duration:250,maxZoom:nodes.length<=2?0.75:0.9})}><Maximize2 size={19} aria-hidden="true"/><span className="boardToolCaption" aria-hidden="true">Вписать</span></button>
-     <button type="button" title={changes.length?'Сохранить новые ВМ, VRF/VLAN и связи через проверку черновика':layoutDirty?'Сохранить расположение блоков':'Расположение сохранено'} aria-label={changes.length?'Сохранить изменения схемы':'Сохранить расположение'} disabled={(!layoutDirty&&!changes.length)||layoutBusy||busy} onClick={()=>void saveLayout()}><Save size={19} aria-hidden="true"/><span className="boardToolCaption" aria-hidden="true">{changes.length?'Сохранить всё':'Сохранить'}</span>{(layoutDirty||changes.length>0)&&<span className="boardUnsavedDot" aria-hidden="true"/>}</button>
+     <button type="button" title={changes.length?'Сохранить новые ВМ, VRF/VLAN и связи через проверку черновика':layoutDirty?'Сохранить расположение блоков':'Расположение сохранено'} aria-label={changes.length?'Сохранить изменения схемы':'Сохранить расположение'} disabled={!layoutReady||(!layoutDirty&&!changes.length)||layoutBusy||busy} onClick={()=>void saveLayout()}><Save size={19} aria-hidden="true"/><span className="boardToolCaption" aria-hidden="true">{changes.length?'Сохранить всё':'Сохранить'}</span>{(layoutDirty||changes.length>0)&&<span className="boardUnsavedDot" aria-hidden="true"/>}</button>
      <button type="button" title="История изменений" aria-label="История изменений" onClick={openHistory}><History size={19} aria-hidden="true"/><span className="boardToolCaption" aria-hidden="true">История</span></button>
      <button type="button" className="boardChangeCount" title="Проверить и сохранить изменения в реестре" aria-label={'Черновик: '+changes.length+' изменений'} disabled={!changes.length} onClick={()=>{setReviewOpen(true);setTool('move');setInspectedId(null)}}>
        <ClipboardCheck size={18} aria-hidden="true"/><span className="boardToolCaption" aria-hidden="true">Черновик ({changes.length})</span><span className="boardCountLabel"> изменений</span>

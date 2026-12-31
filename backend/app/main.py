@@ -4453,6 +4453,44 @@ def _can_read_decision_layer(request: Request, layer: str) -> bool:
     return role is None or ROLE_ACCESS.get(role, {}).get(layer) in ("read", "write")
 
 
+# Staged before/after snapshots come from the live register, not merely
+# from the authored decision. Decision membership must not grant access
+# to a registry layer that the caller cannot otherwise read.
+_DECISION_CHANGE_LAYERS = {
+    "system": "systems", "vm": "infrastructure", "flow": "flows",
+    "segment": "networks", "business_link": "business", "new_business_link": "business",
+}
+
+
+def _can_read_staged_change(request: Request, kind: str) -> bool:
+    layer = _DECISION_CHANGE_LAYERS.get(kind)
+    return bool(layer and _can_read_decision_layer(request, layer))
+
+
+def _visible_staged_change(request: Request, change: dict) -> dict:
+    # Derived lists can include a different layer from the object itself.
+    impacts = []
+    for impact in change.get("impacts", []):
+        if impact.startswith("БП: ") and _can_read_decision_layer(request, "business"):
+            impacts.append(impact)
+        elif impact.startswith(("Сценарий обмена: ", "Атрибут данных: ")) and _can_read_decision_layer(request, "flows"):
+            # Attribute context may also name a business process.
+            if " · БП: " not in impact or _can_read_decision_layer(request, "business"):
+                impacts.append(impact)
+    return {**change, "impacts": impacts}
+
+
+def _can_read_decision_anchor(request: Request, row: TechnicalDecision, kind: str, anchor_id: str) -> bool:
+    if kind == "decision":
+        return True
+    # Authored, new proposal IDs are part of the review document itself.
+    if kind == "vm" and any(str(item["id"]) == anchor_id for item in row.proposed_vms):
+        return True
+    if kind == "flow" and any(str(item["id"]) == anchor_id for item in row.proposed_flows):
+        return True
+    return _can_read_staged_change(request, kind)
+
+
 def _decision_response(row: TechnicalDecision, db: Session, request: Request, *, details: bool = True):
     def actor_name(actor: str) -> str:
         if actor.startswith("user:"):
@@ -4475,8 +4513,8 @@ def _decision_response(row: TechnicalDecision, db: Session, request: Request, *,
         "verdict": item.verdict, "note": item.note, "created_at": item.created_at.isoformat(),
     } for item in review_rows if item.revision == row.revision}
     can_read_business = _can_read_decision_layer(request, "business")
-    visible_staged = [change for change in read_staged(row, db)
-                      if can_read_business or change["kind"] != "new_business_link"]
+    visible_staged = [_visible_staged_change(request, change) for change in read_staged(row, db)
+                      if _can_read_staged_change(request, change["kind"])]
     result = {
         "id": str(row.id), "title": row.title, "description": row.description,
         "system_id": str(row.system_id), "status": row.status,
@@ -4484,6 +4522,8 @@ def _decision_response(row: TechnicalDecision, db: Session, request: Request, *,
         "required_services": row.required_services,
         "approvals": list(current_reviews.values()),
         "existing_changes_count": len(visible_staged),
+        "registry_scope_limited": any(not _can_read_decision_layer(request, layer)
+                                      for layer in set(_DECISION_CHANGE_LAYERS.values())),
         "base_changed": bool(row.base_hash) and (
             _decision_current_baseline(row, db) != row.base_hash
             or staged_architecture_stale(row, db)
@@ -4526,7 +4566,7 @@ def _decision_response(row: TechnicalDecision, db: Session, request: Request, *,
             "actor_name": actor_name(item.actor), "body": item.body,
             "anchor_kind": item.anchor_kind, "anchor_id": item.anchor_id,
             "created_at": item.created_at.isoformat(),
-        } for item in comments]
+        } for item in comments if _can_read_decision_anchor(request, row, item.anchor_kind, item.anchor_id)]
     return result
 
 
@@ -4702,13 +4742,11 @@ def edit_technical_decision(decision_id: UUID, payload: TechnicalDecisionDraftIn
     _decision_validate_draft(row, payload, db)
     staged_before = read_staged(row, db)
     if payload.existing_changes is not None:
-        if any(c.kind == "segment" for c in payload.existing_changes) and not _can_read_decision_layer(request, "networks"):
-            raise HTTPException(403, "Network registry access is required to plan a segment edit")
-        if not _can_read_decision_layer(request, "business") and (
-            any(c.kind in ("business_link", "new_business_link") for c in payload.existing_changes)
-            or any(c["kind"] == "new_business_link" for c in staged_before)
-        ):
-            raise HTTPException(403, "Business registry access is required to plan a link edit")
+        # The supplied array replaces the entire staged plan. A restricted
+        # editor must not overwrite or drop changes hidden by their grants.
+        if (any(not _can_read_staged_change(request, c.kind) for c in payload.existing_changes)
+                or any(not _can_read_staged_change(request, c["kind"]) for c in staged_before)):
+            raise HTTPException(403, "Registry access to all staged changes is required to replace the plan")
         planned = compare_registered_change(
             row, payload.existing_changes, db, payload.proposed_vms, payload.proposed_flows
         )
@@ -4788,6 +4826,8 @@ def comment_on_technical_decision(decision_id: UUID, payload: TechnicalDecisionC
     if payload.anchor_kind == "decision" and payload.anchor_id:
         raise HTTPException(422, "Decision comments do not have an object ID")
     if payload.anchor_kind != "decision":
+        if not _can_read_decision_anchor(request, row, payload.anchor_kind, payload.anchor_id):
+            raise HTTPException(403, "Registry access is required for this comment anchor")
         ids = {c["id"] for c in read_staged(row, db) if c["kind"] == payload.anchor_kind}
         if payload.anchor_kind == "vm":
             ids.update(str(vm["id"]) for vm in row.proposed_vms)

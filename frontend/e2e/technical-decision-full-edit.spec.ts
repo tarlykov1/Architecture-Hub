@@ -530,3 +530,31 @@ for(const width of [1440,390])test('QA-WORK: decision uses the eight common anch
   expect((await (await request.get(api+'/flows')).json() as {id:string;source_id:string;target_id:string}[])
     .filter(f=>f.source_id===liveId||f.target_id===liveId)).toEqual(registryBefore)
 })
+
+for (const width of [1440,390]) test(`QA-WORK: restricted registry view and Markdown do not imply absence (${width}px)`,async({page,request})=>{
+  await page.setViewportSize({width,height:844})
+  const {title,url,vm}=await build(request,'ScopeExport'+width)
+  const model=await (await request.get(url)).json()
+  const profile={id:'qa-reader',role:'viewer',auth_kind:'named_user',permissions:{decisions:'read',systems:'read',business:'read'}}
+  // The actual server filters snapshots in test_decision_staged_scope.py.
+  // This separately verifies the rendering contract for its restricted DTO.
+  await page.route('**/api/auth/me',route=>route.fulfill({json:profile}))
+  await page.route('**/api/technical-decisions/'+model.id,route=>route.fulfill({json:{
+    ...model,registry_scope_limited:true,existing_changes:[],existing_changes_count:0,
+  }}))
+  await open(page,title)
+  await page.getByRole('button',{name:'Изменения',exact:true}).click()
+  const changes=page.getByRole('region',{name:'Изменения технического решения'})
+  await expect(changes).toContainText('Это не полный список.')
+  await expect(changes).toContainText('В доступной области изменений действующих объектов нет.')
+  await expect(changes).toContainText(vm.name)
+  const wait=page.waitForEvent('download')
+  await changes.getByRole('button',{name:'Скачать техническое решение (.md)'}).click()
+  const download=await wait
+  const markdown=await readFile((await download.path())!,'utf8')
+  expect(markdown).toContain('это не полный список')
+  expect(markdown).toContain('В доступной области изменений нет')
+  expect(markdown).not.toContain('Изменения действующих объектов не запланированы')
+  expect(markdown).toContain(vm.name)
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+2)
+})

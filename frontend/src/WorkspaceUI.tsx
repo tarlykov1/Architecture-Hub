@@ -2,7 +2,7 @@ import React, {useEffect,useRef,type ReactNode} from 'react'
 import {getViewportForBounds,useNodes,useNodesInitialized,useReactFlow} from '@xyflow/react'
 
 /** Refit measured graphs on membership/layout changes and actual canvas resize. */
-export function AutoFit({layoutKey='',maxFitZoom=1,groupParentsOnly=false,focusIds=[],suspended=false,settleDelayMs=300,ignoreNodePrefixes='',trackNodeBounds=false,mobileAnchorId='',isFitPaused}:{isFitPaused?:()=>boolean;mobileAnchorId?:string;layoutKey?:string;maxFitZoom?:number;groupParentsOnly?:boolean;focusIds?:string[];suspended?:boolean;settleDelayMs?:number;ignoreNodePrefixes?:string;trackNodeBounds?:boolean}){
+export function AutoFit({layoutKey='',maxFitZoom=1,groupParentsOnly=false,focusIds=[],suspended=false,settleDelayMs=300,ignoreNodePrefixes='',trackNodeBounds=false,mobileAnchorId='',isFitPaused,onFitSettled}:{onFitSettled?:()=>void;isFitPaused?:()=>boolean;mobileAnchorId?:string;layoutKey?:string;maxFitZoom?:number;groupParentsOnly?:boolean;focusIds?:string[];suspended?:boolean;settleDelayMs?:number;ignoreNodePrefixes?:string;trackNodeBounds?:boolean}){
  const anchor=useRef<HTMLSpanElement>(null)
  const {fitView,setCenter,setViewport}=useReactFlow()
  const initialized=useNodesInitialized()
@@ -26,13 +26,22 @@ export function AutoFit({layoutKey='',maxFitZoom=1,groupParentsOnly=false,focusI
   // both handles away from the pointer and cancel the drawn edge.
   // A read-only frame can have real DOM bounds before node initialization.
   if(suspended||(!initialized&&!measuredFocusReady&&!trackNodeBounds)||!ids||!canvas)return
-  let frame=0,inner=0,settle=0,width=0,height=0
+  let frame=0,inner=0,settle=0,width=0,height=0,readyFrame=0,generation=0
+  let active=true
+  const complete=(operation:Promise<unknown>)=>{
+   if(!onFitSettled){void operation;return}
+   // FitView changes the viewport asynchronously. Expose editing only
+   // after the fitted transform has had a chance to reach the DOM.
+   const current=generation
+   void operation.then(()=>{if(active&&current===generation)readyFrame=requestAnimationFrame(()=>{if(active&&current===generation)onFitSettled()})})
+  }
   const fit=()=>{
-   cancelAnimationFrame(frame);cancelAnimationFrame(inner)
+   generation++
+   cancelAnimationFrame(frame);cancelAnimationFrame(inner);cancelAnimationFrame(readyFrame)
    frame=requestAnimationFrame(()=>{
     inner=requestAnimationFrame(()=>{
      // A user operation may happen while resize's fit is already queued.
-     if(isFitPaused?.())return
+     if(isFitPaused?.()){complete(Promise.resolve());return}
      const targetIds=visibleFocusIds.split('|').filter(Boolean)
      if(trackNodeBounds){
       const targets=new Set(targetIds)
@@ -50,10 +59,10 @@ export function AutoFit({layoutKey='',maxFitZoom=1,groupParentsOnly=false,focusI
        const anchorBox=boxes.find(box=>box.id===mobileAnchorId)
        if(anchorBox&&window.matchMedia('(max-width:700px)').matches&&viewport.zoom<0.8){
         const zoom=Math.min(0.9,(canvas.clientWidth-24)/(anchorBox.right-anchorBox.x))
-        void setCenter((anchorBox.x+anchorBox.right)/2,(anchorBox.y+anchorBox.bottom)/2,{zoom})
+        complete(setCenter((anchorBox.x+anchorBox.right)/2,(anchorBox.y+anchorBox.bottom)/2,{zoom}))
         return
        }
-       void setViewport(viewport)
+       complete(setViewport(viewport))
        return
       }
      }
@@ -66,11 +75,11 @@ export function AutoFit({layoutKey='',maxFitZoom=1,groupParentsOnly=false,focusI
       const boxHeight=node?.measured?.height||node?.initialHeight||node?.height||Number(node?.style?.height)||0
       if(node&&boxWidth>0&&boxHeight>0&&canvas.clientWidth>=100&&canvas.clientHeight>=100){
        const zoom=Math.min(maxFitZoom,(canvas.clientWidth-64)/boxWidth,(canvas.clientHeight-64)/boxHeight)
-       void setCenter(node.position.x+boxWidth/2,node.position.y+boxHeight/2,{zoom:Math.max(0.02,zoom),duration:0})
+       complete(setCenter(node.position.x+boxWidth/2,node.position.y+boxHeight/2,{zoom:Math.max(0.02,zoom),duration:0}))
        return
       }
      }
-     void fitView({padding:visibleFocusIds?0.32:0.2,maxZoom:maxFitZoom,minZoom:0.02,duration:0,...(visibleFocusIds?{nodes:targetIds.map(id=>({id}))}:groupParentsOnly?{nodes:topLevelIds.split('|').filter(Boolean).map(id=>({id}))}:{})})
+     complete(fitView({padding:visibleFocusIds?0.32:0.2,maxZoom:maxFitZoom,minZoom:0.02,duration:0,...(visibleFocusIds?{nodes:targetIds.map(id=>({id}))}:groupParentsOnly?{nodes:topLevelIds.split('|').filter(Boolean).map(id=>({id}))}:{})}))
     })
    })
   }
@@ -94,13 +103,15 @@ export function AutoFit({layoutKey='',maxFitZoom=1,groupParentsOnly=false,focusI
   window.addEventListener('resize',refit)
   refit()
   return()=>{
+   active=false
+   cancelAnimationFrame(readyFrame)
    observer.disconnect()
    cardObserver?.disconnect()
    window.removeEventListener('resize',refit)
    window.clearTimeout(settle)
    cancelAnimationFrame(frame);cancelAnimationFrame(inner)
   }
- },[fitView,setCenter,setViewport,trackNodeBounds,mobileAnchorId,initialized,measuredFocusReady,ids,boundsKey,topLevelIds,visibleFocusIds,layoutKey,maxFitZoom,groupParentsOnly,suspended,settleDelayMs,isFitPaused])
+ },[fitView,setCenter,setViewport,trackNodeBounds,mobileAnchorId,initialized,measuredFocusReady,ids,boundsKey,topLevelIds,visibleFocusIds,layoutKey,maxFitZoom,groupParentsOnly,suspended,settleDelayMs,isFitPaused,onFitSettled])
  return <span ref={anchor} hidden/>
 }
 

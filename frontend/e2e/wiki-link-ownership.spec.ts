@@ -1,4 +1,4 @@
-import {test,expect} from '@playwright/test'
+import {test,expect,type Page} from '@playwright/test'
 import {publicDemoResponse} from '../src/publicDemo'
 for(const width of [1440,390])test('Wiki link response belongs only to its selected canonical entity at '+width,async({page})=>{
   await page.setViewportSize({width,height:900})
@@ -51,7 +51,9 @@ for(const width of [1440,390])test('Wiki link response belongs only to its selec
   await expect(inspector.getByRole('link',{name:new RegExp(linkB.title)})).toHaveAttribute('href',linkB.url)
 })
 
-for(const width of [1440,390])test('Wiki documentation binds and removes only selected system, component, flow or segment at '+width,async({page})=>{
+// Keep independent entity pairs within the same 30s test budget.
+// The previous four-navigation scenario approached that limit on loaded CI runners.
+async function wikiFixture(page:Page,width:number){
   await page.setViewportSize({width,height:900})
   await page.addInitScript(()=>sessionStorage.setItem('architecture-hub:access-token:session','browser-ci-development-token'))
   const api='http://127.0.0.1:8001',suffix=width+' '+Date.now()
@@ -79,7 +81,10 @@ for(const width of [1440,390])test('Wiki documentation binds and removes only se
   async function attach(kind:string,id:string){
     await expect(panel).toBeVisible()
     await panel.getByRole('textbox',{name:'Поиск статей Wiki.js'}).fill('fixture')
+    const result=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/knowledge/pages'&&new URL(r.url()).searchParams.get('query')==='fixture')
     await panel.getByRole('button',{name:'Найти в Wiki.js'}).click()
+    expect((await result).status()).toBe(200)
+    await expect(panel.getByText(article.title,{exact:true})).toBeVisible()
     await panel.getByRole('button',{name:'+ Связать'}).click()
     await expect(panel.getByText('Статья привязана',{exact:true})).toBeVisible()
     expect(await getLinks(kind,id)).toEqual([expect.objectContaining({entity_type:kind,entity_id:id,wiki_page_id:article.id,wiki_path:article.wiki_path,url:article.url})])
@@ -88,6 +93,11 @@ for(const width of [1440,390])test('Wiki documentation binds and removes only se
     await expect(panel.getByRole('link',{name:new RegExp(article.title)})).toHaveAttribute('href',article.url)
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+2)
   }
+  return {system,component,peer,flow,segment,article,panel,attach,getLinks,create}
+}
+
+for(const width of [1440,390])test('Wiki documentation binds and reloads the selected system and component at '+width,async({page})=>{
+  const {system,component,article,panel,attach,getLinks}=await wikiFixture(page,width)
   await page.goto('/systems')
   await page.locator('.systemsTable').getByRole('button',{name:system.name,exact:true}).click()
   await page.getByRole('complementary',{name:'Карточка архитектурного объекта'}).getByRole('button',{name:'База знаний',exact:true}).click()
@@ -102,6 +112,16 @@ for(const width of [1440,390])test('Wiki documentation binds and removes only se
   await page.getByRole('region',{name:'Архитектурный реестр'}).getByRole('button',{name:component.name,exact:true}).click()
   await page.getByRole('dialog',{name:'Карточка компонента '+component.name}).getByRole('tab',{name:'База знаний'}).click()
   await attach('component',component.id)
+  expect(await getLinks('system',system.id)).toEqual([expect.objectContaining({entity_type:'system',entity_id:system.id,wiki_page_id:article.id,url:article.url})])
+})
+
+for(const width of [1440,390])test('Wiki documentation binds flow and segment and removes only selected segment at '+width,async({page})=>{
+  const {system,component,flow,segment,article,panel,attach,getLinks,create}=await wikiFixture(page,width)
+  // Seed the two other canonical owners through the real API. Both owners
+  // are exercised through the UI in the independent system/component case.
+  for(const [kind,id] of [['system',system.id],['component',component.id]])await create('/api/knowledge/links',{
+    entity_type:kind,entity_id:id,wiki_page_id:article.id,wiki_path:article.wiki_path,title:article.title,relation_type:'documentation'
+  })
   await page.goto('/flows?system='+system.id)
   await page.getByRole('region',{name:'Реестр технических потоков'}).getByRole('button',{name:flow.name,exact:true}).click()
   await page.getByRole('button',{name:'Документация Wiki.js',exact:true}).click()
@@ -110,6 +130,12 @@ for(const width of [1440,390])test('Wiki documentation binds and removes only se
   await page.getByRole('button',{name:segment.name,exact:true}).click()
   await page.getByRole('button',{name:'Документация Wiki.js',exact:true}).click()
   await attach('segment',segment.id)
+  const others=[['system',system.id],['component',component.id],['flow',flow.id]]
+  const snapshots=await Promise.all(others.map(async([kind,id])=>{
+    const rows=await getLinks(kind,id)
+    expect(rows).toEqual([expect.objectContaining({entity_type:kind,entity_id:id,wiki_page_id:article.id,url:article.url})])
+    return rows
+  }))
   page.once('dialog',dialog=>dialog.accept())
   const deletion=page.waitForRequest(req=>req.method()==='DELETE'&&req.url().includes('/api/knowledge/links/'))
   await panel.getByRole('button',{name:'Убрать связь'}).click()
@@ -118,5 +144,5 @@ for(const width of [1440,390])test('Wiki documentation binds and removes only se
   expect(sent.searchParams.get('entity_id')).toBe(segment.id)
   await expect(panel.getByText('Связь удалена',{exact:true})).toBeVisible()
   expect(await getLinks('segment',segment.id)).toEqual([])
-  for(const [kind,id] of [['system',system.id],['component',component.id],['flow',flow.id]])expect(await getLinks(kind,id)).toHaveLength(1)
+  for(const [index,[kind,id]] of others.entries())expect(await getLinks(kind,id)).toEqual(snapshots[index])
 })

@@ -77,3 +77,85 @@ def test_wiki_search_uses_mock_not_real_service(monkeypatch):
             assert len(response.json())==1
             assert response.json()[0]["title"]=="Битрикс24"
             assert urlopen.call_count==1
+
+
+def test_wiki_links_are_scoped_to_canonical_owner_and_safe_paths(monkeypatch):
+    from app.main import SessionLocal
+    from app.knowledge import KnowledgeLink
+    from uuid import UUID
+    monkeypatch.setenv("WIKI_PUBLIC_URL","https://wiki.example.test")
+    with TestClient(app) as client:
+        def create(path,data):
+            result=client.post(path,json=data,headers=ADMIN)
+            assert result.status_code==201,result.text
+            return result.json()
+        system=create("/api/objects",{"name":"QA-WORK Wiki owner "+uuid4().hex,"kind":"system"})
+        component=create("/api/infra",{"name":"QA-WORK Component","system_id":system["id"],"kind":"vm"})
+        destination=create("/api/infra",{"name":"QA-WORK Target","system_id":system["id"],"kind":"vm"})
+        flow=create("/api/flows",{"name":"QA-WORK flow","source_id":component["id"],"target_id":destination["id"]})
+        segment=create("/api/networks",{"name":"QA-WORK zone "+uuid4().hex,"kind":"zone"})
+        owners=[("system",system),("component",component),("flow",flow),("segment",segment)]
+        links=[]
+        for kind,entity in owners:
+            params={"entity_type":kind,"entity_id":entity["id"]}
+            payload={**params,"wiki_page_id":77,"wiki_path":"ru/Справка","title":"Synthetic article"}
+            link=create("/api/knowledge/links",payload)
+            rows=client.get("/api/knowledge/links",params=params,headers=ADMIN).json()
+            assert len(rows)==1 and rows[0]["id"]==link["id"]
+            assert rows[0]["entity_type"]==kind and rows[0]["entity_id"]==entity["id"]
+            assert rows[0]["url"].startswith("https://wiki.example.test/ru/")
+            assert client.post("/api/knowledge/links",json=payload,headers=ADMIN).status_code==409
+            assert client.get("/api/knowledge/links",params=params,headers=VIEWER).status_code==403
+            links.append((params,link))
+        from app.access import ROLE_ACCESS
+        with monkeypatch.context() as limited:
+            limited.delitem(ROLE_ACCESS["admin"],"networks")
+            network_params,network_link=links[3]
+            assert client.get("/api/knowledge/links",params=network_params,headers=ADMIN).status_code==403
+            assert client.delete("/api/knowledge/links/"+network_link["id"],params=network_params,headers=ADMIN).status_code==403
+        # A stale UI carrying an ID from another owner cannot delete it.
+        first_params,first_link=links[0]
+        second_params,second_link=links[1]
+        assert client.delete("/api/knowledge/links/"+first_link["id"],params=second_params,headers=ADMIN).status_code==409
+        assert client.delete("/api/knowledge/links/"+first_link["id"],params={"entity_type":"system"},headers=ADMIN).status_code==422
+        assert client.delete("/api/knowledge/links/"+first_link["id"],params=first_params,headers=VIEWER).status_code==403
+        assert client.get("/api/knowledge/links",params=first_params,headers=ADMIN).json()[0]["id"]==first_link["id"]
+        assert client.delete("/api/knowledge/links/"+first_link["id"],params=first_params,headers=ADMIN).status_code==204
+        assert client.get("/api/knowledge/links",params=first_params,headers=ADMIN).json()==[]
+        assert client.get("/api/knowledge/links",params=second_params,headers=ADMIN).json()[0]["id"]==second_link["id"]
+        for n,path in enumerate(("ru/../a","ru/%2e%2e/a","ru/%252e%252e/a","%2f%2fevil.example","ru/%5c%5cevil","https://evil.example/x","ru/a?token=x","ru/a#x","ru/%00")):
+            data={**second_params,"wiki_page_id":100+n,"wiki_path":path,"title":"Denied"}
+            assert client.post("/api/knowledge/links",json=data,headers=ADMIN).status_code==422,path
+        from concurrent.futures import ThreadPoolExecutor
+        duplicate={**second_params,"wiki_page_id":800,"wiki_path":"ru/concurrent","title":"Race"}
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes=list(pool.map(lambda _:client.post("/api/knowledge/links",json=duplicate,headers=ADMIN).status_code,range(2)))
+        assert sorted(outcomes)==[201,409]
+        # A bad legacy path is visible as metadata but never emitted as a URL.
+        with SessionLocal() as db:
+            row=KnowledgeLink(entity_type="component",entity_id=UUID(component["id"]),wiki_page_id=900,
+                              wiki_path="ru/%2e%2e/unsafe",title="Legacy unsafe")
+            db.add(row);db.commit()
+        result=client.get("/api/knowledge/links",params=second_params,headers=ADMIN).json()
+        assert next(row for row in result if row["wiki_page_id"]==900)["url"] is None
+        assert next(row for row in result if row["wiki_page_id"]==77)["url"].startswith("https://wiki.example.test/")
+
+
+def test_wiki_search_canonical_locale_and_no_unsafe_path(monkeypatch):
+    monkeypatch.setenv("WIKI_API_TOKEN","ci-placeholder-token-not-secret")
+    monkeypatch.setenv("WIKI_PUBLIC_URL","https://wiki.example.test")
+    class Response(_FakeResponse):
+        def read(self,*args):
+            return json.dumps({"data":{"pages":{"list":[
+                {"id":7,"title":"Valid","path":"ИС/Битрикс24","locale":"ru"},
+                {"id":8,"title":"No locale","path":"page","locale":""},
+                {"id":9,"title":"Unsafe","path":"%2e%2e/secret","locale":"ru"}
+            ]}}}).encode()
+    with patch("app.knowledge.urllib.request.urlopen",return_value=Response()):
+        with TestClient(app) as client:
+            response=client.get("/api/knowledge/pages",headers=ADMIN)
+            assert response.status_code==200,response.text
+            data=response.json()
+            assert [row["id"] for row in data]==[7,8]
+            assert data[0]["wiki_path"]=="ru/ИС/Битрикс24"
+            assert data[1]["wiki_path"]=="page"  # not "en/page" or "/page"

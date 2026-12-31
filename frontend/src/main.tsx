@@ -34,6 +34,8 @@ import {canAccess,canOpenSection,sectionWriteLayer,type PermissionLayer} from '.
 import CmdbImpact from './CmdbImpact'
 import CmdbRecord from './CmdbRecord'
 import CmdbQuality from './CmdbQuality'
+import ArchitectureDocumentButton from './ArchitectureDocumentButton'
+import WikiLinksPanel,{WikiLinksDisclosure} from './WikiLinksPanel'
 import {DiagramComponentLabel,DiagramNodeLabel,diagramCardStyle} from './DiagramVisual'
 import {SystemLogo,logoFromAttributes,prepareSystemLogo} from './SystemLogo'
 import {SystemSecurityEditor,SystemSecurityMarker,SystemSecuritySummary,readSystemSecurity,pdnLevelLabel,gisClassLabel,type SystemSecurityProfile} from './SystemSecurity'
@@ -341,7 +343,7 @@ function App() {
   const [componentInspectId,setComponentInspectId]=useState('')
   const componentEditing=!!componentInspectId&&componentDraftOwner===componentInspectId
   const componentTabGroupId=React.useId()
-  const [componentInspectTab,setComponentInspectTab]=useState<'passport'|'network'|'flows'|'monitoring'|'cmdb'|'governance'|'incidents'>('passport')
+  const [componentInspectTab,setComponentInspectTab]=useState<'passport'|'network'|'flows'|'monitoring'|'cmdb'|'governance'|'knowledge'|'incidents'>('passport')
   function componentDraftChanged(){
     const original=infra.find(item=>item.id===componentInspectId)
     if(componentEditing&&original){
@@ -424,11 +426,6 @@ function App() {
   const [kisBusy,setKisBusy] = useState(false)
   const [kisError,setKisError] = useState('')
   const [objects, setObjects] = useState<Obj[]>([])
-  const [kbLinks,setKbLinks]=useState<{id:string;title:string;url:string;relation_type:string}[]>([])
-  const [kbPages,setKbPages]=useState<{id:number;title:string;url:string;path:string;locale:string}[]>([])
-  const [kbQuery,setKbQuery]=useState('')
-  const [kbLoading,setKbLoading]=useState(false)
-  const [kbMessage,setKbMessage]=useState('')
   const [panelTab,setPanelTab] = useState<'overview'|'components'|'flows'|'monitoring'|'knowledge'|'incidents'|'contracts'|'technologies'|'edit'>('overview')
   const [inspectorOpen,setInspectorOpen] = useState(()=>Boolean(parseWorkspaceRoute(window.location).passportId))
   const [fullSystemTable,setFullSystemTable]=useState(false)
@@ -834,29 +831,6 @@ function App() {
     window.addEventListener('architecture-hub:session-expired',expired)
     return()=>window.removeEventListener('architecture-hub:session-expired',expired)
   },[refresh])
-  useEffect(()=>{
-    if(panelTab!=='knowledge'||!selected)return
-    request<{id:string;title:string;url:string;relation_type:string}[]>('/api/knowledge/links?entity_type=system&entity_id='+encodeURIComponent(selected))
-      .then(setKbLinks).catch(e=>setKbMessage(e.message))
-  },[selected,panelTab])
-  const searchWiki=async()=>{
-    setKbLoading(true);setKbMessage('')
-    try{setKbPages(await request<{id:number;title:string;url:string;path:string;locale:string}[]>('/api/knowledge/pages?query='+encodeURIComponent(kbQuery)))}
-    catch(e){setKbMessage((e as Error).message)}finally{setKbLoading(false)}
-  }
-  const attachWiki=async(page:{id:number;title:string;url:string;path:string;locale:string})=>{
-    try{
-      await request('/api/knowledge/links',{method:'POST',body:JSON.stringify({entity_type:'system',entity_id:selected,wiki_page_id:page.id,wiki_path:page.locale+'/'+page.path,title:page.title,relation_type:'documentation'})})
-      setKbLinks(await request('/api/knowledge/links?entity_type=system&entity_id='+encodeURIComponent(selected)))
-      setKbMessage('Статья привязана')
-    }catch(e){setKbMessage((e as Error).message)}
-  }
-  const unlinkWiki=async(id:string)=>{
-    if(!window.confirm('Убрать связь со статьёй? Сама статья останется в Wiki.js.'))return
-    try{await request('/api/knowledge/links/'+encodeURIComponent(id),{method:'DELETE'});setKbLinks(old=>old.filter(x=>x.id!==id))}catch(e){setKbMessage((e as Error).message)}
-  }
-
-
   const [systemPdFilter,setSystemPdFilter]=useState<'all'|'yes'|'no'|'unknown'>('all')
   const [systemProtectionFilter,setSystemProtectionFilter]=useState('all')
   const registrySystems=objects.filter(o=>{
@@ -1690,6 +1664,8 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
      return <p key={nic.id}>{component?.name} · {objects.find(o=>o.id===component?.system_id)?.name} · {nic.name} {nic.ip_address}</p>
    })}
    {!networkInterfaces.length&&<p>Привязанных интерфейсов нет.</p>}
+   {tokenReady&&canSee('knowledge')&&<WikiLinksDisclosure key={'segment:'+currentNetwork.id} entityType="segment" entityId={currentNetwork.id} entityName={currentNetwork.name} configured={wikiConfigured} publicUrl={wikiPublicUrl||import.meta.env.VITE_WIKI_URL||''} canEdit={canWrite('knowledge')} request={request}/>}
+
  </RegistrySelection>}</div>}
  </section> : layer==='topology' ? <Topology canEditNetworks={canWrite('networks')} canEditFlows={canWrite('flows')} onEditComponent={canWrite('infrastructure')?((id:string)=>{const component=infra.find(i=>i.id===id);if(!component)return;setComponentInspectTab('passport');setComponentInspectId(id);startComponentEdit(component)}):undefined} systems={objects} items={infra} segments={segments} interfaces={nics} flows={flows} saveInterface={async (value,id)=>{
       const uri=id?'/api/network-interfaces/'+id:'/api/network-interfaces'
@@ -1966,7 +1942,8 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
                 <dt>Периодичность</dt><dd>{currentFlow.schedule||'Не указана'}</dd>
                 <dt>Зона источника</dt><dd>{segmentName(nics.find(n=>n.item_id===currentFlow.source_id)?.zone_id||null)}</dd>
                 <dt>Зона получателя</dt><dd>{segmentName(nics.find(n=>n.item_id===currentFlow.target_id)?.zone_id||null)}</dd>
-              </dl>{canWrite('flows')&&<ActionBar><ActionButton action="add" label="Добавить обмен между этими компонентами" onClick={()=>addExchangeOnRoute(currentFlow)}/></ActionBar>}
+              </dl>{tokenReady&&canSee('knowledge')&&<WikiLinksDisclosure key={'flow:'+currentFlow.id} entityType="flow" entityId={currentFlow.id} entityName={currentFlow.name} configured={wikiConfigured} publicUrl={wikiPublicUrl||import.meta.env.VITE_WIKI_URL||''} canEdit={canWrite('knowledge')} request={request}/>}
+              {canWrite('flows')&&<ActionBar><ActionButton action="add" label="Добавить обмен между этими компонентами" onClick={()=>addExchangeOnRoute(currentFlow)}/></ActionBar>}
             </RegistrySelection>}
           </div></>}
         </>}
@@ -1990,26 +1967,14 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
           <button className={panelTab==='contracts'?'current':''} onClick={()=>setPanelTab('contracts')}>Договоры и лицензии</button>
           <button className={panelTab==='technologies'?'current':''} onClick={()=>setPanelTab('technologies')}>Технологический стек</button>
           <button className={panelTab==='monitoring'?'current':''} onClick={()=>setPanelTab('monitoring')}>Мониторинг</button>
-          <button className={panelTab==='incidents'?'current':''} onClick={()=>setPanelTab('incidents')}>Инциденты</button><button className={panelTab==='knowledge'?'current':''} onClick={()=>{setKbMessage('');setPanelTab('knowledge')}}>База знаний</button>
+          <button className={panelTab==='incidents'?'current':''} onClick={()=>setPanelTab('incidents')}>Инциденты</button><button className={panelTab==='knowledge'?'current':''} onClick={()=>setPanelTab('knowledge')}>База знаний</button>
         </div>
         {panelTab==='contracts'&&detail&&<SystemCommercial key={detail.id} systemId={detail.id} request={request} readOnly={!canWrite('systems')}/>}
         {panelTab==='technologies'&&detail&&<SystemTechStack key={detail.id} systemId={detail.id} components={infra} readOnly={!canWrite('systems')} request={request}/>}
         {panelTab==='monitoring'&&detail&&<MonitoringPanel targetType="system" targetId={detail.id} request={request} systems={objects.map(o=>({id:o.id,name:o.name}))}/>}
         {panelTab==='incidents'&&detail&&<Incidents readOnly={!canWrite('incidents')} request={request} systems={objects} components={infra} networks={segments} flows={flows} context={{entity_type:'system',entity_id:detail.id}}/>}
-        {panelTab==='knowledge'&&<div className="knowledgePanel">
-          {!wikiConfigured&&<div className="knowledgeWorkspaceStatus" role="status"><strong>Wiki.js не подключена</strong><p>Поиск новых статей будет доступен после подключения.</p></div>}
-          {wikiConfigured&&<>
-          <div className="knowledgeHeading"><h3>Документация</h3><span className="knowledgeCount">{kbLinks.length}</span></div><p className="knowledgeIntro">Статьи хранятся в Wiki.js. Изменения доступны в обеих системах.</p>
-          {kbLinks.map(k=><div key={k.id} className="inspectorItem"><a className="knowledgeArticleLink" href={k.url} target="_blank" rel="noopener noreferrer">📄 {k.title} ↗</a><button className="knowledgeUnlink" onClick={()=>unlinkWiki(k.id)}>Убрать связь</button></div>)}
-          {!kbLinks.length&&<p>Связанных статей пока нет.</p>}
-          <div className="knowledgeHeading"><h3>Найти или создать статью</h3></div>{(wikiPublicUrl||import.meta.env.VITE_WIKI_URL)&&<a className="knowledgeCreate" href={wikiPublicUrl||import.meta.env.VITE_WIKI_URL} target="_blank" rel="noopener noreferrer">+ Новая статья в Wiki.js ↗</a>}
-          <input value={kbQuery} onChange={e=>setKbQuery(e.target.value)} placeholder="Поиск по названию или пути" className="knowledgeSearch"/>
-          <button disabled={kbLoading} onClick={searchWiki}>{kbLoading?'Поиск…':'Найти в Wiki.js'}</button>
-          {kbPages.filter(p=>!kbLinks.some(k=>k.url===p.url)).map(p=><div className="inspectorItem knowledgeSearchResult" key={p.id}><div><strong>{p.title}</strong><small>{p.path}</small></div><button onClick={()=>attachWiki(p)}>+ Связать</button></div>)}
-          {kbMessage&&<p role="status">{kbMessage}</p>}
-          </>}
-        </div>}
-        {panelTab==='overview'&&<><SystemSecuritySummary profile={readSystemSecurity(detail.attributes)}/><h3>Назначение</h3><p>{detail.description||'Описание не указано'}</p><h3>Статус</h3><p>{detail.status}</p>
+        {panelTab==='knowledge'&&(tokenReady&&canSee('knowledge')?<WikiLinksPanel key={'system:'+detail.id} entityType="system" entityId={detail.id} entityName={detail.name} configured={wikiConfigured} publicUrl={wikiPublicUrl||import.meta.env.VITE_WIKI_URL||''} canEdit={canWrite('knowledge')} request={request}/>:<p role="status">Для документации необходим доступ к базе знаний.</p>)}
+        {panelTab==='overview'&&<>{tokenReady&&detail.kind==='system'&&canSee('systems')&&<ArchitectureDocumentButton key={detail.id} systemId={detail.id} systemName={detail.name} request={request}/>}<SystemSecuritySummary profile={readSystemSecurity(detail.attributes)}/><h3>Назначение</h3><p>{detail.description||'Описание не указано'}</p><h3>Статус</h3><p>{detail.status}</p>
           {canSee('business')&&linkedProcesses.length>0&&
             <section aria-label="Связанные бизнес-процессы">
               <h3>Связанные бизнес-процессы</h3>
@@ -2074,7 +2039,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
           <InspectorTabs groupId={componentTabGroupId} label="Разделы карточки" className="componentInspectorTabs"
             options={([{id:'passport',label:'Паспорт'},{id:'network',label:'Сети'},{id:'flows',label:'Потоки'},
               {id:'monitoring',label:'Мониторинг'},{id:'cmdb',label:'Влияние CMDB'},{id:'governance',label:'Управление КЕ'},
-              {id:'incidents',label:'Инциденты'}] as const)} active={componentInspectTab} onSelect={setComponentInspectTab}/>
+              ...(tokenReady&&canSee('knowledge')?[{id:'knowledge',label:'База знаний'} as const]:[]),{id:'incidents',label:'Инциденты'}] as const)} active={componentInspectTab} onSelect={setComponentInspectTab}/>
           <InspectorTabPanel groupId={componentTabGroupId} name="passport" active={componentInspectTab==='passport'}>{componentInspectTab==='passport'&&<section>{component.kind==='vm'&&<div><h3>Состав ВМ</h3>{infra.filter(i=>i.parent_id===component.id).map(i=><button type="button" key={i.id} onClick={()=>openRelatedComponent(i.id)}>{i.name}</button>)}{!infra.some(i=>i.parent_id===component.id)&&<p>Размещённых компонентов нет.</p>}{canWrite('infrastructure')&&<button onClick={()=>{closeComponentInspector();openResourceMap(component.system_id)}}>К размещению компонентов</button>}</div>}<div className="componentPassportHealth"><strong>Полнота паспорта</strong><span>{[component.description?.trim(),String(component.details.environment||'').trim(),String(component.details.security_zone||'').trim(),interfaces.length>0,connected.length>0].filter(Boolean).length} из 5 критериев</span><small>{[!component.description?.trim()&&'Описание',!String(component.details.environment||'').trim()&&'Контур',!String(component.details.security_zone||'').trim()&&'Зона безопасности',!interfaces.length&&'Сетевые интерфейсы',!connected.length&&'Потоки данных'].filter(Boolean).length?'Требуют заполнения: '+[!component.description?.trim()&&'описание',!String(component.details.environment||'').trim()&&'контур',!String(component.details.security_zone||'').trim()&&'зона безопасности',!interfaces.length&&'сетевые интерфейсы',!connected.length&&'потоки данных'].filter(Boolean).join(', '):'Основные сведения заполнены'}</small><div className="componentPassportLinks"><button type="button" onClick={()=>selectPassportSection('network')}>Сетевые интерфейсы ({interfaces.length})</button><button type="button" onClick={()=>selectPassportSection('flows')}>Потоки ({connected.length})</button></div></div>{componentEditing&&<form className="detailForm" onSubmit={e=>{e.preventDefault();void saveComponentEdit(component)}}><h3>Основные сведения</h3><label>Название<input required value={componentDraft.name} onChange={e=>setComponentDraft({...componentDraft,name:e.target.value})}/></label><label>Описание<textarea value={componentDraft.description} onChange={e=>setComponentDraft({...componentDraft,description:e.target.value})}/></label><h3>Основные параметры реестра</h3><div className="componentStandardFields">{(['owner','responsible','sla','environment','security_zone','criticality','hostname','ip_address','os','version','location'] as const).map(key=><label key={key}>{componentFieldLabels[key]}<input value={String(componentDraft.details[key]??'')} onChange={e=>setComponentDraft(d=>({...d,details:{...d.details,[key]:e.target.value}}))}/></label>)}</div><h3>Дополнительные характеристики</h3><div className="componentFieldGroups" role="group" aria-label="Группы характеристик">{([['all','Все'],['network','Сеть'],['system','Система'],['other','Прочие']] as const).map(([id,label])=><button type="button" key={id} aria-pressed={componentFieldGroup===id} className={componentFieldGroup===id?'current':''} onClick={()=>setComponentFieldGroup(id)}>{label}</button>)}</div>{Object.entries(componentDraft.details).filter(([key])=>!['owner','responsible','sla','environment','security_zone','criticality','hostname','ip_address','os','version','location'].includes(key)).filter(([key])=>componentFieldGroup==='all'||(componentFieldGroup==='network'?componentNetworkKeys.has(key):componentFieldGroup==='system'?componentSystemKeys.has(key):!componentNetworkKeys.has(key)&&!componentSystemKeys.has(key))).map(([key,value])=><div key={key} className="componentFieldEditor"><label>{componentFieldLabels[key]||key}<input value={typeof value==='string'?value:JSON.stringify(value)??''} readOnly={value!==null&&typeof value==='object'} title={value!==null&&typeof value==='object'?'Сложное значение доступно только для просмотра':'Значение параметра'} onChange={e=>setComponentDraft(d=>({...d,details:{...d.details,[key]:e.target.value}}))}/></label><button type="button" onClick={()=>{if(!window.confirm('Удалить параметр «'+key+'»?'))return;setComponentDraft(d=>{const details={...d.details};delete details[key];return {...d,details}})}}>Удалить</button></div>)}<div className="componentFieldEditor"><label>Новый параметр<input placeholder="Например, версия ПО" value={newComponentField} onChange={e=>setNewComponentField(e.target.value)}/></label><button type="button" disabled={!newComponentField.trim()||Object.keys(componentDraft.details).includes(newComponentField.trim())} onClick={()=>{const key=newComponentField.trim();if(!key)return;setComponentDraft(d=>({...d,details:{...d.details,[key]:''}}));setNewComponentField('')}}>Добавить</button></div><div><button type="submit" className="primary" disabled={componentSaving||!componentDraft.name.trim()}>{componentSaving?'Сохранение…':'Сохранить'}</button><button type="button" onClick={()=>setComponentDraftOwner('')}>Отмена</button></div></form>}<p>{component.description||'Описание не заполнено'}</p><dl className="componentFacts"><dt>Система</dt><dd>{system?.name||'Не указана'}</dd><dt>Тип</dt><dd>{component.kind}</dd><dt>Контур</dt><dd>{String(component.details.environment||'Не указан')}</dd><dt>Родительский компонент</dt><dd>{infra.find(i=>i.id===component.parent_id)?.name||'Не указан'}</dd><dt>Зона безопасности</dt><dd>{String(component.details.security_zone||'Не указана')}</dd><dt>VRF</dt><dd>{String(component.details.vrf||'Не указан')}</dd></dl><h3>Дополнительные характеристики</h3>{Object.entries(component.details).filter(([key])=>!['environment','security_zone','vrf'].includes(key)).length?<dl className="componentFacts">{Object.entries(component.details).filter(([key])=>!['environment','security_zone','vrf'].includes(key)).map(([key,value])=><React.Fragment key={key}><dt>{key}</dt><dd>{value===null||value===undefined||value===''?'Не указано':typeof value==='object'?JSON.stringify(value):String(value)}</dd></React.Fragment>)}</dl>:<p className="hint">Дополнительные параметры пока не заполнены.</p>}<div className="componentInspectorStats"><span>Интерфейсы: {interfaces.length}</span><span>Входящие: {connected.filter(f=>f.target_id===component.id).length}</span><span>Исходящие: {connected.filter(f=>f.source_id===component.id).length}</span></div></section>}</InspectorTabPanel>
           <InspectorTabPanel groupId={componentTabGroupId} name="network" active={componentInspectTab==='network'}>{componentInspectTab==='network'&&<section><h3>Сетевые интерфейсы</h3>{interfaces.length?interfaces.map(n=><article className="inspectorItem" key={n.id}><strong>{n.name} – {n.ip_address||'IP не указан'}</strong><small>VRF: {segments.find(x=>x.id===n.vrf_id)?.name||'Не указана'} · VLAN: {segments.find(x=>x.id===n.vlan_id)?.name||'Не указан'}</small><small>Зона: {segments.find(x=>x.id===n.zone_id)?.name||'Не указана'}</small></article>):<p>Интерфейсы пока не описаны.</p>}<button type="button" onClick={()=>openSection('topology')}>Открыть топологию</button></section>}</InspectorTabPanel>
           <InspectorTabPanel groupId={componentTabGroupId} name="flows" active={componentInspectTab==='flows'}>{componentInspectTab==='flows'&&<section><div className="componentFlowHeader"><h3>Известные зависимости</h3><ActionBar>
@@ -2084,6 +2049,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
           <InspectorTabPanel groupId={componentTabGroupId} name="monitoring" active={componentInspectTab==='monitoring'}><MonitoringPanel targetType="component" targetId={component.id} request={request} systems={objects.map(o=>({id:o.id,name:o.name}))}/></InspectorTabPanel>
           <InspectorTabPanel groupId={componentTabGroupId} name="cmdb" active={componentInspectTab==='cmdb'}><InspectorErrorBoundary key={component.id+':cmdb'}>{(!tokenReady?<p role="status">Войдите, чтобы посмотреть зависимости CMDB.</p>:<CmdbImpact ciId={'component:'+component.id} request={request} onOpenComponent={openRelatedComponent}/>)}</InspectorErrorBoundary></InspectorTabPanel>
           <InspectorTabPanel groupId={componentTabGroupId} name="governance" active={componentInspectTab==='governance'}><InspectorErrorBoundary key={component.id+':governance'}>{(!tokenReady?<p role="status">Войдите, чтобы посмотреть паспорт КЕ и историю изменений.</p>:<CmdbRecord ciId={'component:'+component.id} request={request}/>)}</InspectorErrorBoundary></InspectorTabPanel>
+          {tokenReady&&canSee('knowledge')&&<InspectorTabPanel groupId={componentTabGroupId} name="knowledge" active={componentInspectTab==='knowledge'}><WikiLinksPanel key={'component:'+component.id} entityType="component" entityId={component.id} entityName={component.name} configured={wikiConfigured} publicUrl={wikiPublicUrl||import.meta.env.VITE_WIKI_URL||''} canEdit={canWrite('knowledge')} request={request}/></InspectorTabPanel>}
           <InspectorTabPanel groupId={componentTabGroupId} name="incidents" active={componentInspectTab==='incidents'}><Incidents readOnly={!canWrite('incidents')} request={request} systems={objects} components={infra} networks={segments} flows={flows} context={{entity_type:'component',entity_id:component.id}}/></InspectorTabPanel>
         </div>
       </div>

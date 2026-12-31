@@ -1,7 +1,9 @@
 import {useEffect,useMemo,useState} from 'react'
 import './decisionExistingChanges.css'
+import {DecisionPathEditor} from './DecisionPathEditor'
+import {declaredPathText,type DecisionFlowPath,type PathOption} from './declaredPath'
 
-export type ExistingKind='system'|'vm'|'flow'|'segment'|'business_link'|'new_business_link'|'new_system'|'new_segment'|'new_nic'|'nic'
+export type ExistingKind='system'|'vm'|'flow'|'segment'|'business_link'|'new_business_link'|'new_system'|'new_segment'|'new_nic'|'nic'|'flow_path'
 export type DecisionBusinessProcess={id:string;name:string}
 export type DecisionBusinessLink={id:string;name:string;role:string}
 export type DecisionNIC={id:string;name:string;item_id:string;ip_address:string;zone_id:string;vlan_id:string;vrf_id:string}
@@ -31,6 +33,7 @@ const labels:Record<string,string>={
   source_id:'Источник',target_id:'Получатель',protocol:'Протокол',
   port:'Порт',data_description:'Состав данных',security:'Защита',
   schedule:'Периодичность',verification:'Достоверность',role:'Роль ИС в процессе',
+  hops:'Заявленный сетевой путь',
   item_id:'Компонент',ip_address:'IP-адрес / префикс',zone_id:'Зона',vlan_id:'VLAN',vrf_id:'VRF',
 }
 const SEGMENT_TYPES={zone:'Зона',vlan:'VLAN',vrf:'VRF'}
@@ -41,7 +44,7 @@ const NEW_SEGMENT_KEYS=['name','kind','description']
 const NEW_NIC_KEYS=['name','item_id','ip_address','zone_id','vlan_id','vrf_id']
 const NIC_KEYS=NEW_NIC_KEYS.filter(key=>key!=='item_id')
 const isNewArchitecture=(kind:ExistingKind)=>kind==='new_system'||kind==='new_segment'||kind==='new_nic'
-const kindLabels:Record<ExistingKind,string>={system:'ИС',vm:'ВМ',flow:'Поток',segment:'Сетевой сегмент',business_link:'Связь ИС с БП',new_business_link:'Связь ИС с БП',new_system:'Проектируемая ИС',new_segment:'Проектируемый сегмент',new_nic:'Проектируемый сетевой интерфейс',nic:'Сетевой интерфейс'}
+const kindLabels:Record<ExistingKind,string>={system:'ИС',vm:'ВМ',flow:'Поток',segment:'Сетевой сегмент',business_link:'Связь ИС с БП',new_business_link:'Связь ИС с БП',new_system:'Проектируемая ИС',new_segment:'Проектируемый сегмент',new_nic:'Проектируемый сетевой интерфейс',nic:'Сетевой интерфейс',flow_path:'Заявленный сетевой путь'}
 const VM_KEYS=['name','kind','description','environment']
 const FLOW_KEYS=['name','source_id','target_id','protocol','port','data_description','security','schedule','verification']
 
@@ -64,7 +67,7 @@ export function existingSummary(changes:ExistingChange[]){
 
 export function DecisionExistingChanges({
   systemId,system,items,flows,segments,businessLinks,businessProcesses,changes,editable,busy,onSave,onFocus,onDirtyChange,
-  initialTarget,scopeLimited,proposedItems=[],canPlanNics=false,nics,canPlanSegmentLifecycle=false,
+  initialTarget,scopeLimited,proposedItems=[],canPlanNics=false,nics,canPlanSegmentLifecycle=false,canPlanFlowPaths=false,flowPaths,
 }:{
   systemId:string
   system?:System
@@ -73,6 +76,8 @@ export function DecisionExistingChanges({
   canPlanNics?:boolean
   nics?:DecisionNIC[]
   canPlanSegmentLifecycle?:boolean
+  canPlanFlowPaths?:boolean
+  flowPaths?:DecisionFlowPath[]
   flows:Flow[]
   segments?:DecisionSegment[]
   businessLinks?:DecisionBusinessLink[]
@@ -97,22 +102,23 @@ export function DecisionExistingChanges({
   const [editing,setEditing]=useState(false)
   const selectedVM=local.find(x=>x.id===id)
   const selectedFlow=localFlows.find(x=>x.id===id)
+  const selectedPath=flowPaths?.find(x=>x.id===id)
   const selectedNic=nics?.find(x=>x.id===id)
   const selectedChange=changes.find(c=>c.id===id&&c.kind===kind)
   const selectedSystem=system?.id===systemId?system:undefined
   const selectedSegment=segments?.find(x=>x.id===id)
   const selectedBusinessLink=businessLinks?.find(x=>x.id===id)
-  const candidates=kind==='system'?(selectedSystem?[selectedSystem]:[]):kind==='vm'?local:kind==='segment'?segments||[]:kind==='nic'?nics||[]:kind==='business_link'?businessLinks||[]:kind==='new_business_link'?businessProcesses||[]:localFlows
+  const candidates=kind==='system'?(selectedSystem?[selectedSystem]:[]):kind==='vm'?local:kind==='segment'?segments||[]:kind==='nic'?nics||[]:kind==='business_link'?businessLinks||[]:kind==='new_business_link'?businessProcesses||[]:kind==='flow_path'?flowPaths||[]:localFlows
   const registered=kind==='system'&&selectedSystem?.id===id?{name:selectedSystem.name,description:selectedSystem.description||''}:kind==='vm'&&selectedVM?{
     name:selectedVM.name,kind:selectedVM.kind,description:selectedVM.description||'',
     environment:String(selectedVM.details?.environment||''),
-  }:kind==='nic'&&selectedNic?Object.fromEntries(NIC_KEYS.map(key=>[key,selectedNic[key as keyof DecisionNIC]||''])):kind==='business_link'&&selectedBusinessLink?{role:selectedBusinessLink.role}:kind==='segment'&&selectedSegment?{name:selectedSegment.name,description:selectedSegment.description}:kind==='flow'&&selectedFlow?{
+  }:kind==='flow_path'&&selectedPath?{hops:selectedPath.hops}:kind==='nic'&&selectedNic?Object.fromEntries(NIC_KEYS.map(key=>[key,selectedNic[key as keyof DecisionNIC]||''])):kind==='business_link'&&selectedBusinessLink?{role:selectedBusinessLink.role}:kind==='segment'&&selectedSegment?{name:selectedSegment.name,description:selectedSegment.description}:kind==='flow'&&selectedFlow?{
     name:selectedFlow.name,source_id:selectedFlow.source_id,target_id:selectedFlow.target_id,
     protocol:selectedFlow.protocol||'',port:selectedFlow.port||'',
     data_description:selectedFlow.data_description||'',security:selectedFlow.security||'',
     schedule:selectedFlow.schedule||'',verification:selectedFlow.verification||'draft',
   }:{}
-  const keys=kind==='new_nic'?NEW_NIC_KEYS:kind==='nic'?NIC_KEYS:kind==='new_segment'?NEW_SEGMENT_KEYS:(kind==='system'||kind==='new_system')?SYSTEM_KEYS:kind==='vm'?VM_KEYS:kind==='segment'?(selectedSegment?.can_rename?['name',...SEGMENT_KEYS]:SEGMENT_KEYS):(kind==='business_link'||kind==='new_business_link')?BUSINESS_KEYS:FLOW_KEYS
+  const keys=kind==='flow_path'?['hops']:kind==='new_nic'?NEW_NIC_KEYS:kind==='nic'?NIC_KEYS:kind==='new_segment'?NEW_SEGMENT_KEYS:(kind==='system'||kind==='new_system')?SYSTEM_KEYS:kind==='vm'?VM_KEYS:kind==='segment'?(selectedSegment?.can_rename?['name',...SEGMENT_KEYS]:SEGMENT_KEYS):(kind==='business_link'||kind==='new_business_link')?BUSINESS_KEYS:FLOW_KEYS
   const defaultAction=(kind:ExistingKind):ExistingChange['action']=>(kind==='new_business_link'||isNewArchitecture(kind))?'create':'update'
   const expectedValues={...(kind==='new_segment'?{kind:'zone'}:{}),...registered,...(selectedChange?.after||{})}
   const unsaved=editing&&!!id&&(
@@ -132,9 +138,10 @@ export function DecisionExistingChanges({
     return effective&&['zone_id','vlan_id','vrf_id'].some(key=>(effective as Record<string,string>)[key]===selectedSegment.id)?[nic.name]:[]
   }).concat(changes.filter(c=>c.kind==='new_nic'&&['zone_id','vlan_id','vrf_id'].some(key=>c.after?.[key]===selectedSegment.id)).map(c=>c.after?.name||c.id)):[]
   const restrictedLifecycle=changes.some(c=>c.kind==='segment'&&(c.action==='remove'||'name' in c.fields))&&!canPlanSegmentLifecycle
-  const names=new Map([...items,...proposedItems,...nicSegments].map(item=>[item.id,item.name]))
+  const names=new Map([...items,...proposedItems,...nicSegments,...(flowPaths||[]).flatMap(path=>path.options)].map(item=>[item.id,item.name]))
+  const pathOptions:PathOption[]=Array.from(new Map([...(selectedPath?.options||[]),...nicSegments.map(segment=>({kind:'segment' as const,id:segment.id,name:segment.name,scope:changes.some(c=>c.kind==='new_segment'&&c.id===segment.id)?'proposed' as const:'registered' as const}))].filter(option=>!retiredSegments.has(option.id)).map(option=>[option.kind+':'+option.id,option])).values())
   const fieldName=(key:string,value:string)=>(
-    (['source_id','target_id','item_id','zone_id','vrf_id','vlan_id'].includes(key))?names.get(value)||value:value
+    key==='hops'?declaredPathText(value,names):(['source_id','target_id','item_id','zone_id','vrf_id','vlan_id'].includes(key))?names.get(value)||value:value
   )
 
   function choose(nextKind:ExistingKind,nextId:string){
@@ -154,6 +161,8 @@ export function DecisionExistingChanges({
       setValues({name:'',description:'',...(nextKind==='new_segment'?{kind:'zone'}:{}),...(entry?.after||{})})
     }else if(nextKind==='new_business_link'){
       setValues({role:entry?.after?.role||''})
+    }else if(nextKind==='flow_path'){
+      setValues({hops:flowPaths?.find(x=>x.id===nextId)?.hops||'[]',...(entry?.after||{})})
     }else if(nic){
       setValues({...Object.fromEntries(NIC_KEYS.map(key=>[key,nic[key as keyof DecisionNIC]||''])),...(entry?.after||{})})
     }else if(businessLink){
@@ -229,7 +238,7 @@ export function DecisionExistingChanges({
             <strong>{change.before.name||change.after?.name||target?.name||change.id}</strong>
             {isNewArchitecture(change.kind)&&<small>Проектный ID: {change.id}</small>}
             {change.kind==='nic'&&<small>Компонент: {names.get(change.before.item_id)||change.before.item_id} · ID: {change.id}</small>}
-            {editable&&<button type="button" disabled={busy||restrictedLifecycle||((change.kind==='segment'||change.kind==='nic'||change.kind==='business_link'||change.kind==='new_business_link')&&!target)} onClick={()=>choose(change.kind,change.id)}>Изменить план</button>}
+            {editable&&<button type="button" disabled={busy||restrictedLifecycle||(change.kind==='flow_path'&&(!canPlanFlowPaths||!flowPaths?.some(path=>path.id===change.id)))||((change.kind==='segment'||change.kind==='nic'||change.kind==='business_link'||change.kind==='new_business_link')&&!target)} onClick={()=>choose(change.kind,change.id)}>Изменить план</button>}
           </header>
           <table><thead><tr><th>Поле</th><th>Было</th><th>Планируется</th></tr></thead><tbody>{existingDiff(change).map(diff=><tr key={diff.key}>
             <th scope="row">{diff.label}</th><td>{fieldName(diff.key,diff.before)}</td>
@@ -240,9 +249,10 @@ export function DecisionExistingChanges({
             {change.impacts.map(x=><span key={x}>{x}</span>)}
           </div>}
           <div className="decisionExistingActions">
-            {onFocus&&(change.kind==='vm'||change.kind==='flow'||change.kind==='new_segment'||(change.kind==='nic'&&localIds.has(change.before.item_id)))&&<button type="button" onClick={()=>{
+            {onFocus&&(change.kind==='vm'||change.kind==='flow'||change.kind==='flow_path'||change.kind==='new_segment'||(change.kind==='nic'&&localIds.has(change.before.item_id)))&&<button type="button" onClick={()=>{
               if(unsaved&&!window.confirm('Отбросить несохранённые изменения перед переходом на схему?'))return
               if(change.kind==='nic')onFocus('vm',change.before.item_id)
+              else if(change.kind==='flow_path')onFocus('flow',change.id)
               else if(change.kind==='vm'||change.kind==='flow'||change.kind==='new_segment')onFocus(change.kind,change.id)
             }}>{change.kind==='nic'?'Компонент на схеме':'На схеме'}</button>}
             {editable&&<button type="button" disabled={busy||restrictedLifecycle} onClick={()=>{
@@ -265,6 +275,7 @@ export function DecisionExistingChanges({
         {canPlanNics&&nics&&<option value="nic">Действующий сетевой интерфейс (NIC)</option>}
         <option value="vm">Компонент / ВМ</option>
         <option value="flow">Технический поток</option>
+        {canPlanFlowPaths&&<option value="flow_path">Заявленный сетевой путь потока</option>}
         {segments&&<option value="segment">Сетевой сегмент</option>}
         {businessLinks&&<option value="business_link">Связь ИС с бизнес-процессом</option>}
         {businessProcesses&&<option value="new_business_link">Новая связь ИС с бизнес-процессом</option>}
@@ -278,7 +289,7 @@ export function DecisionExistingChanges({
           <option value="update">Изменить параметры</option>
           {(kind==='vm'||kind==='flow'||kind==='nic'||(kind==='segment'&&selectedSegment?.can_remove))&&<option value="remove">Запланировать удаление</option>}
         </select></label>}
-        {action!=='remove'?<div className="decisionExistingFields">
+        {action!=='remove'?(kind==='flow_path'?<DecisionPathEditor key={id} value={values.hops||'[]'} options={pathOptions} onChange={hops=>setValues(v=>({...v,hops}))}/>:<div className="decisionExistingFields">
           {keys.map(key=><label key={key}>{labels[key]}
             {(key==='kind'||key==='verification')?<select aria-label={'Новое значение: '+labels[key]} value={values[key]||''}
               onChange={e=>setValues(v=>({...v,[key]:e.target.value}))}>
@@ -296,7 +307,7 @@ export function DecisionExistingChanges({
             :<input maxLength={key==='role'||(key==='name'&&(kind==='new_nic'||kind==='nic'))?100:key==='name'?250:key==='ip_address'?120:undefined} required={key==='role'||(key==='name'&&(isNewArchitecture(kind)||kind==='nic'||kind==='segment'))} aria-label={'Новое значение: '+labels[key]} value={values[key]||''}
               onChange={e=>setValues(v=>({...v,[key]:e.target.value}))}/>}
           </label>)}
-        </div>:<p>{kind==='segment'?'Удаление сегмента только запланировано. Сначала переназначьте или удалите все связанные интерфейсы; заявленные маршруты должны быть отвязаны отдельно. '+(activeSegmentNics.length?'Осталось подключений: '+activeSegmentNics.length+'.':'Связанные интерфейсы в плане отсутствуют.'):kind==='nic'?'Удаление интерфейса только запланировано. Проверьте связность потоков компонента. Реестр не меняется.':'Удаление только запланировано. Подключённые потоки нужно предварительно отметить к удалению или перенаправить. Реальные объекты не удаляются.'}</p>}
+        </div>):<p>{kind==='segment'?'Удаление сегмента только запланировано. Сначала переназначьте или удалите все связанные интерфейсы; заявленные маршруты должны быть отвязаны отдельно. '+(activeSegmentNics.length?'Осталось подключений: '+activeSegmentNics.length+'.':'Связанные интерфейсы в плане отсутствуют.'):kind==='nic'?'Удаление интерфейса только запланировано. Проверьте связность потоков компонента. Реестр не меняется.':'Удаление только запланировано. Подключённые потоки нужно предварительно отметить к удалению или перенаправить. Реальные объекты не удаляются.'}</p>}
         {error&&<p role="alert">{error}</p>}
         <div className="decisionExistingActions">
           <button type="submit" className="primary" disabled={busy||restrictedLifecycle}>Сохранить в черновик</button>

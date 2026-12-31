@@ -1,3 +1,4 @@
+import {declaredPathText} from './declaredPath'
 /** Snapshot of an Architecture Hub decision for offline review.
  * A generated document is not itself a registered infrastructure change.
  */
@@ -26,7 +27,7 @@ export type DecisionDocument={
   updated_at?: string
   proposed_vms:Array<{id:string;name:string;kind:string;system_id?:string;parent_id?:string|null;x:number;y:number;description?:string;environment?:string}>
   existing_changes?:Array<{
-    id:string;kind:'system'|'vm'|'flow'|'segment'|'business_link'|'new_business_link'|'new_system'|'new_segment'|'new_nic'|'nic';action:'update'|'remove'|'create'
+    id:string;kind:'system'|'vm'|'flow'|'segment'|'business_link'|'new_business_link'|'new_system'|'new_segment'|'new_nic'|'nic'|'flow_path';action:'update'|'remove'|'create'
     fields:Record<string,string>;before:Record<string,string>;after:Record<string,string>|null;impacts?:string[]
   }>
   proposed_flows:Array<{
@@ -84,9 +85,9 @@ export function buildTechnicalDecisionMarkdown(decision:DecisionDocument,systemN
     const state=change.action==='create'?'Запланировано создание':change.action==='remove'?'Запланировано удаление':'Изменение'
     const keys=change.action==='remove'?Object.keys(change.before):Object.keys(change.fields)
     for(const key of keys)rows.push(
-      '| '+(change.kind==='new_system'?'Проектируемая ИС · ':change.kind==='new_segment'?'Проектируемый сегмент · ':change.kind==='new_nic'?'Проектируемый сетевой интерфейс · ':change.kind==='nic'?'Сетевой интерфейс · ':change.kind==='system'?'ИС · ':change.kind==='segment'?'Сетевой сегмент · ':(change.kind==='business_link'||change.kind==='new_business_link')?'Связь ИС с БП · ':'')+cell(change.before.name||change.after?.name||change.id)+' (`'+change.id+'`)'+(change.kind==='nic'?' · компонент `'+change.before.item_id+'`':'')+' | '+
-      state+' | '+cell(change.kind==='segment'&&key==='description'?'Описание':(change.kind==='business_link'||change.kind==='new_business_link')&&key==='role'?'Роль ИС в процессе':key)+' | '+cell(change.before[key]||'—')+
-      ' | '+cell(change.after?.[key]||'—')+' |'
+      '| '+(change.kind==='new_system'?'Проектируемая ИС · ':change.kind==='new_segment'?'Проектируемый сегмент · ':change.kind==='new_nic'?'Проектируемый сетевой интерфейс · ':change.kind==='nic'?'Сетевой интерфейс · ':change.kind==='flow_path'?'Заявленный сетевой путь (не измеренный маршрут) · ':change.kind==='system'?'ИС · ':change.kind==='segment'?'Сетевой сегмент · ':(change.kind==='business_link'||change.kind==='new_business_link')?'Связь ИС с БП · ':'')+cell(change.before.name||change.after?.name||change.id)+' (`'+change.id+'`)'+(change.kind==='nic'?' · компонент `'+change.before.item_id+'`':'')+' | '+
+      state+' | '+cell(key==='hops'?'Порядок узлов':change.kind==='segment'&&key==='description'?'Описание':(change.kind==='business_link'||change.kind==='new_business_link')&&key==='role'?'Роль ИС в процессе':key)+' | '+cell(key==='hops'?declaredPathText(change.before[key]):change.before[key]||'—')+
+      ' | '+cell(key==='hops'?declaredPathText(change.after?.[key]):change.after?.[key]||'—')+' |'
     )
   }
   if(!decision.existing_changes?.length)rows.push(decision.registry_scope_limited?'| В доступной области изменений нет | — | — | — | — |':'| Изменения действующих объектов не запланированы | — | — | — | — |')

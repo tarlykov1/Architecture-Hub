@@ -1,3 +1,4 @@
+import {declaredPathText} from './declaredPath'
 import {useState} from 'react'
 import {changeFieldLabels,changeKindLabels,type ExistingKind} from './DecisionExistingChanges'
 
@@ -125,7 +126,7 @@ export function DecisionReconciliation({id,revision,request,systemId,items,flows
     <thead><tr><th>Поле</th><th>Было</th><th>План</th><th>Сейчас в реестре</th></tr></thead>
     <tbody>{row.fields.map(field=><tr key={field.key}>
       <th scope="row">{extraLabels[field.key]||changeFieldLabels[field.key]||field.key}</th>
-      <td>{row.action==='create'?(row.kind==='new_business_link'?'Связи не было':'Не применимо'):value(field.before)}</td><td>{value(field.planned)}</td><td>{!reviewed?'Сверьте заново':row.result==='ambiguous_link'?'Неоднозначно':row.result==='missing_link'?'Нет связи':value(field.actual)}</td>
+      <td>{row.action==='create'?(row.kind==='new_business_link'?'Связи не было':'Не применимо'):(field.key==='hops'?declaredPathText(field.before):value(field.before))}</td><td>{(field.key==='hops'?declaredPathText(field.planned):value(field.planned))}</td><td>{!reviewed?'Сверьте заново':row.result==='ambiguous_link'?'Неоднозначно':row.result==='missing_link'?'Нет связи':(field.key==='hops'?declaredPathText(field.actual):value(field.actual))}</td>
     </tr>)}</tbody>
   </table>
   return <section className="decisionExistingChanges decisionReconciliation" aria-label="Сверка с реестром">

@@ -15,6 +15,7 @@ from sqlalchemy import JSON, ForeignKey, Uuid, select
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from .main import Base
+from .decision_flow_paths import decode_path, encode_path, path_snapshot, path_detached, validate_planned_paths
 
 
 class DecisionChangePlan(Base):
@@ -72,7 +73,7 @@ class ProjectNetworkGeometry(BaseModel):
 class ExistingChangeInput(BaseModel):
     """Client sends desired changes; the backend owns original fact snapshots."""
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["system", "vm", "flow", "segment", "business_link", "new_business_link", "new_system", "new_segment", "new_nic", "nic"]
+    kind: Literal["system", "vm", "flow", "segment", "business_link", "new_business_link", "new_system", "new_segment", "new_nic", "nic", "flow_path"]
     action: Literal["update", "remove", "create"]
     id: UUID
     fields: dict[str, str] = Field(default_factory=dict, max_length=10)
@@ -90,10 +91,12 @@ class ExistingChangeInput(BaseModel):
             "system": SYSTEM_FIELDS, "vm": VM_FIELDS,
             "flow": FLOW_FIELDS, "segment": SEGMENT_FIELDS, "business_link": {"role"},
             "new_business_link": {"role"}, "new_system": SYSTEM_FIELDS, "new_segment": NEW_SEGMENT_FIELDS,
-            "new_nic": NEW_NIC_FIELDS, "nic": NIC_FIELDS,
+            "new_nic": NEW_NIC_FIELDS, "nic": NIC_FIELDS, "flow_path": {"hops"},
         }[self.kind]
         if (self.kind == "new_business_link" or self.kind in NEW_ARCHITECTURE_KINDS) != (self.action == "create"):
             raise ValueError("Create requires a proposed object or business link")
+        if self.kind == "flow_path" and (self.action != "update" or set(self.fields) != {"hops"}):
+            raise ValueError("A declared path plan requires the ordered hops")
         if self.kind == "new_business_link" and set(self.fields) != {"role"}:
             raise ValueError("Choose a role for the proposed business link")
         if self.kind == "new_nic":
@@ -120,6 +123,9 @@ class ExistingChangeInput(BaseModel):
         for key, value in self.fields.items():
             if key not in allowed:
                 raise ValueError("Unsupported property for this architecture object")
+            if self.kind == "flow_path" and key == "hops":
+                self.fields[key] = encode_path(decode_path(value))
+                continue
             limit = (100 if self.kind in {"new_nic", "nic"} and key == "name" else
                      2000 if self.kind in {"segment", "new_segment"} and key == "description" else LENGTHS[key])
             if not isinstance(value, str) or len(value) > limit:
@@ -178,7 +184,8 @@ def segment_references(segment_id: UUID, db: Session):
     return interfaces, hops
 
 
-def segment_lifecycle_options(system_id: UUID, segment_id: UUID, db: Session) -> tuple[bool, bool]:
+def segment_lifecycle_options(system_id: UUID, segment_id: UUID, db: Session,
+                              changes: list[dict] | None = None) -> tuple[bool, bool]:
     """Only a locally referenced, exclusive segment. Never reveal other consumers."""
     from .main import DataFlow, InfrastructureItem
     interfaces, hops = segment_references(segment_id, db)
@@ -190,9 +197,8 @@ def segment_lifecycle_options(system_id: UUID, segment_id: UUID, db: Session) ->
         # Cross-system or unknown path ownership is not proven exclusive.
         if flow is None or flow.source_id not in local or flow.target_id not in local:
             return False, False
-    # Route edits are not yet a staged object; do not pretend a flow's
-    # deletion/rewire removes its declared path during planning.
-    return True, not hops
+    # Only an explicit staged ordered path removing this reference qualifies.
+    return True, all(path_detached(changes or [], hop.flow_id, segment_id) for hop in hops)
 
 
 def validate_segment_lifecycle(row: Any, changes: list[dict], db: Session) -> None:
@@ -208,7 +214,7 @@ def validate_segment_lifecycle(row: Any, changes: list[dict], db: Session) -> No
     renamed = set()
     for change in lifecycle:
         ident = change["id"]
-        can_rename, can_remove = segment_lifecycle_options(row.system_id, UUID(ident), db)
+        can_rename, can_remove = segment_lifecycle_options(row.system_id, UUID(ident), db, changes)
         if not can_rename:
             raise HTTPException(422, "Segment lifecycle requires exclusive scope of the selected IS")
         if change["action"] == "update":
@@ -220,7 +226,7 @@ def validate_segment_lifecycle(row: Any, changes: list[dict], db: Session) -> No
             renamed.add(name)
             continue
         if not can_remove:
-            raise HTTPException(422, "Declared flow paths still reference this segment; staged path changes are not supported")
+            raise HTTPException(422, "Declared flow paths still reference this segment; stage removal from every declared path first")
         interfaces, _ = segment_references(UUID(ident), db)
         for nic in interfaces:
             plan = nic_plan.get(str(nic.id))
@@ -281,6 +287,8 @@ def new_architecture_id_exists(kind: str, item_id: UUID, db: Session) -> bool:
 
 def snapshot(kind: str, item_id: UUID, db: Session) -> dict[str, str] | None:
     from .main import ArchitectureObject, BusinessProcess, InfrastructureItem, DataFlow, NetworkSegment, NetworkInterface, ProcessSystem
+    if kind == "flow_path":
+        return path_snapshot(item_id, db)
     if kind == "nic":
         item = db.get(NetworkInterface, item_id)
         return {key: str(getattr(item, key) or "") for key in sorted(NEW_NIC_FIELDS)} if item else None
@@ -371,7 +379,7 @@ def linked_business_impacts(kind: str, item_id: UUID, db: Session) -> list[str]:
         scenario = db.get(FlowScenario, step.scenario_id)
         if scenario:
             impact.add("Сценарий обмена: " + scenario.name)
-    if kind == "flow":
+    if kind in {"flow", "flow_path"}:
         for use in db.scalars(select(FlowDataUse).where(
             FlowDataUse.flow_id == item_id
         )).all():
@@ -562,6 +570,9 @@ def compare_registered_change(
                 for proposed in proposed_flow_rows:
                     if str(change.id) in {str(get_field(proposed, "source_id")), str(get_field(proposed, "target_id"))}:
                         raise HTTPException(422, "A proposed flow still references the removed VM")
+        elif change.kind == "flow_path":
+            # Validated across all changes once authoritative snapshots exist.
+            pass
         else:
             flow = db.get(DataFlow, change.id)
             if flow is None or not ({flow.source_id, flow.target_id} & local):
@@ -593,6 +604,7 @@ def compare_registered_change(
             "impacts": linked_business_impacts(change.kind, change.id, db),
         })
     validate_planned_nics(row, output, proposed_vm_rows, db)
+    validate_planned_paths(row, output, db)
     validate_segment_lifecycle(row, output, db)
     return output
 
@@ -602,6 +614,7 @@ def staged_architecture_stale(row: Any, db: Session) -> bool:
     changes = read_staged(row, db)
     try:
         validate_planned_nics(row, changes, row.proposed_vms or [], db)
+        validate_planned_paths(row, changes, db)
         validate_segment_lifecycle(row, changes, db)
     except HTTPException:
         return True
@@ -649,6 +662,7 @@ RECONCILIATION_KINDS = {
     "system": ("systems", SYSTEM_FIELDS),
     "vm": ("infrastructure", VM_FIELDS),
     "flow": ("flows", FLOW_FIELDS),
+    "flow_path": ("flows", frozenset({"hops"})),
     "segment": ("networks", SEGMENT_FIELDS),
     "nic": ("networks", NIC_FIELDS),
     "business_link": ("business", frozenset({"role"})),
@@ -704,6 +718,8 @@ def reconcile_existing_changes(row: Any, db: Session, can_read: Callable[[str], 
     mapped_segments = {check["id"]: check["actual_id"] for check in (new_checks or [])
                        if check["kind"] == "new_segment" and check["result"] == "matches" and check.get("actual_id")}
     for change in staged:
+        if change["kind"] == "flow_path" and not all(can_read(layer) for layer in ("systems", "infrastructure", "networks", "flows")):
+            continue
         if change["kind"] == "nic" and not all(can_read(layer) for layer in ("systems", "infrastructure", "networks")):
             continue
         if segment_lifecycle_change(change) and not all(can_read(layer) for layer in ("systems", "infrastructure", "networks", "flows")):
@@ -755,6 +771,22 @@ def reconcile_existing_changes(row: Any, db: Session, can_read: Callable[[str], 
                         unresolved = True
                     else:
                         after[key] = resolved
+        if change["kind"] == "flow_path":
+            fields = ["hops", "source_id", "target_id"]
+            hops = decode_path(after["hops"])
+            for index, hop in enumerate(hops):
+                if hop.kind == "segment" and str(hop.id) in declared_segments:
+                    resolved = mapped_segments.get(str(hop.id))
+                    if resolved is None:
+                        unresolved = True
+                    else:
+                        hops[index] = hop.model_copy(update={"id": UUID(resolved)})
+            if len({(hop.kind, hop.id) for hop in hops}) != len(hops):
+                unresolved = True
+            after["hops"] = encode_path(hops)
+            if current is not None and any(current[key] != before[key] for key in ("source_id", "target_id", "source_system_id", "target_system_id")):
+                # Do not expose a path that now belongs to different endpoints.
+                current = None
         if change["kind"] == "flow" and action == "update":
             for endpoint in ("source_id", "target_id"):
                 if endpoint not in fields or after.get(endpoint) not in proposed_ids:
@@ -822,6 +854,13 @@ def normalize_proposal_mappings(row: Any, db: Session, mappings: list[ProposalMa
                     for fields in (change["before"], change["after"] or {})
                     for key, value in fields.items() if key in {"zone_id", "vlan_id", "vrf_id"}
                     and value and value not in proposed_segments)
+    for change in staged:
+        if change["kind"] == "flow_path":
+            for fact in (change["before"], change["after"]):
+                references.extend(fact[key] for key in ("source_id", "target_id"))
+                existing.update(("new_segment", str(hop.id)) for hop in decode_path(fact["hops"])
+                                if hop.kind == "segment" and str(hop.id) not in proposed_segments)
+            existing.add(("flow", change["id"]))
     existing_endpoints = {str(item) for item in references if item and str(item) not in new_vm_ids}
     existing.update(("vm", item) for item in existing_endpoints)
     # A new IS must not collapse into a registered IS explicitly used by

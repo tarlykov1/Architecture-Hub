@@ -261,25 +261,54 @@ test('component whiteboard packs unlinked nodes and saves dragged placement',asy
   await expect(graph.locator('.react-flow__node')).toHaveCount(9)
   const rows=await graph.locator('.react-flow__node').evaluateAll(nodes=>new Set(nodes.map(n=>Math.round(n.getBoundingClientRect().top/10))).size)
   expect(rows).toBeGreaterThan(1)
-  await page.getByRole('button',{name:'Редактировать схему'}).click()
-  await expect(page.getByRole('toolbar',{name:'Инструменты архитектуры'})).toBeVisible()
-  const editorGraph=page.locator('.boardCanvas')
-  await expect(editorGraph.locator('.react-flow__node')).toHaveCount(9)
-  const node=editorGraph.locator('.react-flow__node').first()
-  await node.scrollIntoViewIfNeeded()
-  const before=await node.getAttribute('style')
+  // Reproduce the readiness gap: visible nodes and toolbar do not mean
+  // editing is enabled while the canonical layout is still loading.
+  let release!:()=>void
+  const held=new Promise<void>(resolve=>{release=resolve})
+  await page.route('**/api/board/layout/'+id,async route=>{
+    if(route.request().method()==='GET')await held
+    await route.continue()
+  })
+  const board=page.getByRole('region',{name:'Редактор архитектурной схемы'})
+  const editorGraph=board.locator('.boardCanvas')
+  try{
+    await page.getByRole('button',{name:'Редактировать схему'}).click()
+    await expect(board.getByRole('toolbar',{name:'Инструменты архитектуры'})).toBeVisible()
+    await expect(editorGraph.locator('.react-flow__node')).toHaveCount(9)
+    await expect(board).toHaveAttribute('aria-busy','true')
+    await expect(editorGraph.locator('.react-flow__node.draggable')).toHaveCount(0)
+  }finally{release()}
+  // The actual camera-fit contract, not an arbitrary sleep or just a DOM count.
+  await expect(board).toHaveAttribute('aria-busy','false')
+  const first=editorGraph.locator('.react-flow__node-boardComponent').first()
+  const nodeId=await first.getAttribute('data-id')
+  expect(nodeId).toBeTruthy()
+  const node=editorGraph.locator('.react-flow__node-boardComponent[data-id="'+nodeId+'"]')
+  await expect(node).toHaveClass(/draggable/)
+  await expect(node).toBeVisible()
+  const modelPosition=()=>node.evaluate(el=>{const m=new DOMMatrix((el as HTMLElement).style.transform);return {x:m.m41,y:m.m42}})
+  const before=await modelPosition()
   const rect=await node.boundingBox()
   expect(rect).not.toBeNull()
-  await page.mouse.move(rect!.x+rect!.width/2,rect!.y+rect!.height/2)
+  const point={x:rect!.x+rect!.width/2,y:rect!.y+rect!.height/2}
+  await page.mouse.move(point.x,point.y)
+  await expect.poll(()=>page.evaluate(({x,y,nodeId})=>document.elementFromPoint(x,y)?.closest('.react-flow__node')?.getAttribute('data-id')===nodeId,{...point,nodeId})).toBe(true)
   await page.mouse.down()
-  await page.mouse.move(rect!.x+rect!.width/2+105,rect!.y+rect!.height/2+50,{steps:8})
+  await page.mouse.move(point.x+105,point.y+50,{steps:8})
   await page.mouse.up()
-  await expect.poll(async()=>node.getAttribute('style')).not.toBe(before)
-  await expect.poll(async()=>page.evaluate((systemId)=>Boolean(JSON.parse(localStorage.getItem('architecture-hub-component-canvas-v1')||'{}')[systemId]),id)).toBe(true)
+  await expect.poll(async()=>{const p=await modelPosition();return Math.hypot(p.x-before.x,p.y-before.y)}).toBeGreaterThan(30)
+  const moved=await modelPosition()
+  const storedPoint=()=>page.evaluate(({systemId,componentId})=>JSON.parse(localStorage.getItem('architecture-hub-component-canvas-v1')||'{}')[systemId]?.[componentId],{systemId:id,componentId:nodeId!})
+  // CSS transform serialization rounds fractional model coordinates. Compare
+  // geometry within 0.01 model units, but require exact storage after reload.
+  await expect.poll(async()=>{const p=await storedPoint();return p?Math.hypot(p.x-moved.x,p.y-moved.y):Infinity}).toBeLessThan(0.01)
+  const persisted=await storedPoint()
   await page.reload()
   await openSystemComponents(page,name)
-  const stored=await page.evaluate((systemId)=>JSON.parse(localStorage.getItem('architecture-hub-component-canvas-v1')||'{}')[systemId],id)
-  expect(Object.keys(stored).length).toBeGreaterThan(0)
+  await expect.poll(storedPoint).toEqual(persisted)
+  const reopened=graph.locator('.react-flow__node[data-id="'+nodeId+'"]')
+  await expect(reopened).toBeVisible()
+  await expect.poll(async()=>{const p=await reopened.evaluate(el=>{const m=new DOMMatrix((el as HTMLElement).style.transform);return {x:m.m41,y:m.m42}});return Math.hypot(p.x-persisted.x,p.y-persisted.y)}).toBeLessThan(0.01)
 })
 
 test('component diagram stages a technical flow without silently creating an API record',async({page})=>{

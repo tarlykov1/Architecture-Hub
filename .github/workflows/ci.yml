@@ -64,7 +64,9 @@ jobs:
   browser:
     name: Browser smoke tests (Chromium)
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # Full 404-case Chromium suite hit the previous 25-minute job limit
+    # on main after 395 passes. Keep every test and allow runner variance.
+    timeout-minutes: 35
     # Avoid apt-get against flaky Ubuntu mirrors on the hosted runner.
     # This image includes Chromium and system libraries; match the npm lockfile.
     container:
@@ -90,6 +92,8 @@ jobs:
           DATABASE_URL: sqlite:////tmp/architecture_hub_browser_ci.db
           PYTHONPATH: backend
           VITE_API_TARGET: http://127.0.0.1:8001
+          # Reserved synthetic origin only; Wiki search is mocked in browser tests.
+          WIKI_PUBLIC_URL: https://wiki.example.test
         run: |
           # GitHub's checkout may be host-owned inside this container.
           git config --global --add safe.directory "$GITHUB_WORKSPACE"

@@ -4,8 +4,8 @@ for(const width of [1440,390])test('Wiki link response belongs only to its selec
   await page.setViewportSize({width,height:900})
   await page.addInitScript(()=>sessionStorage.setItem('architecture-hub:access-token:session','browser-ci-development-token'))
   const objects=[{id:'wiki-a',name:'QA-WORK Wiki A'},{id:'wiki-b',name:'QA-WORK Wiki B'}].map(o=>({...o,kind:'system',status:'active',description:'Synthetic',attributes:{}}))
-  const linkA={entity_type:'system',entity_id:'wiki-a',id:'link-a',wiki_page_id:101,title:'Article A only',url:'https://wiki.example.test/ru/a',wiki_path:'ru/a',relation_type:'documentation'}
-  const linkB={entity_type:'system',entity_id:'wiki-b',id:'link-b',wiki_page_id:102,title:'Article B only',url:'https://wiki.example.test/ru/b',wiki_path:'ru/b',relation_type:'documentation'}
+  const linkA={entity_type:'system',entity_id:'wiki-a',id:'link-a',wiki_page_id:101,title:'Article A only',url:'https://wiki.example.test/i/101',wiki_path:'ru/a',relation_type:'documentation'}
+  const linkB={entity_type:'system',entity_id:'wiki-b',id:'link-b',wiki_page_id:102,title:'Article B only',url:'https://wiki.example.test/i/102',wiki_path:'ru/b',relation_type:'documentation'}
   let wrongOwner=false
   let releaseA:()=>void=()=>{}, startedA:()=>void=()=>{}
   const pendingA=new Promise<void>(resolve=>{releaseA=resolve})
@@ -33,11 +33,13 @@ for(const width of [1440,390])test('Wiki link response belongs only to its selec
   await inspector.getByRole('button',{name:'Закрыть правую панель'}).click()
   await select(objects[1].name)
   await expect(inspector.getByRole('link',{name:new RegExp(linkB.title)})).toBeVisible()
+  await expect(inspector.getByRole('link',{name:new RegExp(linkB.title)})).toHaveAttribute('href',linkB.url)
   const stale=page.waitForResponse(r=>r.url().includes('entity_id=wiki-a'))
   releaseA();await stale
   await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))))
   // The pending stale request has now been fulfilled; B's actual content must remain.
   await expect(inspector.getByRole('link',{name:new RegExp(linkB.title)})).toBeVisible()
+  await expect(inspector.getByRole('link',{name:new RegExp(linkB.title)})).toHaveAttribute('href',linkB.url)
   await expect(inspector.getByRole('link',{name:new RegExp(linkA.title)})).toHaveCount(0)
   wrongOwner=true
   await inspector.getByRole('button',{name:'Обновить ссылки'}).click()
@@ -46,6 +48,7 @@ for(const width of [1440,390])test('Wiki link response belongs only to its selec
   wrongOwner=false
   await inspector.getByRole('button',{name:'Обновить ссылки'}).click()
   await expect(inspector.getByRole('link',{name:new RegExp(linkB.title)})).toBeVisible()
+  await expect(inspector.getByRole('link',{name:new RegExp(linkB.title)})).toHaveAttribute('href',linkB.url)
 })
 
 for(const width of [1440,390])test('Wiki documentation binds and removes only selected system, component, flow or segment at '+width,async({page})=>{
@@ -62,7 +65,7 @@ for(const width of [1440,390])test('Wiki documentation binds and removes only se
   const peer=await create('/api/infra',{name:'QA-WORK Wiki peer '+suffix,system_id:system.id,kind:'vm'})
   const flow=await create('/api/flows',{name:'QA-WORK Wiki flow '+suffix,source_id:component.id,target_id:peer.id})
   const segment=await create('/api/networks',{name:'QA-WORK Wiki zone '+suffix,kind:'zone'})
-  const article={id:7890,title:'QA-WORK Synthetic Wiki article',path:'docs/fixture',locale:'ru',wiki_path:'ru/docs/fixture',url:'https://wiki.example.test/ru/docs/fixture'}
+  const article={id:7890,title:'QA-WORK Synthetic Wiki article',path:'docs/fixture',locale:'ru',wiki_path:'ru/docs/fixture',url:'https://wiki.example.test/i/7890'}
   // Never query a real Wiki service. Link creation/reading/deletion is real on
   // the disposable Architecture Hub SQLite; only the external page list is mocked.
   await page.route('**/api/knowledge/status',route=>route.fulfill({json:{configured:true,public_url:'https://wiki.example.test'}}))
@@ -79,13 +82,21 @@ for(const width of [1440,390])test('Wiki documentation binds and removes only se
     await panel.getByRole('button',{name:'Найти в Wiki.js'}).click()
     await panel.getByRole('button',{name:'+ Связать'}).click()
     await expect(panel.getByText('Статья привязана',{exact:true})).toBeVisible()
-    expect(await getLinks(kind,id)).toEqual([expect.objectContaining({entity_type:kind,entity_id:id,wiki_page_id:article.id})])
+    expect(await getLinks(kind,id)).toEqual([expect.objectContaining({entity_type:kind,entity_id:id,wiki_page_id:article.id,wiki_path:article.wiki_path,url:article.url})])
+    await expect(panel.getByRole('link',{name:new RegExp(article.title)})).toHaveAttribute('href',article.url)
+    await panel.getByRole('button',{name:'Обновить ссылки'}).click()
+    await expect(panel.getByRole('link',{name:new RegExp(article.title)})).toHaveAttribute('href',article.url)
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+2)
   }
   await page.goto('/systems')
   await page.locator('.systemsTable').getByRole('button',{name:system.name,exact:true}).click()
   await page.getByRole('complementary',{name:'Карточка архитектурного объекта'}).getByRole('button',{name:'База знаний',exact:true}).click()
   await attach('system',system.id)
+  await page.reload()
+  const restored=page.getByRole('complementary',{name:'Карточка архитектурного объекта'})
+  await expect(restored.getByRole('heading',{name:system.name,exact:true})).toBeVisible()
+  await restored.getByRole('button',{name:'База знаний',exact:true}).click()
+  await expect(panel.getByRole('link',{name:new RegExp(article.title)})).toHaveAttribute('href',article.url)
   await page.goto('/components?system='+system.id)
   await page.getByRole('group',{name:'Представление компонентов'}).getByRole('button',{name:'Реестр',exact:true}).click()
   await page.getByRole('region',{name:'Архитектурный реестр'}).getByRole('button',{name:component.name,exact:true}).click()

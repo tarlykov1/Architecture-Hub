@@ -11,9 +11,10 @@ type Row={
   actual_id?:string|null
   fields:Array<{key:string;before:string|null;planned:string;actual:string|null}>
 }
-type Mapping={kind:'vm'|'flow';proposal_id:string;actual_id:string}
+type Mapping={kind:'vm'|'flow'|'new_system'|'new_segment';proposal_id:string;actual_id:string}
 type Item={id:string;name:string;system_id:string;kind:string}
 type Link={id:string;name:string;source_id:string;target_id:string}
+type RegistryObject={id:string;name:string;kind:string}
 type Receipt={audit_id:string;confirmed_at:string;confirmed_by:string}
 type Implementation={can_confirm:boolean;matches_now:boolean;receipt:Receipt|null}
 type Reconciliation={revision:number;checks:Row[];new_checks?:Row[];implementation?:Implementation}
@@ -44,6 +45,8 @@ export function DecisionReconciliation({id,revision,request,systemId,items,flows
   const [reviewed,setReviewed]=useState(false)
   const [registryItems,setRegistryItems]=useState(items)
   const [registryFlows,setRegistryFlows]=useState(flows)
+  const [registrySystems,setRegistrySystems]=useState<RegistryObject[]>([])
+  const [registrySegments,setRegistrySegments]=useState<RegistryObject[]>([])
   const [candidateWarning,setCandidateWarning]=useState('')
   const base='/api/technical-decisions/'+id
   const localItems=registryItems.filter(item=>item.system_id===systemId)
@@ -68,13 +71,20 @@ export function DecisionReconciliation({id,revision,request,systemId,items,flows
         // A deployment may have been entered elsewhere after this workspace
         // was opened. Refresh the actual options rather than matching by name.
         const hasFlows=data.new_checks.some(row=>row.kind==='flow')
-        const [freshItems,freshFlows]=await Promise.allSettled([
-          request<Item[]>('/api/infra',{cache:'no-store'}),
+        const hasVM=hasFlows||data.new_checks.some(row=>row.kind==='vm')
+        const hasSystems=data.new_checks.some(row=>row.kind==='new_system')
+        const hasSegments=data.new_checks.some(row=>row.kind==='new_segment')
+        const [freshItems,freshFlows,freshSystems,freshSegments]=await Promise.allSettled([
+          hasVM?request<Item[]>('/api/infra',{cache:'no-store'}):Promise.resolve([]),
           hasFlows?request<Link[]>('/api/flows',{cache:'no-store'}):Promise.resolve([]),
+          hasSystems?request<RegistryObject[]>('/api/objects',{cache:'no-store'}):Promise.resolve([]),
+          hasSegments?request<RegistryObject[]>('/api/networks',{cache:'no-store'}):Promise.resolve([]),
         ])
         if(freshItems.status==='fulfilled'&&Array.isArray(freshItems.value))setRegistryItems(freshItems.value)
         if(freshFlows.status==='fulfilled'&&Array.isArray(freshFlows.value))setRegistryFlows(freshFlows.value)
-        if(freshItems.status==='rejected'||freshFlows.status==='rejected')setCandidateWarning('Не удалось обновить список объектов. Доступны ранее загруженные ID; сверка выполняется по серверным данным.')
+        if(freshSystems.status==='fulfilled'&&Array.isArray(freshSystems.value))setRegistrySystems(freshSystems.value.filter(item=>item.kind==='system'&&item.id!==systemId))
+        if(freshSegments.status==='fulfilled'&&Array.isArray(freshSegments.value))setRegistrySegments(freshSegments.value)
+        if([freshItems,freshFlows,freshSystems,freshSegments].some(result=>result.status==='rejected'))setCandidateWarning('Не удалось обновить список объектов. Доступны ранее загруженные ID; сверка выполняется по серверным данным.')
       }
       setReport(data)
       setMappings((data.new_checks||[]).filter(row=>!!row.actual_id).map(row=>({
@@ -117,7 +127,7 @@ export function DecisionReconciliation({id,revision,request,systemId,items,flows
       <h4>Сверка с реестром</h4>
       <button type="button" disabled={busy||recording} onClick={()=>void check()}>{report?'Обновить сверку':'Сверить с реестром'}</button>
     </div>
-    <p>Проверяются запланированные поля существующих объектов, связи ИС с бизнес-процессами и новые компоненты и потоки по явно выбранным ID. Совпадение с реестром не доказывает дату создания объекта. Реестр не меняется.</p>
+    <p>Проверяются запланированные поля существующих объектов, связи ИС с бизнес-процессами и проектируемые объекты по явно выбранным ID. Совпадение с реестром не доказывает дату создания объекта. Реестр не меняется.</p>
     {busy&&<p role="status">Сверяю с реестром…</p>}
     {error&&<p role="alert">{error}</p>}
     {candidateWarning&&<p role="status">{candidateWarning}</p>}
@@ -128,14 +138,14 @@ export function DecisionReconciliation({id,revision,request,systemId,items,flows
       {!!row.fields.length&&renderFields(row)}
     </article>)}
     {!!report?.new_checks?.length&&<section aria-label="Сопоставление новых объектов">
-      <h5>Новые компоненты и потоки</h5>
+      <h5>Новые объекты и потоки</h5>
       <p>Выберите фактически внесённый объект по названию и ID. Затем обновите сверку: проверяются тип, размещение, направление потока и поля плана.</p>
       {report.new_checks.map(row=>{
         const current=mappings.find(m=>m.kind+':'+m.proposal_id===mappingKey(row))?.actual_id||''
         const taken=new Set(mappings.filter(m=>m.kind===row.kind&&m.proposal_id!==row.id).map(m=>m.actual_id))
-        const choices=row.kind==='vm'?localItems:localFlows
+        const choices=row.kind==='new_system'?registrySystems:row.kind==='new_segment'?registrySegments:row.kind==='vm'?localItems:localFlows
         return <article className="decisionExistingCard" key={'new:'+mappingKey(row)}>
-          <header><span>{row.kind==='vm'?'Компонент':'Поток'} · новый</span><strong>{row.name}</strong></header>
+          <header><span>{row.kind==='vm'?'Компонент':row.kind==='flow'?'Поток':changeKindLabels[row.kind]} · новый</span><strong>{row.name}</strong></header>
           {report.implementation&&!report.implementation.receipt?<label>Объект реестра
             <select aria-label={'Соответствие '+row.name} value={current} disabled={busy||recording}
               onChange={event=>selectMapping(row,event.target.value)}>

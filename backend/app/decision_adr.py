@@ -62,8 +62,11 @@ def refs(row: TechnicalDecision, db: Session) -> list[dict]:
             targets.add(("vm", ident, "proposed" if ident in proposed else "registered"))
     for change in read_staged(row, db):
         kind = change["kind"]
-        targets.add(("business_process" if kind == "new_business_link" else kind,
-                     str(change["id"]), "registered"))
+        if kind in {"new_system", "new_segment"}:
+            targets.add((kind.removeprefix("new_"), str(change["id"]), "proposed"))
+        else:
+            targets.add(("business_process" if kind == "new_business_link" else kind,
+                         str(change["id"]), "registered"))
     return [{"kind": kind, "id": ident, "scope": scope} for kind, ident, scope in sorted(targets)]
 
 

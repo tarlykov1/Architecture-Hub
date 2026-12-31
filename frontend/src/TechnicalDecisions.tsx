@@ -35,7 +35,7 @@ const services = {architect:'Архитектура', engineer:'Инфрастр
 type Service = keyof typeof services
 type Decision = {id:string; title:string; system_id:string; status:keyof typeof states; author:string; author_name?:string; updated_at:string; revision:number; required_services:Service[]; approvals:Review[]}
 type Review = {service:Service; verdict:'approved'|'changes_requested'; note:string; actor:string; actor_name?:string; created_at:string; revision?:number}
-type DecisionComment = {id:string; actor:string; actor_name?:string; body:string; anchor_kind:'decision'|'vm'|'flow'|'system'|'segment'|'business_link';anchor_id:string;created_at:string}
+type DecisionComment = {id:string; actor:string; actor_name?:string; body:string; anchor_kind:'decision'|'vm'|'flow'|'system'|'segment'|'business_link'|'new_system'|'new_segment';anchor_id:string;created_at:string}
 type Details = Decision & {description:string; review_history:Review[]; comments:DecisionComment[]; proposed_vms:ProposedVM[]; proposed_flows:Link[]; existing_changes:ExistingChange[]; eligible_segments?:DecisionSegment[]; eligible_business_links?:DecisionBusinessLink[]; eligible_business_processes?:DecisionBusinessProcess[]; base_changed:boolean; registry_scope_limited?:boolean}
 const path = '/api/technical-decisions'
 const dateFormat = new Intl.DateTimeFormat('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric'})
@@ -570,7 +570,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
         <p>Действующая архитектура остаётся без изменений. Новые объекты появятся в реестре только после отдельного подтверждённого внедрения.</p>
         {row.registry_scope_limited&&<p role="status">Изменения действующего реестра и связанные замечания показаны только в пределах ваших прав. Это не полный список.</p>}
         <div className="decisionChangeCounts"><strong>+ {row.proposed_vms.length} ВМ</strong><strong>+ {row.proposed_flows.length} потоков</strong>
-          {existingSummary(row.existing_changes).created>0&&<strong>+ {existingSummary(row.existing_changes).created} связей ИС с БП</strong>}
+          {existingSummary(row.existing_changes).created>0&&<strong>+ {existingSummary(row.existing_changes).created} объектов и связей</strong>}
           <strong>~ {existingSummary(row.existing_changes).changed} изменено</strong>
           <strong>− {existingSummary(row.existing_changes).removed} к удалению</strong>
         </div>
@@ -665,6 +665,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
                 :message.anchor_kind==='flow'?' · Поток: '+(row.proposed_flows.find(flow=>flow.id===message.anchor_id)?.name||row.existing_changes.find(c=>c.kind==='flow'&&c.id===message.anchor_id)?.before.name||'Поток')
                 :message.anchor_kind==='system'?' · ИС: '+(row.existing_changes.find(c=>c.kind==='system'&&c.id===message.anchor_id)?.before.name||'Информационная система')
                 :message.anchor_kind==='segment'?' · Сегмент: '+(row.existing_changes.find(c=>c.kind==='segment'&&c.id===message.anchor_id)?.before.name||'Сетевой сегмент')
+                :message.anchor_kind==='new_system'||message.anchor_kind==='new_segment'?' · Проектируемый объект: '+(row.existing_changes.find(c=>c.kind===message.anchor_kind&&c.id===message.anchor_id)?.after?.name||'ID '+message.anchor_id)
                 :message.anchor_kind==='business_link'?' · Связь ИС с БП: '+(row.existing_changes.find(c=>c.kind==='business_link'&&c.id===message.anchor_id)?.before.name||'Бизнес-процесс'):''}
             </small><p>{message.body}</p>
           </li>)}</ol>:<p>Замечаний пока нет.</p>}
@@ -675,7 +676,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
                 {row.proposed_vms.map(vm=><option key={vm.id} value={'vm:'+vm.id}>ВМ · {vm.name}</option>)}
                 {row.proposed_flows.map(flow=><option key={flow.id} value={'flow:'+flow.id}>Поток · {flow.name}</option>)}
                 {row.existing_changes.filter(change=>change.kind!=='new_business_link').map(change=><option key={change.kind+change.id} value={change.kind+':'+change.id}>
-                  Изменение · {change.before.name}
+                  {change.action==='create'?'Проектируемый объект':'Изменение'} · {change.before.name||change.after?.name||change.id}
                 </option>)}
               </select>
             </label>

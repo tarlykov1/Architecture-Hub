@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import FlowAttributeReview from './FlowAttributeReview'
+import {FlowContextCount} from './FlowContextCount'
 
 export type FlowDataMapEntry={
  id:string
@@ -88,6 +89,7 @@ export default function FlowAttributeMap({flowId,request}:Props){
      </select>
     </label>
    </div>
+   <FlowContextCount all={entries} selected={filtered}/>
    <small className="boardFlowDataMapCount">{filtered.length} из {entries.length} привязок атрибутов</small>
    {entries.length===0?<p className="boardFlowDataMapEmpty">Атрибуты потока пока не описаны в реестре. Структуру данных можно добавить через справочник атрибутов и модель использования потока.</p>:
     filtered.length===0?<p className="boardFlowDataMapEmpty">Для выбранного процесса и потребителя нет атрибутов.</p>:

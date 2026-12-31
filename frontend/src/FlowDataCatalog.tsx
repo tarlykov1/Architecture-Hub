@@ -1,5 +1,6 @@
 import {DrawerHeader} from './DrawerHeader'
 import FlowAttributeMatrix from './FlowAttributeMatrix'
+import {FlowContextCount} from './FlowContextCount'
 import React, {useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState} from 'react'
 
 type Flow={id:string;name:string;source_id:string;target_id:string;data_description:string}
@@ -108,7 +109,6 @@ export default function FlowDataCatalog({canEdit,canSeedDemo,demo,request,flows,
   const filtered=relevant.filter(row=>
     (!filterSystem||row.consumer_system_id===filterSystem)&&
     (!filterProcess||row.process_id===filterProcess))
-  const uniqueAttrs=new Set(relevant.map(u=>u.attribute_id)).size
   const catalogRows=attributes.filter(a=>(a.code+' '+a.name+' '+a.description).toLowerCase().includes(query.toLowerCase()))
 
   function selectFlow(id:string){
@@ -213,7 +213,7 @@ export default function FlowDataCatalog({canEdit,canSeedDemo,demo,request,flows,
         {selected&&<div className="flowDataRoute"><strong>{source?.name||'Источник'} → {target?.name||'Получатель'}</strong><small>{systems.find(s=>s.id===source?.system_id)?.name||'Неизвестная ИС'} → {systems.find(s=>s.id===target?.system_id)?.name||'Неизвестная ИС'}</small><p>{selected.data_description||'Описание состава данных отсутствует'}</p></div>}
         {selected&&!currentResult&&<p role="status">Загрузка данных выбранного потока…</p>}
         {selected&&currentResult?.state==='error'&&<p className="kisError" role="alert">Не удалось загрузить данные выбранного потока. <button type="button" onClick={invalidateMap}>Повторить</button></p>}
-        {selected&&map&&<><div className="flowDataCount"><strong>{uniqueAttrs}</strong><span>уникальных атрибутов · {relevant.length} привязок к потребителям и процессам</span></div>
+        {selected&&map&&<><div className="flowDataCount"><FlowContextCount all={relevant} selected={filtered}/><span>{filtered.length} из {relevant.length} привязок к потребителям и процессам</span></div>
           <div className="flowDataFilters"><label>Система-потребитель<select aria-label="Фильтр системы-потребителя" value={filterSystem} onChange={e=>setFilterSystem(e.target.value)}><option value="">Все системы</option>{systems.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label>Бизнес-процесс<select aria-label="Фильтр бизнес-процесса" value={filterProcess} onChange={e=>setFilterProcess(e.target.value)}><option value="">Все БП</option>{processes.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label></div>
           <div className="flowDataQuickFilters" aria-label="Быстрый выбор потребителя"><button type="button" aria-pressed={!filterSystem&&!filterProcess} onClick={()=>{setFilterSystem('');setFilterProcess('')}}>Все данные</button>{systems.filter(system=>relevant.some(row=>row.consumer_system_id===system.id)).map(system=><button key={system.id} type="button" aria-pressed={filterSystem===system.id} onClick={()=>{setFilterSystem(system.id);setFilterProcess('')}}>{system.name} · {new Set(relevant.filter(row=>row.consumer_system_id===system.id).map(row=>row.attribute_id)).size}</button>)}</div>
           <div className="flowDataRows" aria-label="Состав данных выбранного потока">{filtered.map(row=><article key={row.id} className="flowDataRow"><div><strong>{row.name}</strong><code>{row.code}</code></div><small>{row.consumer_system_name||'Без конкретного потребителя'} · {row.process_name||'Без привязки к БП'}</small><small>{sensitivityNames[row.sensitivity]||row.sensitivity} · {statuses[row.verification]||row.verification}</small>{row.purpose&&<p>{row.purpose}</p>}{canEdit&&<button type="button" disabled={busy} onClick={()=>void unlink(row.id)}>Убрать из потока</button>}</article>)}{!filtered.length&&<p className="hint">Атрибутов для выбранного контекста нет. Это не подтверждает отсутствие данных в реальной интеграции.</p>}</div>

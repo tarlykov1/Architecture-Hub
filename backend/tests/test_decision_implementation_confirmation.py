@@ -132,3 +132,105 @@ def test_unmapped_proposed_vm_blocks_full_plan_confirmation(monkeypatch):
         assert advance(client, "implementation-confirmation", published, actor).status_code == 409
         assert audit_count() == audits
         assert not any(vm["id"] == proposed_id for vm in client.get("/api/infra").json())
+
+
+def test_new_entities_are_reconciled_only_by_explicit_ids_and_direction(monkeypatch):
+    from app.main import DataFlow, InfrastructureItem
+    from test_existing_decision_changes import created
+
+    with TestClient(app, headers=ADMIN) as client:
+        users = identities(client, monkeypatch)
+        actor = users["architect"]
+        system, remote, source, external, _, decision = infrastructure(client)
+        host_id, app_id, flow_id = [str(uuid4()) for _ in range(3)]
+        proposal = put(client, decision, [], required_services=["business_owner"], proposed_vms=[
+            {"id":app_id, "system_id":system["id"], "name":"New application", "kind":"application",
+             "parent_id":host_id, "environment":"PROD", "x":10, "y":20},
+            {"id":host_id, "system_id":system["id"], "name":"New host", "x":30, "y":40},
+        ], proposed_flows=[
+            {"id":flow_id, "source_id":app_id, "target_id":external["id"],
+             "name":"New transfer", "protocol":"HTTPS", "port":"443", "verification":"verified"}
+        ])
+        assert proposal.status_code == 200, proposal.text
+        published = publish(client, proposal.json(), users)
+        uri = "/api/technical-decisions/" + published["id"]
+        host = created(client, "/api/infra", {"system_id":system["id"],"kind":"vm","name":"New host"})
+        same_name = created(client, "/api/infra", {"system_id":system["id"],"kind":"vm","name":"New host"})
+        other_host = created(client, "/api/infra", {"system_id":remote["id"],"kind":"vm","name":"New host"})
+        component = created(client, "/api/infra", {"system_id":system["id"],"kind":"application",
+                    "parent_id":host["id"],"name":"New application","details":{"environment":"PROD"}})
+        flow = created(client, "/api/flows", {"source_id":component["id"],"target_id":external["id"],
+                    "name":"New transfer","protocol":"HTTPS","port":"443","verification":"verified"})
+        reverse = created(client, "/api/flows", {"source_id":external["id"],"target_id":component["id"],
+                    "name":"New transfer","protocol":"HTTPS","port":"443","verification":"verified"})
+        initial = health(client, uri, actor)
+        assert [row["result"] for row in initial["new_checks"]] == ["unmapped"]*3
+        assert initial["implementation"]["can_confirm"] is False
+        assert health(client, uri, VIEWER)["new_checks"] == []
+        mappings = [
+            {"kind":"vm","proposal_id":app_id,"actual_id":component["id"]},
+            {"kind":"vm","proposal_id":host_id,"actual_id":host["id"]},
+            {"kind":"flow","proposal_id":flow_id,"actual_id":flow["id"]},
+        ]
+        def preview(values, expected=200, headers=actor):
+            result = client.post(uri+"/reconciliation",headers=headers,json={
+                "expected_revision":published["revision"],"mappings":values})
+            assert result.status_code == expected, result.text
+            return result.json()
+        def confirm(values, expected=200):
+            result = client.post(uri+"/implementation-confirmation",headers=actor,json={
+                "expected_revision":published["revision"],"mappings":values})
+            assert result.status_code == expected, result.text
+            return result.json()
+        audits = audit_count()
+        preview(mappings, 403, ADMIN)
+        preview([*mappings, mappings[0]], 422)
+        preview([{**mappings[0],"proposal_id":str(uuid4())}], 422)
+        preview([mappings[0],{**mappings[1],"actual_id":component["id"]}], 422)
+        preview([mappings[0],{**mappings[1],"actual_id":external["id"]}], 422)
+        partial = preview([mappings[0],mappings[2]])
+        assert partial["new_checks"][0]["result"] == "unresolved_endpoint"
+        assert partial["implementation"]["can_confirm"] is False
+        wrong = preview([mappings[0],{**mappings[1],"actual_id":other_host["id"]},mappings[2]])
+        assert wrong["new_checks"][1]["result"] == "missing"
+        assert all(field["actual"] is None for field in wrong["new_checks"][1]["fields"])
+        wrong_parent = preview([mappings[0],{**mappings[1],"actual_id":same_name["id"]},mappings[2]])
+        assert wrong_parent["new_checks"][0]["result"] == "differs"
+        wrong_direction = preview([*mappings[:2],{**mappings[2],"actual_id":reverse["id"]}])
+        assert wrong_direction["new_checks"][2]["result"] == "differs"
+        assert wrong_direction["implementation"]["can_confirm"] is False
+        assert preview(mappings)["implementation"]["can_confirm"] is True
+        assert audit_count() == audits
+        with monkeypatch.context() as scoped:
+            scoped.delitem(ROLE_ACCESS["architect"], "flows")
+            assert preview(mappings)["implementation"]["can_confirm"] is False
+            confirm(mappings,409)
+        # Re-read during confirmation: a changed protocol cannot slip through.
+        with SessionLocal() as db:
+            db.get(DataFlow, UUID(flow["id"])).port = "8443"
+            db.commit()
+        confirm(mappings,409)
+        assert audit_count() == audits
+        with SessionLocal() as db:
+            db.get(DataFlow, UUID(flow["id"])).port = "443"
+            db.commit()
+        before = {path: client.get(path).json() for path in ("/api/infra","/api/flows")}
+        receipt = confirm(mappings)
+        assert confirm(list(reversed(mappings))) == receipt
+        confirm([*mappings[:2],{**mappings[2],"actual_id":reverse["id"]}],409)
+        confirm([],409)
+        current = health(client, uri, actor)
+        assert current["implementation"]["matches_now"] is True
+        assert [row["actual_id"] for row in current["new_checks"]] == [component["id"],host["id"],flow["id"]]
+        assert audit_count() == audits+1
+        assert before == {path: client.get(path).json() for path in before}
+        with SessionLocal() as db:
+            event=db.get(BoardAudit,UUID(receipt["audit_id"]))
+            assert event.changes[0]["after"]["checks_count"] == 3
+            assert len(event.changes[0]["_implementation_mappings"]) == 3
+            db.get(InfrastructureItem, UUID(component["id"])).parent_id = UUID(same_name["id"])
+            db.commit()
+        assert health(client, uri, actor)["implementation"]["matches_now"] is False
+        public=client.get("/api/board/audit",params={"system_id":system["id"]}).json()
+        event=next(row for row in public if row["id"]==receipt["audit_id"])
+        assert "_implementation_mappings" not in event["changes"][0]

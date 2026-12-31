@@ -37,3 +37,7 @@
 .decisionExistingStatus.remove{background:#fff5e8;color:#9a5630}
 @media(max-width:720px){.decisionExistingHeader{flex-wrap:wrap}.decisionExistingList{max-height:48vh}.decisionExistingFields{max-height:50vh}}
 .decisionReconciliation .decisionExistingCard :is(td,th){width:25%}
+.decisionReconciliation [aria-label="Сопоставление новых объектов"]{display:grid;gap:8px;min-width:0}
+.decisionReconciliation [aria-label="Сопоставление новых объектов"] .decisionExistingCard{min-width:0}
+.decisionReconciliation [aria-label="Сопоставление новых объектов"] label{display:grid;gap:4px;min-width:0;font-size:12px}
+.decisionReconciliation [aria-label="Сопоставление новых объектов"] select{width:100%;min-width:0;max-width:100%;padding:7px;border:1px solid var(--hub-line,#ddddea);border-radius:6px}

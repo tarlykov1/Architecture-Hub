@@ -1,6 +1,10 @@
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test'
 import { checkPublishedBuild, expectedReleaseRevision } from './release-revision.mjs'
 
+async function saveLocalEvidence(page:Page, options:Parameters<Page['screenshot']>[0]){
+  if(!process.env.CI)await page.screenshot(options)
+}
+
 // Differentiate browser egress failure from application errors. The static
 // curl preflight succeeds even when Chromium cannot load a document.
 async function navigateToTestSite(page:Page,request:APIRequestContext){
@@ -67,7 +71,7 @@ test('test server: navigation, viewport and deployed build revision', async ({ p
   // The test stand must render its public view without injected credentials.
   await expect(page.getByRole('navigation', { name: 'Разделы архитектуры' })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Главная карта архитектуры' })).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath('01-overview.png'), fullPage: true })
+  await saveLocalEvidence(page,{ path: testInfo.outputPath('01-overview.png'), fullPage: true })
 
   const sections = ['Системы', 'Компоненты', 'Потоки', 'Потоки и связи']
   for (const section of sections) {
@@ -75,7 +79,7 @@ test('test server: navigation, viewport and deployed build revision', async ({ p
     await checkBuildVersion(page)
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2)
     expect(overflow, `Horizontal overflow in ${section} at ${testInfo.project.name}`).toBe(false)
-    await page.screenshot({ path: testInfo.outputPath('section-' + section + '.png'), fullPage: true })
+    await saveLocalEvidence(page,{ path: testInfo.outputPath('section-' + section + '.png'), fullPage: true })
   }
 
   expect(errors).toEqual([])
@@ -124,27 +128,50 @@ test('test server: system passport and navigation remain clickable', async ({ pa
     // No seeded objects is a valid state; record actions cannot be smoke-tested.
     await expect(registry.getByRole('status')).toBeVisible()
   }
-  await page.screenshot({ path: testInfo.outputPath('system-passport.png'), fullPage: true })
+  await saveLocalEvidence(page,{ path: testInfo.outputPath('system-passport.png'), fullPage: true })
   // Regression: opening an inspector must not block the top navigation.
   await switchSection(page, 'Компоненты')
   await checkBuildVersion(page)
 })
 
 test('test server: component registry exposes a passport action', async ({ page, request }, testInfo) => {
+  // In the explicitly enabled open-access test mode the registry initially
+  // renders zero while its real collection is being loaded. Observe the
+  // existing browser GET, never issue a second request or write a record.
+  const loaded=page.waitForResponse(response=>
+    new URL(response.url()).pathname==='/api/infra'&&response.request().method()==='GET',
+    {timeout:30000}).then(async response=>{
+      if(!response.ok())throw new Error('Component registry request: HTTP '+response.status())
+      const rows=await response.json()
+      if(!Array.isArray(rows))throw new Error('Component registry response is not an array')
+      return {count:rows.length,error:null}
+    }).catch(error=>({count:null,error:String(error)}))
   await navigateToTestSite(page,request)
+  await checkBuildVersion(page)
+  const openAccess=await page.locator('.approvalSignInButton').count()>0
   await switchSection(page, 'Компоненты')
   await page.getByRole('group', { name: 'Представление компонентов' })
     .getByRole('button', { name: 'Реестр', exact: true }).click()
   const registry = page.getByRole('region', { name: 'Архитектурный реестр' })
   await expect(registry).toBeVisible()
   const openAction = registry.getByRole('button', { name: 'Открыть', exact: true }).first()
-  if (await openAction.count()) {
-    await openAction.click()
-    await expect(page.getByRole('dialog', { name: /^Карточка компонента / })).toBeVisible()
-  } else {
-    await expect(registry.getByText('Компонентов: 0')).toBeVisible()
+  if(openAccess){
+    const result=await loaded
+    expect(result.error,'Open-access registry must actually finish loading').toBeNull()
+    await expect(registry.getByText('Компонентов: '+result.count,{exact:true})).toBeVisible()
+    if(result.count===0){
+      await expect(openAction).toHaveCount(0)
+      await saveLocalEvidence(page,{path:testInfo.outputPath('component-passport.png'),fullPage:true})
+      return
+    }
   }
-  await page.screenshot({ path: testInfo.outputPath('component-passport.png'), fullPage: true })
+  // Public synthetic demo has known seeded records; it cannot pass as empty.
+  // For a nonempty open registry, assert the real action rather than racing
+  // a transient empty state with a non-retrying locator.count().
+  await expect(openAction).toBeVisible()
+  await openAction.click()
+  await expect(page.getByRole('dialog', { name: /^Карточка компонента / })).toBeVisible()
+  await saveLocalEvidence(page,{ path: testInfo.outputPath('component-passport.png'), fullPage: true })
 })
 
 test('test server: overview diagram zoom controls work without blocking overlay', async ({ page, request }, testInfo) => {
@@ -176,7 +203,7 @@ test('test server: overview diagram zoom controls work without blocking overlay'
   const zoomedScale = await getScale()
   await controls.locator('.react-flow__controls-zoomout').click()
   await expect.poll(getScale, { message: 'Zoom out must decrease the actual canvas scale' }).toBeLessThan(zoomedScale - 0.01)
-  await page.screenshot({ path: testInfo.outputPath('overview-after-zoom.png'), fullPage: true })
+  await saveLocalEvidence(page,{ path: testInfo.outputPath('overview-after-zoom.png'), fullPage: true })
   await switchSection(page, 'Потоки')
   // Viewing flows must not create a full-page pseudo-element that steals pointer events.
   const overlay = await page.evaluate(() => {

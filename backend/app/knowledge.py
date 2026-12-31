@@ -7,7 +7,7 @@ import json
 import os
 import urllib.request
 import urllib.error
-from urllib.parse import unquote, urlsplit, quote
+from urllib.parse import unquote, urlsplit
 from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -33,7 +33,7 @@ class KnowledgeLink(Base):
 class LinkCreate(BaseModel):
     entity_type: str
     entity_id: UUID
-    wiki_page_id: int = Field(ge=1)
+    wiki_page_id: int = Field(strict=True,ge=1,le=2147483647)
     wiki_path: str = Field(min_length=1, max_length=1000)
     title: str = Field(min_length=1, max_length=500)
     relation_type: str = "documentation"
@@ -74,7 +74,13 @@ def _safe_path(value: str) -> str:
     return path
 
 
-def _url(path:str)->str:
+def _url(page_id:int,path:str)->str:
+    # Wiki.js 2.x reserves /i/<id> for a permission-checked redirect to
+    # the current page location. Keep stored path/title as a snapshot, not
+    # routing authority. Invalid legacy paths remain metadata-only.
+    _safe_path(path)
+    if type(page_id) is not int or not 1<=page_id<=2147483647:
+        raise HTTPException(422,"Invalid Wiki.js page ID")
     base=os.getenv("WIKI_PUBLIC_URL","http://127.0.0.1:3000").strip().rstrip("/")
     try:
         parts=urlsplit(base)
@@ -83,7 +89,7 @@ def _url(path:str)->str:
         valid=False
     if not valid:
         raise HTTPException(503,"Invalid Wiki.js public URL")
-    return base+"/"+quote(_safe_path(path),safe="/%:@-._~")
+    return base+"/i/"+str(page_id)
 
 
 @router.get("/status")
@@ -124,7 +130,7 @@ def pages(query:str="",limit:int=30):
             path=_safe_path(((row.get("locale") or "en")+"/" if row.get("locale") else "")+row["path"].lstrip("/"))
             output.append({"id":row["id"],"title":row["title"],"path":row["path"],
                            "locale":row.get("locale",""),"description":row.get("description",""),
-                           "wiki_path":path,"url":_url(path)})
+                           "wiki_path":path,"url":_url(row["id"],path)})
         except HTTPException as exc:
             if exc.status_code != 422:
                 raise
@@ -144,7 +150,7 @@ def links(entity_type:str,entity_id:UUID,request:Request,db:Session=Depends(db_s
     result=[]
     for row in rows:
         try:
-            url=_url(row.wiki_path)
+            url=_url(row.wiki_page_id,row.wiki_path)
         except HTTPException:
             url=None
         result.append({"id":str(row.id),"entity_type":row.entity_type,"entity_id":str(row.entity_id),

@@ -103,7 +103,7 @@ def test_wiki_links_are_scoped_to_canonical_owner_and_safe_paths(monkeypatch):
             rows=client.get("/api/knowledge/links",params=params,headers=ADMIN).json()
             assert len(rows)==1 and rows[0]["id"]==link["id"]
             assert rows[0]["entity_type"]==kind and rows[0]["entity_id"]==entity["id"]
-            assert rows[0]["url"].startswith("https://wiki.example.test/ru/")
+            assert rows[0]["url"]=="https://wiki.example.test/i/77"
             assert client.post("/api/knowledge/links",json=payload,headers=ADMIN).status_code==409
             assert client.get("/api/knowledge/links",params=params,headers=VIEWER).status_code==403
             links.append((params,link))
@@ -138,7 +138,7 @@ def test_wiki_links_are_scoped_to_canonical_owner_and_safe_paths(monkeypatch):
             db.add(row);db.commit()
         result=client.get("/api/knowledge/links",params=second_params,headers=ADMIN).json()
         assert next(row for row in result if row["wiki_page_id"]==900)["url"] is None
-        assert next(row for row in result if row["wiki_page_id"]==77)["url"].startswith("https://wiki.example.test/")
+        assert next(row for row in result if row["wiki_page_id"]==77)["url"]=="https://wiki.example.test/i/77"
 
 
 def test_wiki_search_canonical_locale_and_no_unsafe_path(monkeypatch):
@@ -159,3 +159,40 @@ def test_wiki_search_canonical_locale_and_no_unsafe_path(monkeypatch):
             assert [row["id"] for row in data]==[7,8]
             assert data[0]["wiki_path"]=="ru/ИС/Битрикс24"
             assert data[1]["wiki_path"]=="page"  # not "en/page" or "/page"
+            assert [row["url"] for row in data]==["https://wiki.example.test/i/7","https://wiki.example.test/i/8"]
+
+
+def test_wiki_id_links_survive_moved_article_and_preserve_local_snapshot(monkeypatch):
+    monkeypatch.setenv("WIKI_API_TOKEN","ci-placeholder-token-not-secret")
+    monkeypatch.setenv("WIKI_PUBLIC_URL","https://wiki.example.test/kb/")
+    class Moved(_FakeResponse):
+        def read(self,*args):
+            return json.dumps({"data":{"pages":{"list":[
+                {"id":7,"title":"New title","path":"new/location","locale":"ru"},
+                {"id":8,"title":"Old path reused","path":"old/location","locale":"ru"},
+                {"id":False,"title":"Invalid","path":"invalid","locale":"ru"},
+                {"id":2147483648,"title":"Invalid range","path":"invalid","locale":"ru"}
+            ]}}}).encode()
+    with TestClient(app) as client:
+        system=client.post("/api/objects",headers=ADMIN,json={"name":"QA-WORK Wiki move "+uuid4().hex,"kind":"system"}).json()
+        params={"entity_type":"system","entity_id":system["id"]}
+        payload={**params,"wiki_page_id":7,"wiki_path":"ru/old/location","title":"Old title"}
+        for invalid in [True,0,-1,"7",7.5,2147483648,10**40]:
+            assert client.post("/api/knowledge/links",headers=ADMIN,json={**payload,"wiki_page_id":invalid}).status_code==422
+        link=client.post("/api/knowledge/links",headers=ADMIN,json=payload)
+        assert link.status_code==201
+        href="https://wiki.example.test/kb/i/7"
+        before=client.get("/api/knowledge/links",headers=ADMIN,params=params).json()
+        assert before[0]["url"]==href
+        assert before[0]["wiki_path"]=="ru/old/location"
+        with patch("app.knowledge.urllib.request.urlopen",return_value=Moved()) as upstream:
+            pages=client.get("/api/knowledge/pages",headers=ADMIN).json()
+            assert [(p["id"],p["url"],p["wiki_path"]) for p in pages]==[
+                (7,href,"ru/new/location"),(8,"https://wiki.example.test/kb/i/8","ru/old/location")]
+            # Rename/move does not change local identity or its metadata snapshot.
+            assert client.get("/api/knowledge/links",headers=ADMIN,params=params).json()==before
+            assert upstream.call_count==1
+            assert client.post("/api/knowledge/links",headers=ADMIN,json={**payload,"wiki_path":"ru/new/location","title":"New title"}).status_code==409
+        assert client.get("/api/knowledge/links",headers=VIEWER,params=params).status_code==403
+        monkeypatch.setenv("WIKI_PUBLIC_URL","https://user:password@wiki.example.test/kb")
+        assert client.get("/api/knowledge/links",headers=ADMIN,params=params).json()[0]["url"] is None

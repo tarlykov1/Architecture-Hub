@@ -490,8 +490,17 @@ def reconcile_created_business_link(change, system_id: UUID, db: Session) -> dic
     }
 
 
-def reconcile_existing_changes(row: Any, db: Session, can_read: Callable[[str], bool]) -> list[dict[str, Any]]:
+def reconcile_existing_changes(row: Any, db: Session, can_read: Callable[[str], bool],
+                               new_checks: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     checks = []
+    proposed_ids = {str(item["id"]) for item in row.proposed_vms}
+    # An existing flow still has its canonical flow ID. Its intended endpoint,
+    # however, may be a project UUID. Translate only a fully verified explicit
+    # component correspondence, never a name match or raw project UUID.
+    mapped_endpoints = {str(check["id"]): str(check["actual_id"])
+                        for check in (new_checks or [])
+                        if check["kind"] == "vm" and check["result"] == "matches"
+                        and check.get("actual_id")}
     hidden = {str(item["id"]) for item in row.proposed_vms
               if not can_read("systems") and str(item["system_id"]) != str(row.system_id)}
     for change in read_staged(row, db):
@@ -512,10 +521,21 @@ def reconcile_existing_changes(row: Any, db: Session, can_read: Callable[[str], 
         if action == "update" and not fields:
             continue
         current = snapshot(change["kind"], UUID(change["id"]), db)
-        before, after = change["before"], change["after"] or {}
+        before, after = change["before"], dict(change["after"] or {})
+        unresolved = False
+        if change["kind"] == "flow" and action == "update":
+            for endpoint in ("source_id", "target_id"):
+                if endpoint not in fields or after.get(endpoint) not in proposed_ids:
+                    continue
+                resolved = mapped_endpoints.get(after[endpoint])
+                if resolved is None:
+                    unresolved = True
+                else:
+                    after[endpoint] = resolved
         match = (
             ("absent" if current is None else "present") if action == "remove"
             else "missing" if current is None
+            else "unresolved_endpoint" if unresolved
             else "matches" if all(current[k] == after[k] for k in fields)
             else "unchanged" if all(current[k] == before[k] for k in fields)
             else "differs"
@@ -554,6 +574,11 @@ def normalize_proposal_mappings(row: Any, db: Session, mappings: list[ProposalMa
     # published plan explicitly treats as a different, existing object.
     references = [item.get("parent_id") for item in row.proposed_vms]
     references += [item[key] for item in row.proposed_flows for key in ("source_id", "target_id")]
+    # Before/after endpoints of a staged existing flow are independently
+    # registered identities, unless an after endpoint is a declared proposal.
+    references += [snapshot.get(key) for change in staged if change["kind"] == "flow"
+                   for snapshot in (change.get("before") or {}, change.get("after") or {})
+                   for key in ("source_id", "target_id")]
     existing_endpoints = {str(item) for item in references if item and str(item) not in new_vm_ids}
     existing.update(("vm", item) for item in existing_endpoints)
     # A new IS must not collapse into a registered IS explicitly used by

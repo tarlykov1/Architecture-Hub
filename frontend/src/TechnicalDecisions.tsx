@@ -1,3 +1,4 @@
+import type {DecisionFlowPath} from './declaredPath'
 import {DrawerHeader} from './DrawerHeader'
 import {ActionButton} from './ActionButton'
 import {useEffect, useState} from 'react'
@@ -37,8 +38,8 @@ const services = {architect:'Архитектура', engineer:'Инфрастр
 type Service = keyof typeof services
 type Decision = {id:string; title:string; system_id:string; status:keyof typeof states; author:string; author_name?:string; updated_at:string; revision:number; required_services:Service[]; approvals:Review[]}
 type Review = {service:Service; verdict:'approved'|'changes_requested'; note:string; actor:string; actor_name?:string; created_at:string; revision?:number}
-type DecisionComment = {id:string; actor:string; actor_name?:string; body:string; anchor_kind:'decision'|'vm'|'flow'|'system'|'segment'|'business_link'|'new_system'|'new_segment'|'new_nic'|'nic';anchor_id:string;created_at:string}
-type Details = Decision & {description:string; review_history:Review[]; comments:DecisionComment[]; proposed_vms:ProposedVM[]; proposed_flows:Link[]; existing_changes:ExistingChange[]; can_plan_nics?:boolean; can_plan_segment_lifecycle?:boolean; eligible_nics?:DecisionNIC[]; eligible_segments?:DecisionSegment[]; eligible_business_links?:DecisionBusinessLink[]; eligible_business_processes?:DecisionBusinessProcess[]; base_changed:boolean; registry_scope_limited?:boolean}
+type DecisionComment = {id:string; actor:string; actor_name?:string; body:string; anchor_kind:'decision'|'vm'|'flow'|'system'|'segment'|'business_link'|'new_system'|'new_segment'|'new_nic'|'nic'|'flow_path';anchor_id:string;created_at:string}
+type Details = Decision & {description:string; review_history:Review[]; comments:DecisionComment[]; proposed_vms:ProposedVM[]; proposed_flows:Link[]; existing_changes:ExistingChange[]; can_plan_nics?:boolean; can_plan_segment_lifecycle?:boolean; can_plan_flow_paths?:boolean; eligible_flow_paths?:DecisionFlowPath[]; eligible_nics?:DecisionNIC[]; eligible_segments?:DecisionSegment[]; eligible_business_links?:DecisionBusinessLink[]; eligible_business_processes?:DecisionBusinessProcess[]; base_changed:boolean; registry_scope_limited?:boolean}
 const path = '/api/technical-decisions'
 const dateFormat = new Intl.DateTimeFormat('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric'})
 function pendingServices(row:Decision) {
@@ -640,7 +641,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
           <small>{flow.data_description||'Состав данных не описан'} · {flow.security||'Защита не указана'}</small>
         </div>)}
         {!row.proposed_vms.length&&!row.proposed_flows.length&&!row.existing_changes.length&&<small>{row.registry_scope_limited?'В доступной области изменений нет.':'Изменений пока нет.'}</small>}
-        <DecisionExistingChanges systemId={row.system_id} system={system} items={items} proposedItems={row.proposed_vms} canPlanNics={row.can_plan_nics} canPlanSegmentLifecycle={row.can_plan_segment_lifecycle} nics={row.eligible_nics} flows={flows} segments={row.eligible_segments} businessLinks={row.eligible_business_links} businessProcesses={row.eligible_business_processes}
+        <DecisionExistingChanges systemId={row.system_id} system={system} items={items} proposedItems={row.proposed_vms} canPlanNics={row.can_plan_nics} canPlanSegmentLifecycle={row.can_plan_segment_lifecycle} canPlanFlowPaths={row.can_plan_flow_paths} flowPaths={row.eligible_flow_paths} nics={row.eligible_nics} flows={flows} segments={row.eligible_segments} businessLinks={row.eligible_business_links} businessProcesses={row.eligible_business_processes}
           changes={row.existing_changes} scopeLimited={row.registry_scope_limited} editable={editable} busy={busy}
           initialTarget={changeFocus} onDirtyChange={setExistingFormDirty}
           onSave={existing=>writeProposal(row.proposed_vms,row.proposed_flows,'edit',existing)}
@@ -721,6 +722,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
                 :message.anchor_kind==='flow'?' · Поток: '+(row.proposed_flows.find(flow=>flow.id===message.anchor_id)?.name||row.existing_changes.find(c=>c.kind==='flow'&&c.id===message.anchor_id)?.before.name||'Поток')
                 :message.anchor_kind==='system'?' · ИС: '+(row.existing_changes.find(c=>c.kind==='system'&&c.id===message.anchor_id)?.before.name||'Информационная система')
                 :message.anchor_kind==='segment'?' · Сегмент: '+(row.existing_changes.find(c=>c.kind==='segment'&&c.id===message.anchor_id)?.before.name||'Сетевой сегмент')
+                :message.anchor_kind==='flow_path'?' · Заявленный путь: '+(row.existing_changes.find(c=>c.kind==='flow_path'&&c.id===message.anchor_id)?.before.name||'Поток')
                 :message.anchor_kind==='nic'?' · NIC: '+(row.existing_changes.find(c=>c.kind==='nic'&&c.id===message.anchor_id)?.before.name||'Сетевой интерфейс')
                 :message.anchor_kind==='new_system'||message.anchor_kind==='new_segment'||message.anchor_kind==='new_nic'?' · Проектируемый объект: '+(row.existing_changes.find(c=>c.kind===message.anchor_kind&&c.id===message.anchor_id)?.after?.name||'ID '+message.anchor_id)
                 :message.anchor_kind==='business_link'?' · Связь ИС с БП: '+(row.existing_changes.find(c=>c.kind==='business_link'&&c.id===message.anchor_id)?.before.name||'Бизнес-процесс'):''}
@@ -733,7 +735,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
                 {row.proposed_vms.map(vm=><option key={vm.id} value={'vm:'+vm.id}>ВМ · {vm.name}</option>)}
                 {row.proposed_flows.map(flow=><option key={flow.id} value={'flow:'+flow.id}>Поток · {flow.name}</option>)}
                 {row.existing_changes.filter(change=>change.kind!=='new_business_link').map(change=><option key={change.kind+change.id} value={change.kind+':'+change.id}>
-                  {change.action==='create'?'Проектируемый объект':'Изменение'} · {change.before.name||change.after?.name||change.id}
+                  {change.kind==='flow_path'?'Заявленный сетевой путь':change.action==='create'?'Проектируемый объект':'Изменение'} · {change.before.name||change.after?.name||change.id}
                 </option>)}
               </select>
             </label>

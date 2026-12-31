@@ -10,7 +10,7 @@ const fields:[keyof Content,string][]=[
   ['consequences','Последствия и ограничения'],['evidence','Источники и ссылки на доказательства'],
 ]
 const empty=():Content=>({decision:'',rationale:'',alternatives:'',consequences:'',evidence:''})
-const kinds:Record<string,string>={system:'ИС',vm:'Компонент / ВМ',flow:'Поток',segment:'Сетевой сегмент',nic:'Сетевой интерфейс',business_link:'Связь с БП',business_process:'Бизнес-процесс'}
+const kinds:Record<string,string>={system:'ИС',vm:'Компонент / ВМ',flow:'Поток',segment:'Сетевой сегмент',nic:'Сетевой интерфейс',flow_path:'Заявленный сетевой путь',business_link:'Связь с БП',business_process:'Бизнес-процесс'}
 const fmt=(date:string)=>new Date(date).toLocaleString('ru-RU')
 function ReferenceList({items}:{items:Ref[]}){
   return items.length?<ul className="adrRefs">{items.map(item=><li key={item.kind+':'+item.id+':'+item.scope}>

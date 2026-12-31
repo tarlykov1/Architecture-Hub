@@ -18,7 +18,7 @@ from .main import (
 
 router = APIRouter()
 FIELDS = ("decision", "rationale", "alternatives", "consequences", "evidence")
-LAYERS = {"system": "systems", "vm": "infrastructure", "flow": "flows",
+LAYERS = {"system": "systems", "vm": "infrastructure", "flow": "flows", "flow_path": "flows",
           "segment": "networks", "nic": "networks", "business_link": "business", "business_process": "business"}
 
 
@@ -81,7 +81,8 @@ def visible_refs(values, request: Request):
             for ref in values if isinstance(ref, dict) and ref.get("kind") in LAYERS
             and _can_read_decision_layer(request, LAYERS[ref["kind"]])
             and (not ref.get("requires_system_access") or _can_read_decision_layer(request, "systems"))
-            and (ref["kind"] != "nic" or all(_can_read_decision_layer(request, layer) for layer in ("systems", "infrastructure")))]
+            and (ref["kind"] != "nic" or all(_can_read_decision_layer(request, layer) for layer in ("systems", "infrastructure")))
+            and (ref["kind"] != "flow_path" or all(_can_read_decision_layer(request, layer) for layer in ("systems", "infrastructure", "networks")))]
 
 
 def record(event: BoardAudit, row: TechnicalDecision, db: Session, request: Request):

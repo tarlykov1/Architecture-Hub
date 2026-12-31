@@ -4186,6 +4186,7 @@ app.include_router(monitoring_router)
 # Technical decisions are a separate proposed architecture, not live CMDB edits.
 # "Published" publishes an approved document/diagram, never deploys a VM or flow.
 REVIEW_SERVICES = {"engineer", "security", "business_owner", "architect"}
+from .decision_flow_paths import eligible_flow_paths
 from .decision_change_plans import (
     ExistingChangeInput, NEW_ARCHITECTURE_KINDS, compare_registered_change, eligible_business_links, eligible_business_processes,
     eligible_segments, eligible_nics, segment_lifecycle_change, segment_lifecycle_options,
@@ -4254,7 +4255,7 @@ class DecisionImplementationInput(TechnicalDecisionTransition):
 
 class TechnicalDecisionCommentInput(BaseModel):
     body: str = Field(min_length=1, max_length=2000)
-    anchor_kind: Literal["decision", "vm", "flow", "system", "segment", "business_link", "new_system", "new_segment", "new_nic", "nic"] = "decision"
+    anchor_kind: Literal["decision", "vm", "flow", "system", "segment", "business_link", "new_system", "new_segment", "new_nic", "nic", "flow_path"] = "decision"
     anchor_id: str = Field(default="", max_length=100)
 
 
@@ -4478,7 +4479,7 @@ def _can_read_decision_layer(request: Request, layer: str) -> bool:
 _DECISION_CHANGE_LAYERS = {
     "system": "systems", "vm": "infrastructure", "flow": "flows",
     "segment": "networks", "business_link": "business", "new_business_link": "business",
-    "new_system": "systems", "new_segment": "networks", "new_nic": "networks", "nic": "networks",
+    "new_system": "systems", "new_segment": "networks", "new_nic": "networks", "nic": "networks", "flow_path": "flows",
 }
 
 
@@ -4489,6 +4490,8 @@ def _can_plan_segment_lifecycle(request: Request) -> bool:
 
 
 def _can_read_staged_change(request: Request, kind: str) -> bool:
+    if kind == "flow_path":
+        return _can_plan_segment_lifecycle(request)
     if kind in {"new_nic", "nic"}:
         return all(_can_read_decision_layer(request, layer) for layer in ("systems", "networks", "infrastructure"))
     layer = _DECISION_CHANGE_LAYERS.get(kind)
@@ -4582,6 +4585,9 @@ def _decision_response(row: TechnicalDecision, db: Session, request: Request, *,
         result["existing_changes"] = visible_staged
         can_edit = board_actor(request) == row.author or getattr(request.state, "role", None) in ("admin", "architect")
         if can_edit and row.status in ("draft", "changes_requested"):
+            result["can_plan_flow_paths"] = _can_read_staged_change(request, "flow_path")
+            if result["can_plan_flow_paths"]:
+                result["eligible_flow_paths"] = eligible_flow_paths(row.system_id, db)
             result["can_plan_nics"] = _can_read_staged_change(request, "new_nic")
             if result["can_plan_nics"]:
                 result["eligible_nics"] = [
@@ -4594,7 +4600,7 @@ def _decision_response(row: TechnicalDecision, db: Session, request: Request, *,
             topology_access = _can_plan_segment_lifecycle(request)
             result["can_plan_segment_lifecycle"] = topology_access
             for segment in eligible_segments(row.system_id, db):
-                rename, remove = segment_lifecycle_options(row.system_id, segment.id, db) if topology_access else (False, False)
+                rename, remove = segment_lifecycle_options(row.system_id, segment.id, db, read_staged(row, db)) if topology_access else (False, False)
                 segments.append({"id": str(segment.id), "name": segment.name, "kind": segment.kind,
                                  "description": segment.description or "", "can_rename": rename, "can_remove": remove})
             result["eligible_segments"] = segments

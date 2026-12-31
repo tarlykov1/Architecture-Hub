@@ -104,7 +104,9 @@ def verify_session(token: str, config: PasswordAuthConfig | None,
             return None
         expected = hmac.new(config.signing_secret, b"archhub-session.v1." + body.encode("ascii"),
                             hashlib.sha256).digest()
-        if not hmac.compare_digest(_decode(signed), expected):
+        # Compare the canonical unpadded base64url signature, not a
+        # permissively decoded alias with different padding bits.
+        if not hmac.compare_digest(signed, _b64(expected)):
             return None
         payload = json.loads(_decode(body))
         current = int(time.time()) if now is None else now
@@ -146,7 +148,9 @@ def verify_user_session(token: str, config: PasswordAuthConfig | None,
             return None
         expected = hmac.new(config.signing_secret, b"archhub-user.v2." + body.encode("ascii"),
                             hashlib.sha256).digest()
-        if not hmac.compare_digest(_decode(signed), expected):
+        # Compare the canonical unpadded base64url signature, not a
+        # permissively decoded alias with different padding bits.
+        if not hmac.compare_digest(signed, _b64(expected)):
             return None
         payload = json.loads(_decode(body))
         current = int(time.time()) if now is None else now

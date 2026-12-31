@@ -103,3 +103,30 @@ def test_password_has_minimum_strength_requirement():
         assert "12" in str(error)
     else:
         assert False, "Weak passwords must be rejected"
+
+
+def test_reject_noncanonical_signature_encodings_for_both_session_versions(monkeypatch):
+    from base64 import urlsafe_b64decode
+    from uuid import uuid4
+    from app.password_auth import issue_user_session, verify_user_session
+
+    config = configured(monkeypatch)
+    uid = str(uuid4())
+    alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    pairs = [
+        (issue_session(config), verify_session, "admin"),
+        (issue_user_session(config, uid, 1), verify_user_session, (uid, 1)),
+    ]
+    for token, verify, valid in pairs:
+        assert verify(token, config) == valid
+        prefix, signed = token.rsplit(".", 1)
+        # SHA-256 yields 32 bytes / 43 unpadded characters: the last two
+        # bits are padding. These aliases decode to the exact same digest.
+        index = alphabet.index(signed[-1])
+        assert index % 4 == 0
+        for offset in (1, 2, 3):
+            alias = signed[:-1] + alphabet[index + offset]
+            assert urlsafe_b64decode(alias + "=") == urlsafe_b64decode(signed + "=")
+            assert verify(prefix + "." + alias, config) is None
+        assert verify(token + "=", config) is None
+        assert verify(prefix + "." + signed[:10] + "!" + signed[10:], config) is None

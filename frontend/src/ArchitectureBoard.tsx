@@ -649,7 +649,11 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
        .sort((a,b)=>a.distance-b.distance)[0]
    const active=()=>Boolean(flowGesture.current||retargetGesture.current)
    const onDown=(event:PointerEvent)=>{
-     if(event.button!==0||active()||isFlowLabelTarget(event.target))return
+     if(event.button!==0||active())return
+     // A fresh primary press is a new intent, not the compatibility click
+     // from the previous drag. Fast selection after a save must not be eaten.
+     suppressFlowClickUntil.current=0
+     if(isFlowLabelTarget(event.target))return
      const bounds=canvas.getBoundingClientRect()
      const at={x:event.clientX,y:event.clientY}
      if(at.x<bounds.left||at.x>bounds.right||at.y<bounds.top||at.y>bounds.bottom)return
@@ -697,7 +701,8 @@ function Editor({systemId,demoMode,ownerName='',ownerBySystemId={},items,network
      setLayoutMessage('Жест подключения прерван. Повторите перетаскивание.')
    }
    const onClick=(event:MouseEvent)=>{
-     if(Date.now()>suppressFlowClickUntil.current)return
+     // Keyboard activation (detail 0) is independent of pointer gestures.
+     if(event.detail===0||Date.now()>suppressFlowClickUntil.current)return
      if(canvas.contains(event.target as HTMLElement)){event.preventDefault();event.stopPropagation()}
    }
    document.addEventListener('pointerdown',onDown,true)

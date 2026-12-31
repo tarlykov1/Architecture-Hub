@@ -6,7 +6,7 @@ import {Background, ConnectionMode, Controls, MarkerType, ReactFlow, type Connec
 import {SystemComposition} from './SystemComposition'
 import {DiagramNodeLabel, diagramCardStyle} from './DiagramVisual'
 import {diagramPortNodes,useDiagramMeasurements} from './DiagramPortNode'
-import {autoFlowPorts} from './flowPorts'
+import {autoFlowPorts,FlowAnchorSelect} from './flowPorts'
 import {flowPortError} from './fieldValidation'
 import {ObstacleAwareEdge} from './ObstacleAwareEdge'
 import {AutoFit} from './WorkspaceUI'
@@ -223,9 +223,20 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
     return change?.action==='update'?{...flow,...change.after}:flow
   })
   const lines=[...projectedFlows,...loaded.proposed_flows]
+  const choices=[...items,...loaded.proposed_vms]
+  // Show the exact pending endpoints/ports before saving, but never alter
+  // the registered flow or the saved proposal. Invalid/incomplete endpoints
+  // do not produce a misleading preview.
+  const previewEndpoints=choices.filter(i=>i.id===draft.source_id||i.id===draft.target_id)
+  const previewId=editable&&tool==='flow'&&tab==='items'&&previewEndpoints.length===2
+    &&previewEndpoints.some(i=>i.system_id===loaded.system_id)
+    &&(!draft.id||loaded.proposed_flows.some(f=>f.id===draft.id))
+    ?draft.id||'decision-local-unsaved-flow':''
+  const canvasLines=previewId?[...lines.filter(f=>f.id!==previewId),{...draft,id:previewId,name:draft.name.trim()||'Несохранённый поток'}]:lines
   const linkedIds=new Set(lines.flatMap(f=>[f.source_id,f.target_id]))
   const baseline=items.filter(i=>localIds.has(i.id)||linkedIds.has(i.id))
-  const choices=[...items,...loaded.proposed_vms]
+  // Append an external candidate without moving existing registered cards.
+  if(previewId)baseline.push(...items.filter(i=>!baseline.some(node=>node.id===i.id)&&(i.id===draft.source_id||i.id===draft.target_id)))
   const compositionItems=choices.filter(item=>item.system_id===loaded.system_id&&currentChanges.get('vm:'+item.id)?.action!=='remove').map(item=>{
     const change=currentChanges.get('vm:'+item.id)
     return change?.action==='update'?{...item,...change.after}:item
@@ -317,17 +328,19 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
     if(hasUnsavedForm&&!window.confirm('Отбросить несохранённые изменения?'))return
     setSelectedVMId('');setTool(null);setViewFlowId(f.id);setTab('items')
   }
-  const edges=lines.flatMap(f=>{
+  const edges=canvasLines.flatMap(f=>{
     const a=positions.get(f.source_id),b=positions.get(f.target_id)
     if(!a||!b)return []
     const ports=autoFlowPorts(a,b)
-    const proposed=proposedIds.has(f.id)
+    const preview=f.id===previewId
+    const proposed=proposedIds.has(f.id)||preview
+    const color=preview?'#b36a12':currentChanges.get('flow:'+f.id)?.action==='remove'?'#b37343':proposed?'#6652ae':'#737786'
     return [{id:f.id,source:f.source_id,target:f.target_id,type:'proposal',
       sourceHandle:f.source_handle||ports.source_handle,targetHandle:(f.target_handle||ports.target_handle).replace('in-','out-'),
-      markerEnd:{type:MarkerType.ArrowClosed,color:currentChanges.get('flow:'+f.id)?.action==='remove'?'#b37343':proposed?'#6652ae':'#737786'},
-      ariaLabel:f.name,data:{caption:proposed||viewFlowId===f.id?f.name:'',onSelect:()=>inspectFlow(f)},
-      style:{stroke:currentChanges.get('flow:'+f.id)?.action==='remove'?'#b37343':proposed?'#6652ae':'#737786',
-        strokeWidth:currentChanges.get('flow:'+f.id)?2.3:1.5,
+      markerEnd:{type:MarkerType.ArrowClosed,color},
+      ariaLabel:preview?'Несохранённый предварительный поток: '+f.name:f.name,
+      data:{caption:preview?'Черновик · '+f.name:proposed||viewFlowId===f.id?f.name:'',onSelect:preview?()=>{}:()=>inspectFlow(f)},
+      style:{stroke:color,strokeWidth:preview||currentChanges.get('flow:'+f.id)?2.3:1.5,
         strokeDasharray:currentChanges.get('flow:'+f.id)?.action==='remove'?'4 6':proposed?'6 4':undefined}}]
   })
   const flowError=flowPortError(draft.port)
@@ -420,10 +433,11 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
         }}
         onEdgeContextMenu={(event,edge)=>{
           event.preventDefault()
+          if(edge.id===previewId)return
           setMenu({kind:'flow',id:edge.id,x:Math.min(event.clientX,window.innerWidth-250),y:Math.min(event.clientY,window.innerHeight-210)})
         }}
         onConnectStart={()=>setDrawing(true)} onConnectEnd={()=>setDrawing(false)} onConnect={connect}
-        onEdgeClick={(_,edge)=>{const f=lines.find(f=>f.id===edge.id);if(f)inspectFlow(f)}}
+        onEdgeClick={(_,edge)=>{if(edge.id===previewId)return;const f=lines.find(f=>f.id===edge.id);if(f)inspectFlow(f)}}
         isValidConnection={c=>c.source!==c.target} fitView><AutoFit layoutKey={id} settleDelayMs={0} suspended={drawing}/><Background gap={20}/><Controls showInteractive={false}/></ReactFlow>:<p>В этой системе пока нет компонентов.</p>}
         {editable&&<div role="toolbar" aria-label="Инструменты решения" className="decisionTools">
           <button type="button" disabled={busy} title="Выбрать объект" aria-label="Выбрать объект" onClick={selectTool}><MousePointer2 size={16}/> Выбрать</button>
@@ -518,6 +532,11 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
             {!draft.source_id&&!draft.target_id&&<small>Выберите компоненты в списках или протяните стрелку между точками на схеме.</small>}
             {(['source','target'] as const).map(end=><label key={end}>{end==='source'?'Источник':'Получатель'}<select aria-label={end==='source'?'Источник':'Получатель'} required value={draft[`${end}_id`]} onChange={e=>setDraft({...draft,[end+'_id']:e.target.value,[end+'_handle']:''})}><option value="">Выберите компонент</option>{choices.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>)}
             <button type="button" disabled={!draft.source_id||!draft.target_id} onClick={()=>setDraft({...draft,source_id:draft.target_id,target_id:draft.source_id,source_handle:draft.target_handle?.replace('in-','out-'),target_handle:draft.source_handle?.replace('out-','in-')})}>Поменять направление</button>
+            <div className="decisionFlowFields">
+              <FlowAnchorSelect end="source" value={draft.source_handle||''} disabled={busy||!draft.source_id} onChange={value=>setDraft({...draft,source_handle:value})}/>
+              <FlowAnchorSelect end="target" value={draft.target_handle||''} disabled={busy||!draft.target_id} onChange={value=>setDraft({...draft,target_handle:value})}/>
+            </div>
+            {previewId&&<small role="status" className="decisionPreviewNote">На схеме показан предварительный маршрут стрелки. До сохранения реестр и черновик решения не меняются.</small>}
             <div className="decisionFlowFields"><label>Протокол<input maxLength={80} value={draft.protocol} onChange={e=>setDraft({...draft,protocol:e.target.value})}/></label><label>Порт<input maxLength={80} inputMode="numeric" value={draft.port} onChange={e=>setDraft({...draft,port:e.target.value})}/></label></div>
             <label>Состав передаваемых данных<textarea aria-label="Данные проектируемого потока" maxLength={4000} value={draft.data_description||''} onChange={e=>setDraft({...draft,data_description:e.target.value})}/></label>
             <label>Защита<input aria-label="Защита проектируемого потока" maxLength={80} value={draft.security||''} onChange={e=>setDraft({...draft,security:e.target.value})} placeholder="Не указана"/></label>

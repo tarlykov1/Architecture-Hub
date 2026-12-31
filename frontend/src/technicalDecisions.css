@@ -118,3 +118,5 @@
 .adrRefs li{display:grid;gap:3px;padding:6px 0;border-bottom:1px solid #ededf3}
 .adrRefs code{overflow-wrap:anywhere;white-space:normal;font-size:11px}
 .decisionAdr textarea{max-width:100%;width:100%;box-sizing:border-box}
+.decisionPreviewNote{display:block;border-left:3px solid #b36a12;padding:6px 9px;background:#fff8e9;line-height:1.4}
+.decisionFlowFields select{min-width:0;width:100%}

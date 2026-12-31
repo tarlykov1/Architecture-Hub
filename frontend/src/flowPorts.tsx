@@ -23,6 +23,21 @@ export const validSourcePort=(value:string)=>FLOW_PORTS.some(p=>sourcePort(p)===
 export const validTargetPort=(value:string)=>FLOW_PORTS.some(p=>targetPort(p)===value)
 export const sideOfPort=(handle:string)=>handle.split('-')[1] as FlowPortSide
 
+/** A keyboard-accessible selector for the same eight geometric ports. */
+export function FlowAnchorSelect({end,value,onChange,disabled=false}:{
+ end:FlowEnd;value:string;onChange:(value:string)=>void;disabled?:boolean
+}){
+ const names:Record<FlowPortSide,string>={top:'Сверху',right:'Справа',bottom:'Снизу',left:'Слева'}
+ const label=end==='source'?'Точка выхода':'Точка входа'
+ return <label>{label}<select aria-label={label} value={value} disabled={disabled} onChange={event=>onChange(event.target.value)}>
+   <option value="">Автоматически</option>
+   {FLOW_PORTS.map(port=>{
+     const id=end==='source'?sourcePort(port):targetPort(port)
+     return <option key={id} value={id}>{names[port.side]} · {port.index}</option>
+   })}
+ </select></label>
+}
+
 /** Choose the port most directly facing the other component when none is set. */
 export function autoFlowPorts(a:{x:number;y:number},b:{x:number;y:number}):FlowPortPair{
  const dx=b.x-a.x,dy=b.y-a.y

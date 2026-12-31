@@ -75,9 +75,13 @@ function flowEdgeId(sourceId:string,targetId:string,sourceHandle:string,targetHa
  return 'flow-pair:'+ [sourceId,targetId,sourceHandle,targetHandle].join('|')
 }
 
-for(const [index,[sourceHandle,targetHandle]] of anchorPairs.entries()){
+const anchorScenarios=[
+ ...anchorPairs.map(([sourceHandle,targetHandle],index)=>({sourceHandle,targetHandle,index,rapidClick:false})),
+ {sourceHandle:anchorPairs[6][0],targetHandle:anchorPairs[6][1],index:6,rapidClick:true},
+]
+for(const {index,sourceHandle,targetHandle,rapidClick} of anchorScenarios){
  const [nextSource,nextTarget]=anchorPairs[(index+4)%anchorPairs.length]
- test('draw '+sourceHandle+' → '+targetHandle+' and move both ends to new anchors',async({page})=>{
+ test('draw '+sourceHandle+' → '+targetHandle+' and move both ends to new anchors'+(rapidClick?' – genuine click inside drag suppression interval':''),async({page})=>{
   const {system,source,target}=await seed(page)
   const layout=await page.request.put('http://127.0.0.1:8001/api/board/layout/'+system,{
    data:{positions:{[source.id]:{x:70,y:80},[target.id]:{x:350,y:80}}}
@@ -95,6 +99,9 @@ for(const [index,[sourceHandle,targetHandle]] of anchorPairs.entries()){
   const expectAnchors=async(out:string,entry:string)=>{
    await expect(edge).toHaveAttribute('data-id',flowEdgeId(source.id,target.id,out,entry))
   }
+  // Keep the genuine click within the previous drag's suppression window
+  // regardless of machine speed. Timers, pointer events and backend remain real.
+  if(rapidClick)await page.evaluate(()=>{const t=Date.now();Date.now=()=>t})
   await drag(page,origin.locator('[data-anchor="'+sourceHandle+'"]'),
    recipient.locator('[data-anchor="'+targetHandle+'"]'))
   await expectAnchors(sourceHandle,targetHandle)
@@ -122,6 +129,7 @@ for(const [index,[sourceHandle,targetHandle]] of anchorPairs.entries()){
   await expect.poll(readAnchors).toEqual(initial)
 
   await editor.getByRole('button',{name:/Выбрать поток/}).click()
+  await expect(editor.getByRole('combobox',{name:'Выбрать поток на схеме'})).toHaveValue(saved[0].id)
   await expectAnchors(sourceHandle,targetHandle)
   await expect(dock.getByRole('button',{name:/Проверить изменения/})).toHaveCount(0)
   await drag(page,editor.getByRole('button',{name:'Перенести начало стрелки'}),

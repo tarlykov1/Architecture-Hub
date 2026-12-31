@@ -17,6 +17,7 @@ export type DecisionDocument={
   revision:number
   status:string
   base_changed:boolean
+  registry_scope_limited?:boolean
   required_services:string[]
   approvals?: DocumentReview[]
   review_history?: DocumentReview[]
@@ -51,6 +52,7 @@ export function buildTechnicalDecisionMarkdown(decision:DecisionDocument,systemN
     '- Последнее изменение: '+value(decision.updated_at),
     '- Статус: '+(statuses[decision.status]||decision.status),
     '- Проверка исходной архитектуры: '+(decision.base_changed?'Обнаружены изменения, требуется повторная проверка':'Расхождения не обнаружены на момент формирования'),
+    ...(decision.registry_scope_limited?['- Область: изменения действующего реестра и связанные замечания только в пределах прав читателя; это не полный список.']:[]),
     '',
     '## Назначение',
     '',
@@ -86,11 +88,11 @@ export function buildTechnicalDecisionMarkdown(decision:DecisionDocument,systemN
       ' | '+cell(change.after?.[key]||'—')+' |'
     )
   }
-  if(!decision.existing_changes?.length)rows.push('| Изменения действующих объектов не запланированы | — | — | — | — |')
+  if(!decision.existing_changes?.length)rows.push(decision.registry_scope_limited?'| В доступной области изменений нет | — | — | — | — |':'| Изменения действующих объектов не запланированы | — | — | — | — |')
   rows.push('','### Зависимости затронутых объектов','')
   const affected=[...new Set((decision.existing_changes||[]).flatMap(item=>item.impacts||[]))].sort()
   if(affected.length)for(const dependency of affected)rows.push('- '+dependency)
-  else rows.push('Связи с бизнес-процессами и сценариями обмена в реестре не обнаружены.')
+  else rows.push(decision.registry_scope_limited?'В доступной области зависимости не обнаружены; полный реестр не проверен.':'Связи с бизнес-процессами и сценариями обмена в реестре не обнаружены.')
   rows.push('','## Маршрут согласования','','| Служба | Решение | Сотрудник | Замечание |',
     '| --- | --- | --- | --- |')
   for(const service of decision.required_services){

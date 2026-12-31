@@ -384,6 +384,7 @@ test('an existing VRF is draggable and its saved geometry is audited',async({pag
   const save=editor.getByRole('button',{name:'Сохранить расположение'})
   await expect(save).toBeEnabled()
   await save.click()
+  await expect(editor.getByRole('status')).toContainText('Расположение схемы сохранено.')
   const response=await page.request.get('http://127.0.0.1:8001/api/board/layout/'+systemId)
   expect(response.ok()).toBeTruthy()
   const geometry=(await response.json()).positions['network:'+id]
@@ -589,6 +590,7 @@ test('dragging VLAN into and out of VRF requires confirmation and resizing zone 
   await page.mouse.move(grip!.x+grip!.width/2+60,grip!.y+grip!.height/2+45,{steps:12})
   await page.mouse.up()
   await board.getByRole('button',{name:'Сохранить расположение'}).click()
+  await expect(board.getByRole('status')).toContainText('Расположение схемы сохранено.')
   const after=(await read())['network:'+vrf]!.width!
   expect(Math.abs(after-before)).toBeGreaterThan(10)
 })

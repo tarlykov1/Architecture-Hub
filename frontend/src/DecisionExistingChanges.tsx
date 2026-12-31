@@ -53,7 +53,7 @@ export function existingSummary(changes:ExistingChange[]){
 
 export function DecisionExistingChanges({
   systemId,system,items,flows,segments,businessLinks,businessProcesses,changes,editable,busy,onSave,onFocus,onDirtyChange,
-  initialTarget,
+  initialTarget,scopeLimited,
 }:{
   systemId:string
   system?:System
@@ -68,6 +68,7 @@ export function DecisionExistingChanges({
   onSave:(changes:ExistingInput[])=>Promise<boolean>
   onDirtyChange?:(dirty:boolean)=>void
   onFocus?:(kind:'vm'|'flow',id:string)=>void
+  scopeLimited?:boolean
   initialTarget?:{kind:'vm'|'flow';id:string}|null
 }){
   const local=useMemo(()=>items.filter(i=>i.system_id===systemId),[items,systemId])
@@ -216,7 +217,7 @@ export function DecisionExistingChanges({
           </div>
         </article>
       })}
-      {!changes.length&&<p className="decisionExistingEmpty">Изменений действующих объектов пока нет.</p>}
+      {!changes.length&&<p className="decisionExistingEmpty">{scopeLimited?'В доступной области изменений действующих объектов нет.':'Изменений действующих объектов пока нет.'}</p>}
     </div>
     {editable&&<div className="decisionExistingEditor">
       <h4>Запланировать изменение</h4>
@@ -262,9 +263,9 @@ export function DecisionExistingChanges({
           }}>Отмена</button>
         </div>
       </form>}
-      {kind==='segment'&&<small>{segments?.length?'Доступно только описание. Привязки, маршруты и настройки сети не изменятся.':'У компонентов этой ИС нет интерфейсов, привязанных к сегментам.'}</small>}
+      {kind==='segment'&&<small>{segments?.length?'Доступно только описание. Привязки, маршруты и настройки сети не изменятся.':'Нет доступных сетевых сегментов для изменения.'}</small>}
       {kind==='new_business_link'&&<small>{businessProcesses?.length?'Связь с выбранным процессом появится только в проекте.':'Нет доступных процессов без связи с этой ИС.'}</small>}
-      {kind==='business_link'&&<small>{businessLinks?.length?'Можно предложить роль ИС в процессе. Связь и её участники в реестре останутся прежними.':'У этой ИС пока нет задокументированных связей с бизнес-процессами.'}</small>}
+      {kind==='business_link'&&<small>{businessLinks?.length?'Можно предложить роль ИС в процессе. Связь и её участники в реестре останутся прежними.':'Нет доступных связей с бизнес-процессами для изменения.'}</small>}
       {!id&&kind==='vm'&&<small>Для удаления ВМ сначала запланируйте удаление её подключённых потоков и отсоединение сетевых интерфейсов.</small>}
     </div>}
   </section>

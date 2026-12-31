@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react'
+import {CmdbImpactContext,type ImpactContext} from './CmdbImpactContext'
 
 type ConfigurationItem = {
   id:string
@@ -33,6 +34,8 @@ type ImpactResponse = {
   affected:ImpactRow[]
   direction?:Direction
   disclaimer:string
+  root?:ConfigurationItem
+  context?:ImpactContext|null
 }
 type Props={
   ciId:string
@@ -73,11 +76,17 @@ export default function CmdbImpact({ciId,request,onOpenComponent}:Props){
   useEffect(()=>{
     let active=true
     setLoading(true);setError('');setResult(null)
-    void request<ImpactResponse>('/api/cmdb/impact?ci_id='+encodeURIComponent(ciId)+'&depth='+depth+'&direction='+direction)
+    void request<ImpactResponse>('/api/cmdb/impact?ci_id='+encodeURIComponent(ciId)+'&depth='+depth+'&direction='+direction+'&include_context=true')
       .then(value=>{
         if(!active)return
-        if(!Array.isArray(value?.affected)|| (value.direction!==direction && !(direction==='downstream'&&!value.direction))){
+        if(!Array.isArray(value?.affected)|| (value.root&&value.root.id!==ciId)|| (value.direction!==direction && !(direction==='downstream'&&!value.direction))){
           setError('Сведения о зависимостях CMDB недоступны.')
+          return
+        }
+        const context=value.context
+        if(context&&(context.root_id!==ciId||context.depth!==depth||context.direction!==direction||
+          !['flows','data_uses','processes','services','interfaces','declared_hops','gaps'].every(key=>Array.isArray(context[key as keyof ImpactContext]))||!context.scope)){
+          setError('Контекст относится к другой версии анализа. Обновите карточку.')
           return
         }
         setResult({...value,affected:value.affected.filter(row=>typeof row?.node?.id==='string')})
@@ -102,7 +111,7 @@ export default function CmdbImpact({ciId,request,onOpenComponent}:Props){
         </select>
       </label>
       <label>Глубина
-        <select value={depth} onChange={event=>setDepth(Number(event.target.value))} aria-label="Глубина CMDB">
+        <select value={depth} onChange={event=>{setResult(null);setLoading(true);setDepth(Number(event.target.value))}} aria-label="Глубина CMDB">
           <option value={1}>1 шаг</option><option value={2}>2 шага</option>
           <option value={3}>3 шага</option><option value={4}>4 шага</option>
           <option value={5}>5 шагов</option>
@@ -141,6 +150,8 @@ export default function CmdbImpact({ciId,request,onOpenComponent}:Props){
           </div>
         </li>)}
       </ol>
+      {result.context&&<CmdbImpactContext value={result.context}/>}
+      {result.context===null&&<p>Расширенный контекст доступен после входа.</p>}
       <p className="cmdbImpactDisclaimer">{result.disclaimer}</p>
     </>}
   </section>

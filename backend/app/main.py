@@ -1279,14 +1279,29 @@ def cmdb_graph(db: Session = Depends(db_session)):
 
 
 @app.get("/api/cmdb/impact")
-def cmdb_impact(ci_id: str = Query(min_length=1, max_length=120),
+def cmdb_impact(request: Request, ci_id: str = Query(min_length=1, max_length=120),
                 depth: int = Query(default=3, ge=1, le=5),
                 direction: Literal["downstream", "upstream"] = "downstream",
+                include_context: bool = False,
                 db: Session = Depends(db_session)):
+    if include_context:
+        connection = db.connection()
+        if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN")
     try:
-        return potential_impact(_cmdb_data(db), ci_id, depth, direction)
+        result = potential_impact(_cmdb_data(db), ci_id, depth, direction)
     except KeyError:
         raise HTTPException(404, "Configuration item not found")
+    if include_context:
+        # Keep the existing CI graph contract; expansion of sensitive flow,
+        # network and process details requires the corresponding layer grants.
+        if getattr(request.state, "auth_kind", None) == "open_access":
+            result["context"] = None
+        else:
+            from .impact_context import build_impact_context
+            result["context"] = build_impact_context(db, result, getattr(request.state, "role", None))
+        return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
+    return result
 
 
 @app.get("/api/cmdb/records/{ci_id}")

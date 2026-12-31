@@ -4188,7 +4188,7 @@ app.include_router(monitoring_router)
 REVIEW_SERVICES = {"engineer", "security", "business_owner", "architect"}
 from .decision_change_plans import (
     ExistingChangeInput, NEW_ARCHITECTURE_KINDS, compare_registered_change, eligible_business_links, eligible_business_processes,
-    eligible_segments, read_staged, reconcile_existing_changes, ProposalMapping,
+    eligible_segments, eligible_nics, read_staged, reconcile_existing_changes, ProposalMapping,
     normalize_proposal_mappings, reconcile_new_proposals,
     staged_architecture_stale, verify_staged_architecture, write_staged, validate_planned_nics,
 )
@@ -4253,7 +4253,7 @@ class DecisionImplementationInput(TechnicalDecisionTransition):
 
 class TechnicalDecisionCommentInput(BaseModel):
     body: str = Field(min_length=1, max_length=2000)
-    anchor_kind: Literal["decision", "vm", "flow", "system", "segment", "business_link", "new_system", "new_segment", "new_nic"] = "decision"
+    anchor_kind: Literal["decision", "vm", "flow", "system", "segment", "business_link", "new_system", "new_segment", "new_nic", "nic"] = "decision"
     anchor_id: str = Field(default="", max_length=100)
 
 
@@ -4477,12 +4477,12 @@ def _can_read_decision_layer(request: Request, layer: str) -> bool:
 _DECISION_CHANGE_LAYERS = {
     "system": "systems", "vm": "infrastructure", "flow": "flows",
     "segment": "networks", "business_link": "business", "new_business_link": "business",
-    "new_system": "systems", "new_segment": "networks", "new_nic": "networks",
+    "new_system": "systems", "new_segment": "networks", "new_nic": "networks", "nic": "networks",
 }
 
 
 def _can_read_staged_change(request: Request, kind: str) -> bool:
-    if kind == "new_nic":
+    if kind in {"new_nic", "nic"}:
         return all(_can_read_decision_layer(request, layer) for layer in ("systems", "networks", "infrastructure"))
     layer = _DECISION_CHANGE_LAYERS.get(kind)
     return bool(layer and _can_read_decision_layer(request, layer))
@@ -4494,7 +4494,7 @@ def _visible_staged_change(request: Request, change: dict) -> dict:
     for impact in change.get("impacts", []):
         if impact.startswith("БП: ") and _can_read_decision_layer(request, "business"):
             impacts.append(impact)
-        elif impact.startswith(("Сценарий обмена: ", "Атрибут данных: ")) and _can_read_decision_layer(request, "flows"):
+        elif impact.startswith(("Сценарий обмена: ", "Атрибут данных: ", "Поток (проверить связность): ")) and _can_read_decision_layer(request, "flows"):
             # Attribute context may also name a business process.
             if " · БП: " not in impact or _can_read_decision_layer(request, "business"):
                 impacts.append(impact)
@@ -4576,6 +4576,12 @@ def _decision_response(row: TechnicalDecision, db: Session, request: Request, *,
         can_edit = board_actor(request) == row.author or getattr(request.state, "role", None) in ("admin", "architect")
         if can_edit and row.status in ("draft", "changes_requested"):
             result["can_plan_nics"] = _can_read_staged_change(request, "new_nic")
+            if result["can_plan_nics"]:
+                result["eligible_nics"] = [
+                    {"id": str(nic.id), **{key: str(getattr(nic, key) or "") for key in
+                      ("name", "item_id", "ip_address", "zone_id", "vlan_id", "vrf_id")}}
+                    for nic in eligible_nics(row.system_id, db)
+                ]
         if can_edit and row.status in ("draft", "changes_requested") and _can_read_decision_layer(request, "networks"):
             result["eligible_segments"] = [
                 {"id": str(segment.id), "name": segment.name, "kind": segment.kind,

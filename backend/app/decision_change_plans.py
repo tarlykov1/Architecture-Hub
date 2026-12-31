@@ -43,6 +43,7 @@ def write_staged(row: Any, changes: list[dict[str, Any]], db: Session) -> None:
 SYSTEM_FIELDS = frozenset({"name", "description"})
 NEW_SEGMENT_FIELDS = frozenset({"name", "kind", "description"})
 NEW_NIC_FIELDS = frozenset({"name", "item_id", "ip_address", "zone_id", "vlan_id", "vrf_id"})
+NIC_FIELDS = NEW_NIC_FIELDS - {"item_id"}
 NEW_ARCHITECTURE_KINDS = frozenset({"new_system", "new_segment", "new_nic"})
 SEGMENT_FIELDS = frozenset({"description"})
 VM_FIELDS = frozenset({"name", "kind", "description", "environment"})
@@ -71,7 +72,7 @@ class ProjectNetworkGeometry(BaseModel):
 class ExistingChangeInput(BaseModel):
     """Client sends desired changes; the backend owns original fact snapshots."""
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["system", "vm", "flow", "segment", "business_link", "new_business_link", "new_system", "new_segment", "new_nic"]
+    kind: Literal["system", "vm", "flow", "segment", "business_link", "new_business_link", "new_system", "new_segment", "new_nic", "nic"]
     action: Literal["update", "remove", "create"]
     id: UUID
     fields: dict[str, str] = Field(default_factory=dict, max_length=10)
@@ -89,7 +90,7 @@ class ExistingChangeInput(BaseModel):
             "system": SYSTEM_FIELDS, "vm": VM_FIELDS,
             "flow": FLOW_FIELDS, "segment": SEGMENT_FIELDS, "business_link": {"role"},
             "new_business_link": {"role"}, "new_system": SYSTEM_FIELDS, "new_segment": NEW_SEGMENT_FIELDS,
-            "new_nic": NEW_NIC_FIELDS,
+            "new_nic": NEW_NIC_FIELDS, "nic": NIC_FIELDS,
         }[self.kind]
         if (self.kind == "new_business_link" or self.kind in NEW_ARCHITECTURE_KINDS) != (self.action == "create"):
             raise ValueError("Create requires a proposed object or business link")
@@ -121,7 +122,7 @@ class ExistingChangeInput(BaseModel):
         for key, value in self.fields.items():
             if key not in allowed:
                 raise ValueError("Unsupported property for this architecture object")
-            limit = (100 if self.kind == "new_nic" and key == "name" else
+            limit = (100 if self.kind in {"new_nic", "nic"} and key == "name" else
                      2000 if self.kind in {"segment", "new_segment"} and key == "description" else LENGTHS[key])
             if not isinstance(value, str) or len(value) > limit:
                 raise ValueError("Invalid architecture property length")
@@ -132,16 +133,16 @@ class ExistingChangeInput(BaseModel):
             if key == "name":
                 if not value.strip():
                     raise ValueError("Architecture object name must not be empty")
-                if self.kind in NEW_ARCHITECTURE_KINDS:
+                if self.kind in NEW_ARCHITECTURE_KINDS or self.kind == "nic":
                     if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
                         raise ValueError("Proposed name must be single-line text")
                     self.fields[key] = value.strip()
             if key == "kind" and value not in ({"zone", "vrf", "vlan"} if self.kind == "new_segment" else {"vm", "server", "host"}):
                 raise ValueError("Invalid architecture object kind")
-            if self.kind == "new_nic" and key in {"item_id", "zone_id", "vlan_id", "vrf_id"}:
+            if self.kind in {"new_nic", "nic"} and key in {"item_id", "zone_id", "vlan_id", "vrf_id"}:
                 if value or key == "item_id":
                     self.fields[key] = str(UUID(value))
-            if self.kind == "new_nic" and key == "ip_address":
+            if self.kind in {"new_nic", "nic"} and key == "ip_address":
                 self.fields[key] = value.strip()
             if key == "verification" and value not in {"draft", "assumed", "verified"}:
                 raise ValueError("Invalid verification state")
@@ -162,6 +163,14 @@ def eligible_segments(system_id: UUID, db: Session):
         InfrastructureItem.system_id == system_id
     ).distinct().order_by(NetworkSegment.kind, NetworkSegment.name)).all()
 
+
+def eligible_nics(system_id: UUID, db: Session):
+    from .main import InfrastructureItem, NetworkInterface
+    return db.scalars(select(NetworkInterface).join(
+        InfrastructureItem, InfrastructureItem.id == NetworkInterface.item_id
+    ).where(InfrastructureItem.system_id == system_id).order_by(
+        InfrastructureItem.name, NetworkInterface.name, NetworkInterface.id
+    )).all()
 
 def eligible_business_links(system_id: UUID, db: Session):
     from .main import BusinessProcess, ProcessSystem
@@ -203,7 +212,10 @@ def new_architecture_id_exists(kind: str, item_id: UUID, db: Session) -> bool:
 
 
 def snapshot(kind: str, item_id: UUID, db: Session) -> dict[str, str] | None:
-    from .main import ArchitectureObject, BusinessProcess, InfrastructureItem, DataFlow, NetworkSegment, ProcessSystem
+    from .main import ArchitectureObject, BusinessProcess, InfrastructureItem, DataFlow, NetworkSegment, NetworkInterface, ProcessSystem
+    if kind == "nic":
+        item = db.get(NetworkInterface, item_id)
+        return {key: str(getattr(item, key) or "") for key in sorted(NEW_NIC_FIELDS)} if item else None
     if kind == "business_link":
         link = db.get(ProcessSystem, item_id)
         process = db.get(BusinessProcess, link.process_id) if link else None
@@ -251,6 +263,17 @@ def linked_business_impacts(kind: str, item_id: UUID, db: Session) -> list[str]:
         return ["БП: " + link["name"]] if link else []
     if kind == "segment":
         return []  # This is a description, not a connectivity or traffic claim.
+    if kind == "nic":
+        # Flows name components, not NICs. These are review candidates, not
+        # evidence that a specific flow uses the interface or its segments.
+        from .main import DataFlow, NetworkInterface
+        nic = db.get(NetworkInterface, item_id)
+        if nic is None:
+            return []
+        names = db.scalars(select(DataFlow.name).where(
+            (DataFlow.source_id == nic.item_id) | (DataFlow.target_id == nic.item_id)
+        )).all()
+        return sorted({"Поток (проверить связность): " + name for name in names})
     from .main import BusinessProcess, DataAttribute, FlowDataUse, ProcessSystem
     from .process_passports import ProcessStep
     from .flow_scenarios import FlowScenario, FlowScenarioStep
@@ -294,8 +317,14 @@ def linked_business_impacts(kind: str, item_id: UUID, db: Session) -> list[str]:
 
 def validate_planned_nics(row: Any, changes: list[dict], proposed_vms: list[Any], db: Session) -> None:
     """Check all proposed NIC dependencies together, including legacy partial updates."""
-    from .main import InfrastructureItem, NetworkSegment, require_distinct_interface_name, _require_valid_interface_ip
-    nics = [change for change in changes if change["kind"] == "new_nic"]
+    from .main import InfrastructureItem, NetworkInterface, require_distinct_interface_name, _require_valid_interface_ip
+    nics = [change for change in changes if change["kind"] in {"new_nic", "nic"}]
+    retired = {change["id"] for change in changes if change["kind"] == "vm" and change["action"] == "remove"}
+    removed_nics = {change["id"] for change in nics if change["kind"] == "nic" and change["action"] == "remove"}
+    if retired and db.scalar(select(NetworkInterface.id).where(
+            NetworkInterface.item_id.in_([UUID(ident) for ident in retired]),
+            NetworkInterface.id.not_in([UUID(ident) for ident in removed_nics])).limit(1)) is not None:
+        raise HTTPException(422, "Stage all existing NIC removals before removing a component")
     if not nics:
         return
     def prop_id(item):
@@ -303,9 +332,16 @@ def validate_planned_nics(row: Any, changes: list[dict], proposed_vms: list[Any]
     proposed = {prop_id(item) for item in proposed_vms}
     networks = {change["id"]: change["after"]["kind"] for change in changes if change["kind"] == "new_segment"}
     eligible = {str(item.id): item.kind for item in eligible_segments(row.system_id, db)}
-    retired = {change["id"] for change in changes if change["kind"] == "vm" and change["action"] == "remove"}
     names = set()
     for change in nics:
+        existing_nic = change["kind"] == "nic"
+        if existing_nic:
+            before = change["before"]
+            item = db.get(InfrastructureItem, UUID(before["item_id"]))
+            if item is None or item.system_id != row.system_id:
+                raise HTTPException(422, "Choose an existing NIC of the selected IS")
+            if change["action"] == "remove":
+                continue
         fields = change["after"]
         owner = fields["item_id"]
         if owner in retired:
@@ -314,7 +350,10 @@ def validate_planned_nics(row: Any, changes: list[dict], proposed_vms: list[Any]
             item = db.get(InfrastructureItem, UUID(owner))
             if item is None or item.system_id != row.system_id:
                 raise HTTPException(422, "Choose a component in the selected IS or this proposal")
-            require_distinct_interface_name(db, item.id, fields["name"])
+            # Preserve a historical duplicate only when the existing name is
+            # not being changed; do not allow a new or renamed NIC to reuse it.
+            if not existing_nic or fields["name"].strip().casefold() != before["name"].strip().casefold():
+                require_distinct_interface_name(db, item.id, fields["name"], UUID(change["id"]) if existing_nic else None)
         key = owner, fields["name"].strip().casefold()
         if key in names:
             raise HTTPException(422, "Duplicate planned interface name on the same component")
@@ -350,6 +389,7 @@ def compare_registered_change(
     )).all())
     pending_delete_vms = {c.id for c in changes if c.kind == "vm" and c.action == "remove"}
     pending_delete_flows = {c.id for c in changes if c.kind == "flow" and c.action == "remove"}
+    pending_delete_nics = {c.id for c in changes if c.kind == "nic" and c.action == "remove"}
     proposed_vm_rows = proposed_vms if proposed_vms is not None else (row.proposed_vms or [])
     proposed_flow_rows = proposed_flows if proposed_flows is not None else (row.proposed_flows or [])
     def get_field(record: Any, key: str):
@@ -406,6 +446,9 @@ def compare_registered_change(
         if change.kind == "system":
             if change.id != row.system_id:
                 raise HTTPException(422, "Only the selected information system can be modified")
+        elif change.kind == "nic":
+            if UUID(before["item_id"]) not in local:
+                raise HTTPException(422, "Only existing NICs of the selected IS can be modified")
         elif change.kind in ("segment", "business_link"):
             pass  # Scope and field restrictions were checked above.
         elif change.kind == "vm":
@@ -417,8 +460,9 @@ def compare_registered_change(
                 )) is not None:
                     raise HTTPException(422, "Unlink child components before proposing VM removal")
                 if db.scalar(select(NetworkInterface.id).where(
-                    NetworkInterface.item_id == change.id
-                )) is not None:
+                    NetworkInterface.item_id == change.id,
+                    NetworkInterface.id.not_in(pending_delete_nics)
+                ).limit(1)) is not None:
                     raise HTTPException(422, "Unlink interfaces before proposing VM removal")
                 if db.scalar(select(SystemTechnology.id).where(
                     SystemTechnology.component_id == change.id
@@ -536,6 +580,7 @@ RECONCILIATION_KINDS = {
     "vm": ("infrastructure", VM_FIELDS),
     "flow": ("flows", FLOW_FIELDS),
     "segment": ("networks", SEGMENT_FIELDS),
+    "nic": ("networks", NIC_FIELDS),
     "business_link": ("business", frozenset({"role"})),
 }
 
@@ -584,7 +629,13 @@ def reconcile_existing_changes(row: Any, db: Session, can_read: Callable[[str], 
                         and check.get("actual_id")}
     hidden = {str(item["id"]) for item in row.proposed_vms
               if not can_read("systems") and str(item["system_id"]) != str(row.system_id)}
-    for change in read_staged(row, db):
+    staged = read_staged(row, db)
+    declared_segments = {change["id"] for change in staged if change["kind"] == "new_segment"}
+    mapped_segments = {check["id"]: check["actual_id"] for check in (new_checks or [])
+                       if check["kind"] == "new_segment" and check["result"] == "matches" and check.get("actual_id")}
+    for change in staged:
+        if change["kind"] == "nic" and not all(can_read(layer) for layer in ("systems", "infrastructure", "networks")):
+            continue
         if change["kind"] == "flow" and hidden.intersection(
                 str((change.get("after") or {}).get(key, "")) for key in ("source_id", "target_id")):
             continue
@@ -604,6 +655,27 @@ def reconcile_existing_changes(row: Any, db: Session, can_read: Callable[[str], 
         current = snapshot(change["kind"], UUID(change["id"]), db)
         before, after = change["before"], dict(change["after"] or {})
         unresolved = False
+        wrong_nic_owner = False
+        if change["kind"] == "nic":
+            from .main import InfrastructureItem, NetworkSegment
+            owner = db.get(InfrastructureItem, UUID(before["item_id"]))
+            wrong_nic_owner = current is not None and (current["item_id"] != before["item_id"] or
+                                                      owner is None or owner.system_id != row.system_id)
+            if wrong_nic_owner:
+                # Presence is known, but never expose another owner's fields.
+                current = None
+            if action == "update":
+                fields = sorted(NEW_NIC_FIELDS)
+                for key in ("zone_id", "vlan_id", "vrf_id"):
+                    value = after[key]
+                    if not value:
+                        continue
+                    resolved = mapped_segments.get(value) if value in declared_segments else value
+                    segment = db.get(NetworkSegment, UUID(resolved)) if resolved else None
+                    if not segment or segment.kind != key.removesuffix("_id"):
+                        unresolved = True
+                    else:
+                        after[key] = resolved
         if change["kind"] == "flow" and action == "update":
             for endpoint in ("source_id", "target_id"):
                 if endpoint not in fields or after.get(endpoint) not in proposed_ids:
@@ -614,7 +686,7 @@ def reconcile_existing_changes(row: Any, db: Session, can_read: Callable[[str], 
                 else:
                     after[endpoint] = resolved
         match = (
-            ("absent" if current is None else "present") if action == "remove"
+            ("absent" if current is None and not wrong_nic_owner else "present") if action == "remove"
             else "missing" if current is None
             else "unresolved_endpoint" if unresolved
             else "matches" if all(current[k] == after[k] for k in fields)
@@ -661,9 +733,15 @@ def normalize_proposal_mappings(row: Any, db: Session, mappings: list[ProposalMa
                    for snapshot in (change.get("before") or {}, change.get("after") or {})
                    for key in ("source_id", "target_id")]
     references += [change["after"]["item_id"] for change in staged if change["kind"] == "new_nic"]
+    references += [change["before"]["item_id"] for change in staged if change["kind"] == "nic"]
+    existing.update(("new_nic", change["id"]) for change in staged if change["kind"] == "nic")
     proposed_segments = {change["id"] for change in staged if change["kind"] == "new_segment"}
     existing.update(("new_segment", value) for change in staged if change["kind"] == "new_nic"
                     for key, value in change["after"].items() if key in {"zone_id", "vlan_id", "vrf_id"}
+                    and value and value not in proposed_segments)
+    existing.update(("new_segment", value) for change in staged if change["kind"] == "nic"
+                    for fields in (change["before"], change["after"] or {})
+                    for key, value in fields.items() if key in {"zone_id", "vlan_id", "vrf_id"}
                     and value and value not in proposed_segments)
     existing_endpoints = {str(item) for item in references if item and str(item) not in new_vm_ids}
     existing.update(("vm", item) for item in existing_endpoints)

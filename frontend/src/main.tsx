@@ -34,6 +34,7 @@ import {canAccess,canOpenSection,sectionWriteLayer,type PermissionLayer} from '.
 import CmdbImpact from './CmdbImpact'
 import CmdbRecord from './CmdbRecord'
 import CmdbQuality from './CmdbQuality'
+import ArchitectureDocumentButton from './ArchitectureDocumentButton'
 import {DiagramComponentLabel,DiagramNodeLabel,diagramCardStyle} from './DiagramVisual'
 import {SystemLogo,logoFromAttributes,prepareSystemLogo} from './SystemLogo'
 import {SystemSecurityEditor,SystemSecurityMarker,SystemSecuritySummary,readSystemSecurity,pdnLevelLabel,gisClassLabel,type SystemSecurityProfile} from './SystemSecurity'
@@ -2009,7 +2010,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
           {kbMessage&&<p role="status">{kbMessage}</p>}
           </>}
         </div>}
-        {panelTab==='overview'&&<><SystemSecuritySummary profile={readSystemSecurity(detail.attributes)}/><h3>Назначение</h3><p>{detail.description||'Описание не указано'}</p><h3>Статус</h3><p>{detail.status}</p>
+        {panelTab==='overview'&&<>{tokenReady&&detail.kind==='system'&&canSee('systems')&&<ArchitectureDocumentButton key={detail.id} systemId={detail.id} systemName={detail.name} request={request}/>}<SystemSecuritySummary profile={readSystemSecurity(detail.attributes)}/><h3>Назначение</h3><p>{detail.description||'Описание не указано'}</p><h3>Статус</h3><p>{detail.status}</p>
           {canSee('business')&&linkedProcesses.length>0&&
             <section aria-label="Связанные бизнес-процессы">
               <h3>Связанные бизнес-процессы</h3>

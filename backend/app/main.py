@@ -4867,3 +4867,8 @@ def publish_technical_decision(decision_id: UUID, payload: TechnicalDecisionTran
                       "Опубликовано согласованное техническое решение " + row.title)
     db.commit()
     return _decision_response(row, db, request)
+
+
+# Export canonical architecture snapshots without modifying or duplicating the register.
+from .architecture_document import router as architecture_document_router
+app.include_router(architecture_document_router)

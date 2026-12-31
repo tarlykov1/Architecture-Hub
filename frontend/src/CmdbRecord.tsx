@@ -20,6 +20,8 @@ type HistoryEntry={
 }
 type Props={
   ciId:string
+  canEdit:boolean
+  canManageSchema:boolean
   request:<T>(url:string,init?:RequestInit)=>Promise<T>
 }
 const lifecycleLabels:Record<string,string>={
@@ -36,7 +38,7 @@ const editable=[
 const formatDate=(date:string|null)=>date?
   new Date(date).toLocaleString('ru-RU',{dateStyle:'medium',timeStyle:'short'}):'Не проверялась'
 
-export default function CmdbRecord({ciId,request}:Props){
+export default function CmdbRecord({ciId,request,canEdit,canManageSchema}:Props){
   const [record,setRecord]=useState<RecordData|null>(null)
   const [draft,setDraft]=useState<RecordData|null>(null)
   const [history,setHistory]=useState<HistoryEntry[]>([])
@@ -60,6 +62,7 @@ export default function CmdbRecord({ciId,request}:Props){
     const [next,entries]=await Promise.all([
       request<RecordData>(path),request<HistoryEntry[]>(path+'/history')
     ])
+    if(next?.ci_id!==ciId||typeof next.revision!=='number')throw new Error('Ответ не соответствует выбранной КЕ')
     setRecord(next);setDraft(next);setHistory(Array.isArray(entries)?entries.filter(item=>item&&typeof item.revision==='number'):[])
   }
   useEffect(()=>{
@@ -68,7 +71,8 @@ export default function CmdbRecord({ciId,request}:Props){
     void Promise.all([request<RecordData>(path),request<HistoryEntry[]>(path+'/history'),
       request<ClassesResponse>('/api/cmdb/classes')])
       .then(([next,entries,catalog])=>{
-        if(!active||next?.ci_id!==ciId||typeof next.revision!=='number')return
+        if(!active)return
+        if(next?.ci_id!==ciId||typeof next.revision!=='number')throw new Error('Ответ не соответствует выбранной КЕ')
         setRecord(next);setDraft(next)
         setHistory(Array.isArray(entries)?entries.filter(item=>item&&typeof item.revision==='number'):[])
         setSchema(classEntries(catalog))
@@ -79,7 +83,7 @@ export default function CmdbRecord({ciId,request}:Props){
   },[ciId,path,request])
 
   const update=async()=>{
-    if(!record||!draft)return
+    if(!record||!draft||!canEdit||busy)return
     setBusy(true);setError('');setMessage('')
     try{
       const payload={...Object.fromEntries(editable.map(field=>[field,draft[field]])),
@@ -93,7 +97,7 @@ export default function CmdbRecord({ciId,request}:Props){
     finally{setBusy(false)}
   }
   const verify=async()=>{
-    if(!record)return
+    if(!record||!canEdit||busy)return
     setBusy(true);setError('');setMessage('')
     try{
       await request<RecordData>(path+'/verify',{
@@ -104,7 +108,11 @@ export default function CmdbRecord({ciId,request}:Props){
     }catch(err){setError('Не удалось подтвердить: '+String(err))}
     finally{setBusy(false)}
   }
-  return <section className="cmdbRecord" role="region" aria-label="Управление конфигурационной единицей">
+  const dirty=canEdit&&Boolean((isEditing&&record&&draft&&
+    (editable.some(field=>draft[field]!==record[field])||
+      JSON.stringify(draft.custom_values)!==JSON.stringify(record.custom_values)||reason.trim()))||evidence.trim())
+  return <section className="cmdbRecord" role="region" aria-label="Управление конфигурационной единицей"
+    data-workspace-draft={dirty} data-workspace-save-pending={busy}>
     {loading&&<p role="status">Загружаем конфигурационную единицу…</p>}
     {error&&<p role="alert">{error}</p>}
     {!loading&&!error&&!record&&<p role="status">Паспорт КЕ недоступен.</p>}
@@ -114,8 +122,10 @@ export default function CmdbRecord({ciId,request}:Props){
         <div><h3>Управление КЕ</h3><p className="hint">Паспорт конфигурации · версия {record.revision}</p></div>
         <span className="cmdbVerificationState">{record.verification_status==='verified'?'Проверена':'Не подтверждена'}</span>
       </div>
-      {!isEditing?<div className="cmdbRecordFields">
+      {!canEdit&&<p className="hint">Паспорт КЕ доступен только для просмотра.</p>}
+      {(!isEditing||!canEdit)?<div className="cmdbRecordFields">
         <dl>
+          <div><dt>ID КЕ</dt><dd style={{overflowWrap:'anywhere'}}>{record.ci_id}</dd></div>
           <div><dt>Класс</dt><dd>{currentClass?.label||record.ci_class}</dd></div>
           <div><dt>Жизненный цикл</dt><dd>{lifecycleLabels[record.lifecycle]||record.lifecycle}</dd></div>
           <div><dt>Владелец</dt><dd>{record.owner||'Не указан'}</dd></div>
@@ -124,6 +134,7 @@ export default function CmdbRecord({ciId,request}:Props){
           <div><dt>Источник</dt><dd>{record.source_system||'Не указан'}</dd></div>
           <div><dt>Идентификатор в источнике</dt><dd>{record.source_record_id||'Не указан'}</dd></div>
           <div><dt>Последняя проверка</dt><dd>{formatDate(record.verified_at)}</dd></div>
+          <div><dt>Основание проверки</dt><dd>{record.evidence||'Не указано'}</dd></div>
           <div><dt>Примечания</dt><dd>{record.notes||'Нет'}</dd></div>
           {currentClass?.fields?.map(field=><div key={field.key}>
             <dt>{field.label}</dt>
@@ -132,7 +143,7 @@ export default function CmdbRecord({ciId,request}:Props){
               :String((record.custom_values||{})[field.key]??'Не указано')}</dd>
           </div>)}
         </dl>
-        <button type="button" onClick={()=>{setDraft({...record});setIsEditing(true);setError('');setMessage('')}}>Редактировать данные КЕ</button>
+        {canEdit&&<button type="button" onClick={()=>{setDraft({...record});setIsEditing(true);setError('');setMessage('')}}>Редактировать данные КЕ</button>}
       </div>:<form className="cmdbRecordForm" onSubmit={event=>{event.preventDefault();void update()}}>
         <label>Жизненный цикл
           <select aria-label="Жизненный цикл КЕ" value={draft.lifecycle} onChange={event=>setDraft({...draft,lifecycle:event.target.value})}>
@@ -175,19 +186,19 @@ export default function CmdbRecord({ciId,request}:Props){
         </div>
         <small>Изменение паспорта сбрасывает прежнее подтверждение. Техническая конфигурация и положение блоков не изменяются.</small>
       </form>}
-      {!isEditing&&record.revision>0&&record.lifecycle!=='retired'&&
+      {canEdit&&!isEditing&&record.revision>0&&record.lifecycle!=='retired'&&
         <form className="cmdbVerificationForm" onSubmit={event=>{event.preventDefault();void verify()}}>
           <h4>Проверка актуальности</h4>
           <p>Проверяющий подтверждает запись на основании документа или источника. Проверка фиксируется в истории версий.</p>
           <label>Основание проверки <textarea minLength={5} required maxLength={2000} value={evidence} onChange={event=>setEvidence(event.target.value)} placeholder="Например, сверено с владельцем или инвентаризацией"/></label>
           <button type="submit" disabled={busy||evidence.trim().length<5}>Подтвердить актуальность</button>
         </form>}
-      <div className="cmdbCatalogEntry">
+      {canManageSchema&&<div className="cmdbCatalogEntry">
         <button type="button" aria-expanded={showCatalog} onClick={()=>setShowCatalog(!showCatalog)}>
           {showCatalog?'Скрыть классификатор':'Классификатор и правила CMDB'}
         </button>
         {showCatalog&&<CmdbCatalog request={request} onChange={()=>void request<ClassesResponse>('/api/cmdb/classes').then(catalog=>setSchema(classEntries(catalog)))}/>}
-      </div>
+      </div>}
       <details className="cmdbAuditHistory">
         <summary>История изменений ({history.length})</summary>
         {history.length===0?<p>Записей истории пока нет.</p>:

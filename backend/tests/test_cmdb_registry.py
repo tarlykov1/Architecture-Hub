@@ -185,3 +185,31 @@ def test_cmdb_quality_stale_threshold_preserves_exact_age():
             assert row["stale"] == expected
             assert row["verified_at"]
             assert data["stale"] == sum(item["stale"] for item in data["items"])
+
+
+def test_process_cmdb_passport_uses_canonical_id_and_preserves_business_passport():
+    with TestClient(app) as client:
+        category = create(client, "/api/business/categories", {"name": "CMDB area " + str(uuid4())})
+        process = create(client, "/api/business/processes", {
+            "name": "CMDB process " + str(uuid4()), "category_id": category["id"],
+        })
+        key = "process:" + process["id"]
+        path = "/api/cmdb/records/" + key
+        bp_path = "/api/business/process-passports/" + process["id"]
+        before = client.get(bp_path, headers=ADMIN).json()
+        record = client.get(path, headers=VIEWER)
+        assert record.status_code == 200 and record.json()["ci_id"] == key
+        assert record.json()["revision"] == 0
+        assert client.get(path.replace("process:", "system:"), headers=ADMIN).status_code == 404
+        assert client.put(path, headers=VIEWER, json=metadata()).status_code == 403
+        assert client.put(path, headers=ADMIN, json=metadata()).status_code == 200
+        assert client.post(path + "/verify", headers=VIEWER,
+                           json={"expected_revision": 1, "evidence": "Synthetic verification"}).status_code == 403
+        result = client.post(path + "/verify", headers=ADMIN,
+                             json={"expected_revision": 1, "evidence": "Synthetic verification"})
+        assert result.status_code == 200 and result.json()["revision"] == 2
+        assert result.json()["ci_id"] == key and result.json()["ci_class"] == "business_process"
+        assert client.get(bp_path, headers=ADMIN).json() == before
+        entries = client.get(path + "/history", headers=VIEWER).json()
+        assert [x["revision"] for x in entries] == [2, 1]
+        assert entries[0]["after"]["evidence"] == "Synthetic verification"

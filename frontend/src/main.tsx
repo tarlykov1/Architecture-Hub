@@ -33,6 +33,7 @@ import UserManagement,{ChangePasswordDialog,roleLabel,type AuthProfile} from './
 import {canAccess,canOpenSection,sectionWriteLayer,type PermissionLayer} from './permissions'
 import CmdbImpact from './CmdbImpact'
 import CmdbRecord from './CmdbRecord'
+import CmdbPassportDrawer from './CmdbPassportDrawer'
 import CmdbQuality from './CmdbQuality'
 import ArchitectureDocumentButton from './ArchitectureDocumentButton'
 import WikiLinksPanel,{WikiLinksDisclosure} from './WikiLinksPanel'
@@ -182,6 +183,7 @@ function readBusinessView() {
 function App() {
   useWorkspaceKeyboard()
   const [qualityOpen,setQualityOpen]=useState(false)
+  const [cmdbPassportId,setCmdbPassportId]=useState('')
   const [componentGroupMode,setComponentGroupMode]=useState<'auto'|'environment'|'zone'|'components'>('auto')
   const [expandedComponentGroup,setExpandedComponentGroup]=useState('')
   const [componentView,setComponentView]=useState<'diagram'|'registry'|'cards'|'composition'|'resources'>(readComponentView)
@@ -1392,7 +1394,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   const navSection=layer==='infrastructure'?'systems':layer==='flows'?'home':layer
   const relationType=layer==='flows'?'flows':homeEntry
   function resetWorkspacePanels(){
-    setQualityOpen(false);setInspectorOpen(false);setInspectorExpanded(false);setPanelTab('overview')
+    setQualityOpen(false);setCmdbPassportId('');setInspectorOpen(false);setInspectorExpanded(false);setPanelTab('overview')
     setSelected('');setSelectedFlow('');setLinkedFlowCard('');setNetworkDetailId('');setProcessDetailId('')
     setBusinessPassportId('');setBusinessEditorOpen(false);setSystemDataId('')
     setFlowDataOpen(false);setNetworkPathOpen(false);setComponentInspectId('')
@@ -1725,7 +1727,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
         </div></div>}
         {qualityOpen&&!equipmentOpen&&!systemsShowTechnologyInventory&&tokenReady&&canSee('systems')&&<CmdbQuality request={request}
           canOpen={key=>{const [kind,id]=key.split(':');return kind==='system'?objects.some(o=>o.id===id):kind==='component'&&canSee('infrastructure')?infra.some(o=>o.id===id):kind==='process'&&canSee('business')&&processes.some(o=>o.id===id)}}
-          onOpen={key=>{const [kind,id]=key.split(':');if(!leaveWorkspace())return;if(kind==='system'){setSelected(id);setInspectorOpen(true);setPanelTab('overview')}else if(kind==='component'){setComponentInspectId(id);setComponentInspectTab('governance')}else if(kind==='process'){setBusinessPassportId(id)}}}/>}
+          onOpen={key=>{const [kind,id]=key.split(':');if(!leaveWorkspace())return;if(kind==='component'){setComponentInspectId(id);setComponentInspectTab('governance')}else if(kind==='system'||kind==='process'){setCmdbPassportId(key)}}}/>}
         {equipmentOpen&&canSee('networks') ? <NetworkPathCatalog inventory initialAssetId={inventoryAssetId} systems={objects} canEditAssets={canWrite('networks')} request={request} flows={flows} components={infra} interfaces={nics} segments={segments} initialFlowId={selectedFlow} onClose={()=>setEquipmentOpen(false)}/> : systemsShowTechnologyInventory ? <TechnologyInventory request={request} onOpenSystem={id=>{setSystemsShowTechnologyInventory(false);setSelected(id);setInspectorOpen(true);setPanelTab('technologies')}}/> : <div className="systemsTableWrap">
                 <table className="workspaceTable systemsTable"><thead><tr><th>Система</th><th>Тип</th><th>Статус</th><th>ПДн</th><th>УЗ ПДн</th><th>Класс ГИС</th><th>Внутренний класс ИБ</th><th>Компоненты</th><th>Действия</th></tr></thead><tbody>
           {registrySystems.map(o=><tr key={o.id} className={inspectorOpen && selected === o.id ? 'inspectedRow' : undefined}><td><button type="button" className="systemNameLink entityName" onClick={()=>{setSelected(o.id);setInspectorOpen(true);setPanelTab('overview')}}><span className="systemNameWithLogo"><SystemLogo size="small" logo={logoFromAttributes(o.attributes)}/>{o.name}</span></button>{o.description&&<small className="systemDescription">{o.description}</small>}</td><td>{o.kind==='system'?'ИС':o.kind||'ИС'}</td><td><span className="tag">{({active:'Действует',draft:'Черновик',planned:'Планируется',retired:'Выведена'} as Record<string,string>)[o.status]||o.status||'Не указан'}</span></td><td><SystemSecurityMarker profile={readSystemSecurity(o.attributes)}/></td><td>{readSystemSecurity(o.attributes).personal_data==='yes'?pdnLevelLabel(readSystemSecurity(o.attributes).pdn_level):'—'}</td><td>{gisClassLabel(readSystemSecurity(o.attributes).gis_class)}</td><td>{readSystemSecurity(o.attributes).internal_class||'—'}</td><td>{infra.filter(i=>i.system_id===o.id).length}</td><td><div className="systemRowActions"><button type="button" onClick={()=>{setSelected(o.id);setInspectorOpen(true);setPanelTab('overview')}}>Паспорт</button><button type="button" onClick={()=>{if(!leaveWorkspace())return;setViewSystem(o.id);setComponentView('diagram');setLayer('infrastructure');setInspectorOpen(false)}}>Компоненты</button>{canSee('infrastructure')&&<button onClick={()=>openResourceMap(o.id)}>Ресурсная карта</button>}{canSee('home')&&<button type="button" onClick={()=>openSystemDependencies(o.id)}>Схема зависимостей</button>}</div></td></tr>)}
@@ -1978,7 +1980,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
         {panelTab==='monitoring'&&detail&&<MonitoringPanel targetType="system" targetId={detail.id} request={request} systems={objects.map(o=>({id:o.id,name:o.name}))}/>}
         {panelTab==='incidents'&&detail&&<Incidents readOnly={!canWrite('incidents')} request={request} systems={objects} components={infra} networks={segments} flows={flows} context={{entity_type:'system',entity_id:detail.id}}/>}
         {panelTab==='knowledge'&&(tokenReady&&canSee('knowledge')?<WikiLinksPanel key={'system:'+detail.id} entityType="system" entityId={detail.id} entityName={detail.name} configured={wikiConfigured} publicUrl={wikiPublicUrl||import.meta.env.VITE_WIKI_URL||''} canEdit={canWrite('knowledge')} request={request}/>:<p role="status">Для документации необходим доступ к базе знаний.</p>)}
-        {panelTab==='overview'&&<>{tokenReady&&detail.kind==='system'&&canSee('systems')&&<ArchitectureDocumentButton key={detail.id} systemId={detail.id} systemName={detail.name} request={request}/>}<SystemSecuritySummary profile={readSystemSecurity(detail.attributes)}/><h3>Назначение</h3><p>{detail.description||'Описание не указано'}</p><h3>Статус</h3><p>{detail.status}</p>
+        {panelTab==='overview'&&<>{tokenReady&&canSee('systems')&&<button type="button" onClick={()=>setCmdbPassportId('system:'+detail.id)}>Управление КЕ</button>}{tokenReady&&detail.kind==='system'&&canSee('systems')&&<ArchitectureDocumentButton key={detail.id} systemId={detail.id} systemName={detail.name} request={request}/>}<SystemSecuritySummary profile={readSystemSecurity(detail.attributes)}/><h3>Назначение</h3><p>{detail.description||'Описание не указано'}</p><h3>Статус</h3><p>{detail.status}</p>
           {canSee('business')&&linkedProcesses.length>0&&
             <section aria-label="Связанные бизнес-процессы">
               <h3>Связанные бизнес-процессы</h3>
@@ -2052,7 +2054,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
           </ActionBar></div>{connected.length?connected.map(f=>{const outgoing=f.source_id===component.id;const peer=infra.find(i=>i.id===(outgoing?f.target_id:f.source_id));return <article className="inspectorItem" key={f.id}><strong>{outgoing?'→ Исходящий':'← Входящий'}: {peer?.name||'Неизвестный компонент'}</strong><small>{f.name} · {f.protocol||'Протокол не указан'} · {f.port||'Порт не указан'} · {f.verification}</small><button type="button" onClick={()=>{if(!leaveWorkspace())return;setViewSystem(component.system_id);setFlowView('cards');setSelectedFlow(f.id);setLayer('flows')}}>Открыть поток</button>{peer&&<button type="button" onClick={()=>openRelatedComponent(peer.id)}>Связанный компонент</button>}</article>}):<p>Описанных потоков нет – это не подтверждает отсутствие зависимостей.</p>}</section>}</InspectorTabPanel>
           <InspectorTabPanel groupId={componentTabGroupId} name="monitoring" active={componentInspectTab==='monitoring'}><MonitoringPanel targetType="component" targetId={component.id} request={request} systems={objects.map(o=>({id:o.id,name:o.name}))}/></InspectorTabPanel>
           <InspectorTabPanel groupId={componentTabGroupId} name="cmdb" active={componentInspectTab==='cmdb'}><InspectorErrorBoundary key={component.id+':cmdb'}>{(!tokenReady?<p role="status">Войдите, чтобы посмотреть зависимости CMDB.</p>:<CmdbImpact ciId={'component:'+component.id} request={request} onOpenComponent={openRelatedComponent}/>)}</InspectorErrorBoundary></InspectorTabPanel>
-          <InspectorTabPanel groupId={componentTabGroupId} name="governance" active={componentInspectTab==='governance'}><InspectorErrorBoundary key={component.id+':governance'}>{(!tokenReady?<p role="status">Войдите, чтобы посмотреть паспорт КЕ и историю изменений.</p>:<CmdbRecord ciId={'component:'+component.id} request={request}/>)}</InspectorErrorBoundary></InspectorTabPanel>
+          <InspectorTabPanel groupId={componentTabGroupId} name="governance" active={componentInspectTab==='governance'}><InspectorErrorBoundary key={component.id+':governance'}>{(!tokenReady?<p role="status">Войдите, чтобы посмотреть паспорт КЕ и историю изменений.</p>:<CmdbRecord ciId={'component:'+component.id} request={request} canEdit={canWrite('systems')} canManageSchema={canWrite('systems')&&(authProfile?.role==='admin'||authProfile?.auth_kind==='development')}/>)}</InspectorErrorBoundary></InspectorTabPanel>
           {tokenReady&&canSee('knowledge')&&<InspectorTabPanel groupId={componentTabGroupId} name="knowledge" active={componentInspectTab==='knowledge'}><WikiLinksPanel key={'component:'+component.id} entityType="component" entityId={component.id} entityName={component.name} configured={wikiConfigured} publicUrl={wikiPublicUrl||import.meta.env.VITE_WIKI_URL||''} canEdit={canWrite('knowledge')} request={request}/></InspectorTabPanel>}
           <InspectorTabPanel groupId={componentTabGroupId} name="incidents" active={componentInspectTab==='incidents'}><Incidents readOnly={!canWrite('incidents')} request={request} systems={objects} components={infra} networks={segments} flows={flows} context={{entity_type:'component',entity_id:component.id}}/></InspectorTabPanel>
         </div>
@@ -2061,6 +2063,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     {businessPassportId&&<BusinessProcessPassport key={businessPassportId} processId={businessPassportId}
       processes={processes} systems={objects} components={infra} flows={flows}
       request={request} canEdit={tokenReady&&canWrite('business')}
+      onOpenCmdb={tokenReady&&canSee('systems')?()=>{if(leaveWorkspace())setCmdbPassportId('process:'+businessPassportId)}:undefined}
       linkedSystemIds={businessLinks.filter(link=>link.process_id===businessPassportId).map(link=>link.system_id)}
       onOpenSystem={canSee('systems')?id=>{
         if(!leaveWorkspace())return
@@ -2077,6 +2080,13 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
         next.push(saved)
         return next
       })}/>}
+    {cmdbPassportId&&tokenReady&&canSee('systems')&&(()=>{
+      const [kind,id]=cmdbPassportId.split(':')
+      const row=kind==='system'?objects.find(o=>o.id===id):kind==='process'&&canSee('business')?processes.find(o=>o.id===id):undefined
+      return row?<CmdbPassportDrawer key={cmdbPassportId} ciId={cmdbPassportId} name={row.name} request={request}
+        canEdit={canWrite('systems')} canManageSchema={canWrite('systems')&&(authProfile?.role==='admin'||authProfile?.auth_kind==='development')}
+        onClose={()=>setCmdbPassportId('')}/>:null
+    })()}
     {businessEditorOpen&&<div className="editorBackdrop" onClick={()=>!businessSaving&&setBusinessEditorOpen(false)}><div className="editorDialog architectureDrawer" role="dialog" aria-modal="true" aria-label="Редактор бизнес-процесса" onClick={e=>e.stopPropagation()}><DrawerHeader context={processes.find(p=>p.id===businessEditId)?.name}
       title={businessEditId?'Редактировать бизнес-процесс':'Новый бизнес-процесс'} busy={businessSaving}
       onClose={()=>setBusinessEditorOpen(false)}/>{!tokenReady&&<p className="hint demoWriteNotice" role="status">Можно попробовать заполнить форму. Изменения нельзя сохранить: это вымышленные данные.</p>}<form className="detailForm" onSubmit={saveBusinessProcess}><label>Категория<select aria-label="Категория бизнес-процесса" value={businessCategoryId} onChange={e=>setBusinessCategoryId(e.target.value)}><option value="">Выберите категорию</option>{categories.map(cat=><option key={cat.id} value={cat.id}>{cat.name}</option>)}</select></label><label>Новая категория (если отсутствует в списке)<input aria-label="Новая категория бизнес-процесса" value={businessNewCategory} onChange={e=>setBusinessNewCategory(e.target.value)} placeholder="Создать новую категорию"/></label><label>Название<input required value={businessName} onChange={e=>setBusinessName(e.target.value)}/></label><label>Описание<textarea value={businessDescription} onChange={e=>setBusinessDescription(e.target.value)}/></label><label>Связать с ИС (необязательно)<select value={businessSystemId} onChange={e=>setBusinessSystemId(e.target.value)}><option value="">Без новой связи</option>{objects.filter(o=>o.kind==='system').map(o=><option key={o.id} value={o.id}>{o.name}</option>)}</select></label>{businessError&&<p role="alert">{businessError}</p>}<button className="primary" disabled={businessSaving||(!businessCategoryId&&!businessNewCategory.trim())}>{businessSaving?'Сохранение…':'Сохранить бизнес-процесс'}</button></form></div></div>}

@@ -44,6 +44,8 @@ export default function CmdbCatalog({request,onChange}:Props){
   const [error,setError]=useState('')
   const [notice,setNotice]=useState('')
   const [loading,setLoading]=useState(true)
+  const [ready,setReady]=useState(false)
+  const [loadAttempt,retryLoad]=useState(0)
   const [busy,setBusy]=useState(false)
   const [history,setHistory]=useState<{resource_kind:string;resource_id:string;reason:string;actor_role:string}[]>([])
   const load=async()=>{
@@ -58,7 +60,7 @@ export default function CmdbCatalog({request,onChange}:Props){
 
   useEffect(()=>{
     let alive=true
-    setLoading(true)
+    setLoading(true);setReady(false);setError('')
     void Promise.all([
       request<Catalog>('/api/cmdb/classes'),
       request<Rule[]>('/api/cmdb/relationship-rules'),
@@ -67,16 +69,18 @@ export default function CmdbCatalog({request,onChange}:Props){
       if(!alive)return
       setClasses(catalog.classes);setRules(links);setHistory(events)
       setClassDraft(catalog.classes[0]||emptyClass())
-      setSelected(catalog.classes[0]?.id||'')
+      setSelected(catalog.classes[0]?.id||'');setReady(true)
     }).catch(err=>{if(alive)setError(String(err))})
       .finally(()=>{if(alive)setLoading(false)})
     return ()=>{alive=false}
-  },[request])
+  },[request,loadAttempt])
 
   const chooseClass=(id:string)=>{
     setSelected(id);setClassDraft(classes.find(item=>item.id===id)||emptyClass())
     setError('');setNotice('');setReason('')
   }
+  const duplicateClass=!selected&&!!classDraft.id&&classes.some(item=>item.id===classDraft.id)
+  const blocked=loading||!ready||busy
   const fields=useMemo(()=>[...builtInFields.map(([key,label])=>({key,label})),
     ...classDraft.fields.map(field=>({key:field.key,label:field.label||field.key}))], [classDraft.fields])
   const updateField=(index:number,field:FieldDef)=>{
@@ -84,6 +88,7 @@ export default function CmdbCatalog({request,onChange}:Props){
   }
   const saveClass=async(event:FormEvent)=>{
     event.preventDefault()
+    if(blocked||duplicateClass)return
     setBusy(true);setError('');setNotice('')
     try{
       await request('/api/cmdb/classes/'+encodeURIComponent(classDraft.id),{
@@ -104,7 +109,8 @@ export default function CmdbCatalog({request,onChange}:Props){
     setRuleDraft(rules.find(rule=>rule.id===id)||emptyRule());setRuleReason('');setError('');setNotice('')
   }
   const saveRule=async(event:FormEvent)=>{
-    event.preventDefault();setBusy(true);setError('');setNotice('')
+    event.preventDefault();if(blocked)return
+    setBusy(true);setError('');setNotice('')
     try{
       const {id,revision,...values}=ruleDraft
       await request(id?'/api/cmdb/relationship-rules/'+id:'/api/cmdb/relationship-rules',{
@@ -120,9 +126,9 @@ export default function CmdbCatalog({request,onChange}:Props){
   return <section className="cmdbCatalog" aria-label="Настройки классификатора CMDB">
     <p>Классы определяют состав паспортов. Правила управляют допустимыми направленными связями. Существующие связи не удаляются.</p>
     {loading&&<p role="status">Загружаем классификатор…</p>}
-    {error&&<p role="alert">{error}</p>}
+    {error&&<p role="alert">{error}{!loading&&!ready&&<button type="button" onClick={()=>retryLoad(v=>v+1)}>Повторить загрузку</button>}</p>}
     {notice&&<p role="status">{notice}</p>}
-    <div className="cmdbCatalogPanel">
+    <fieldset className="cmdbCatalogPanel cmdbCatalogEditor" disabled={blocked}>
       <h4>Классы конфигурационных единиц</h4>
       <label>Выбрать класс
         <select aria-label="Выбрать класс CMDB" value={selected} onChange={event=>chooseClass(event.target.value)}>
@@ -132,10 +138,11 @@ export default function CmdbCatalog({request,onChange}:Props){
       </label>
       <form className="cmdbCatalogForm" onSubmit={event=>void saveClass(event)}>
         <label>Код класса (не меняется после создания)
-          <input aria-label="Код класса CMDB" value={classDraft.id} readOnly={classDraft.revision>0||classes.some(item=>item.id===classDraft.id)}
+          <input aria-label="Код класса CMDB" value={classDraft.id} readOnly={!!selected}
             pattern="[a-z][a-z0-9_]{1,49}" required placeholder="integration_adapter"
             onChange={event=>setClassDraft({...classDraft,id:event.target.value})}/>
         </label>
+        {duplicateClass&&<p role="alert">Класс с таким кодом уже существует. Выберите его или укажите другой код.</p>}
         <label>Название класса
           <input required maxLength={120} value={classDraft.label} onChange={event=>setClassDraft({...classDraft,label:event.target.value})}/>
         </label>
@@ -182,12 +189,12 @@ export default function CmdbCatalog({request,onChange}:Props){
           onChange={event=>setClassDraft({...classDraft,enabled:event.target.checked})}/> Класс активен</label>
         <label>Причина изменения<input required minLength={5} maxLength={1000} value={reason}
           onChange={event=>setReason(event.target.value)} placeholder="Зачем меняем определение класса?"/></label>
-        <button type="submit" className="primary" disabled={busy||reason.trim().length<5}>
+        <button type="submit" className="primary" disabled={blocked||duplicateClass||reason.trim().length<5}>
           {busy?'Сохраняем…':'Сохранить класс'}
         </button>
       </form>
-    </div>
-    <div className="cmdbCatalogPanel">
+    </fieldset>
+    <fieldset className="cmdbCatalogPanel cmdbCatalogEditor" disabled={blocked}>
       <h4>Правила связей</h4>
       <p>Рекомендательный режим только предупреждает. Строгий – отклоняет новые связи из данного класса к неразрешённым типам.</p>
       <label>Настроить правило
@@ -224,10 +231,10 @@ export default function CmdbCatalog({request,onChange}:Props){
           onChange={event=>setRuleDraft({...ruleDraft,enabled:event.target.checked})}/> Правило активно</label>
         <label>Причина изменения<input minLength={5} required maxLength={1000} value={ruleReason}
           onChange={event=>setRuleReason(event.target.value)}/></label>
-        <button type="submit" disabled={busy||ruleReason.trim().length<5}>Сохранить правило</button>
+        <button type="submit" disabled={blocked||ruleReason.trim().length<5}>Сохранить правило</button>
       </form>
-    </div>
-    <details className="cmdbCatalogPanel">
+    </fieldset>
+    {ready&&<details className="cmdbCatalogPanel">
       <summary>История настройки классификатора ({history.length})</summary>
       {history.length===0?<p>Изменений нет.</p>:<ol>
         {history.map((event,i)=><li key={i}>
@@ -235,6 +242,6 @@ export default function CmdbCatalog({request,onChange}:Props){
           <small>{event.actor_role} · {event.reason}</small>
         </li>)}
       </ol>}
-    </details>
+    </details>}
   </section>
 }

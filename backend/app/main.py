@@ -4188,7 +4188,8 @@ app.include_router(monitoring_router)
 REVIEW_SERVICES = {"engineer", "security", "business_owner", "architect"}
 from .decision_change_plans import (
     ExistingChangeInput, NEW_ARCHITECTURE_KINDS, compare_registered_change, eligible_business_links, eligible_business_processes,
-    eligible_segments, eligible_nics, read_staged, reconcile_existing_changes, ProposalMapping,
+    eligible_segments, eligible_nics, segment_lifecycle_change, segment_lifecycle_options,
+    read_staged, reconcile_existing_changes, ProposalMapping,
     normalize_proposal_mappings, reconcile_new_proposals,
     staged_architecture_stale, verify_staged_architecture, write_staged, validate_planned_nics,
 )
@@ -4481,6 +4482,12 @@ _DECISION_CHANGE_LAYERS = {
 }
 
 
+def _can_plan_segment_lifecycle(request: Request) -> bool:
+    # The server must see and assess all dependency layers before allowing
+    # rename/removal. Existing description edits retain their original scope.
+    return all(_can_read_decision_layer(request, layer) for layer in ("systems", "infrastructure", "networks", "flows"))
+
+
 def _can_read_staged_change(request: Request, kind: str) -> bool:
     if kind in {"new_nic", "nic"}:
         return all(_can_read_decision_layer(request, layer) for layer in ("systems", "networks", "infrastructure"))
@@ -4583,11 +4590,14 @@ def _decision_response(row: TechnicalDecision, db: Session, request: Request, *,
                     for nic in eligible_nics(row.system_id, db)
                 ]
         if can_edit and row.status in ("draft", "changes_requested") and _can_read_decision_layer(request, "networks"):
-            result["eligible_segments"] = [
-                {"id": str(segment.id), "name": segment.name, "kind": segment.kind,
-                 "description": segment.description or ""}
-                for segment in eligible_segments(row.system_id, db)
-            ]
+            segments = []
+            topology_access = _can_plan_segment_lifecycle(request)
+            result["can_plan_segment_lifecycle"] = topology_access
+            for segment in eligible_segments(row.system_id, db):
+                rename, remove = segment_lifecycle_options(row.system_id, segment.id, db) if topology_access else (False, False)
+                segments.append({"id": str(segment.id), "name": segment.name, "kind": segment.kind,
+                                 "description": segment.description or "", "can_rename": rename, "can_remove": remove})
+            result["eligible_segments"] = segments
         if can_edit and row.status in ("draft", "changes_requested") and can_read_business:
             result["eligible_business_links"] = [
                 {"id": str(link.id), "name": process_name, "role": link.role}
@@ -4789,6 +4799,10 @@ def edit_technical_decision(decision_id: UUID, payload: TechnicalDecisionDraftIn
         if (any(not _can_read_staged_change(request, c.kind) for c in payload.existing_changes)
                 or any(not _can_read_staged_change(request, c["kind"]) for c in staged_before)):
             raise HTTPException(403, "Registry access to all staged changes is required to replace the plan")
+        if (not _can_plan_segment_lifecycle(request) and
+                (any(segment_lifecycle_change(c) for c in payload.existing_changes) or
+                 any(segment_lifecycle_change(c) for c in staged_before))):
+            raise HTTPException(403, "All dependency layers must be accessible to replace a segment lifecycle plan")
         planned = compare_registered_change(
             row, payload.existing_changes, db, payload.proposed_vms, payload.proposed_flows
         )

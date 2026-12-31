@@ -423,12 +423,14 @@ def network_scope(client):
     return decision, nic, segments
 
 
-def test_segment_change_is_description_only_for_typed_local_interfaces(monkeypatch):
+def test_shared_segment_change_is_description_only_for_typed_local_interfaces(monkeypatch):
     monkeypatch.setitem(app.state._state, "arch_hub_password_auth",
                         PasswordAuthConfig(make_password_hash("local-qa-fixture-only"), b"x" * 48))
     with TestClient(app, headers=ADMIN) as client:
         decision, nic, segments = network_scope(client)
         network = segments["vlan"]
+        remote = next(n for n in client.get("/api/network-interfaces").json() if n["vlan_id"] == segments["remote"]["id"])
+        created(client, "/api/network-interfaces", {"item_id": remote["item_id"], "name": "shared network", "vlan_id": network["id"]})
         segment = {"kind": "segment", "id": network["id"], "action": "update",
                    "fields": {"description": "Description proposed for review"},
                    "before": {"description": "Fabricated input"}, "after": {"kind": "zone"}}

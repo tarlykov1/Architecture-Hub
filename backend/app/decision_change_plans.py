@@ -45,7 +45,7 @@ NEW_SEGMENT_FIELDS = frozenset({"name", "kind", "description"})
 NEW_NIC_FIELDS = frozenset({"name", "item_id", "ip_address", "zone_id", "vlan_id", "vrf_id"})
 NIC_FIELDS = NEW_NIC_FIELDS - {"item_id"}
 NEW_ARCHITECTURE_KINDS = frozenset({"new_system", "new_segment", "new_nic"})
-SEGMENT_FIELDS = frozenset({"description"})
+SEGMENT_FIELDS = frozenset({"name", "description"})
 VM_FIELDS = frozenset({"name", "kind", "description", "environment"})
 FLOW_FIELDS = frozenset({
     "name", "source_id", "target_id", "data_description",
@@ -111,8 +111,6 @@ class ExistingChangeInput(BaseModel):
                 self.fields["description"] = ""
         if self.kind == "business_link" and self.action == "remove":
             raise ValueError("Business link removal is not supported in a decision draft")
-        if self.kind == "segment" and self.action == "remove":
-            raise ValueError("Network segment removal is not supported in a decision draft")
         if self.kind == "system" and self.action == "remove":
             raise ValueError("Information system removal is not supported in a decision draft")
         if self.action == "remove" and self.fields:
@@ -133,7 +131,7 @@ class ExistingChangeInput(BaseModel):
             if key == "name":
                 if not value.strip():
                     raise ValueError("Architecture object name must not be empty")
-                if self.kind in NEW_ARCHITECTURE_KINDS or self.kind == "nic":
+                if self.kind in NEW_ARCHITECTURE_KINDS or self.kind in {"nic", "segment"}:
                     if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
                         raise ValueError("Proposed name must be single-line text")
                     self.fields[key] = value.strip()
@@ -162,6 +160,76 @@ def eligible_segments(system_id: UUID, db: Session):
     ).join(InfrastructureItem, InfrastructureItem.id == NetworkInterface.item_id).where(
         InfrastructureItem.system_id == system_id
     ).distinct().order_by(NetworkSegment.kind, NetworkSegment.name)).all()
+
+
+def segment_lifecycle_change(change: ExistingChangeInput | dict) -> bool:
+    if isinstance(change, dict):
+        return change["kind"] == "segment" and (change["action"] == "remove" or "name" in change["fields"])
+    return change.kind == "segment" and (change.action == "remove" or "name" in change.fields)
+
+
+def segment_references(segment_id: UUID, db: Session):
+    from .main import FlowNetworkHop, NetworkInterface
+    interfaces = db.scalars(select(NetworkInterface).where(
+        (NetworkInterface.zone_id == segment_id) | (NetworkInterface.vlan_id == segment_id) |
+        (NetworkInterface.vrf_id == segment_id)
+    )).all()
+    hops = db.scalars(select(FlowNetworkHop).where(FlowNetworkHop.segment_id == segment_id)).all()
+    return interfaces, hops
+
+
+def segment_lifecycle_options(system_id: UUID, segment_id: UUID, db: Session) -> tuple[bool, bool]:
+    """Only a locally referenced, exclusive segment. Never reveal other consumers."""
+    from .main import DataFlow, InfrastructureItem
+    interfaces, hops = segment_references(segment_id, db)
+    local = set(db.scalars(select(InfrastructureItem.id).where(InfrastructureItem.system_id == system_id)))
+    if not interfaces or any(nic.item_id not in local for nic in interfaces):
+        return False, False
+    for hop in hops:
+        flow = db.get(DataFlow, hop.flow_id)
+        # Cross-system or unknown path ownership is not proven exclusive.
+        if flow is None or flow.source_id not in local or flow.target_id not in local:
+            return False, False
+    # Route edits are not yet a staged object; do not pretend a flow's
+    # deletion/rewire removes its declared path during planning.
+    return True, not hops
+
+
+def validate_segment_lifecycle(row: Any, changes: list[dict], db: Session) -> None:
+    """Check explicit dependencies against the entire desired plan, not geometry."""
+    from .main import NetworkSegment
+    lifecycle = [change for change in changes if segment_lifecycle_change(change)]
+    if not lifecycle:
+        return
+    nic_plan = {change["id"]: change for change in changes if change["kind"] == "nic"}
+    network_fields = ("zone_id", "vrf_id", "vlan_id")
+    current = db.scalars(select(NetworkSegment)).all()
+    new_names = [change["after"]["name"].strip().casefold() for change in changes if change["kind"] == "new_segment"]
+    renamed = set()
+    for change in lifecycle:
+        ident = change["id"]
+        can_rename, can_remove = segment_lifecycle_options(row.system_id, UUID(ident), db)
+        if not can_rename:
+            raise HTTPException(422, "Segment lifecycle requires exclusive scope of the selected IS")
+        if change["action"] == "update":
+            name = change["after"]["name"].strip().casefold()
+            if any(str(segment.id) != ident and segment.name.strip().casefold() == name for segment in current):
+                raise HTTPException(409, "The intended segment name already exists")
+            if name in renamed or name in new_names:
+                raise HTTPException(422, "Duplicate intended segment name in the decision")
+            renamed.add(name)
+            continue
+        if not can_remove:
+            raise HTTPException(422, "Declared flow paths still reference this segment; staged path changes are not supported")
+        interfaces, _ = segment_references(UUID(ident), db)
+        for nic in interfaces:
+            plan = nic_plan.get(str(nic.id))
+            if plan is None or (plan["action"] != "remove" and
+                    any(plan["after"].get(key) == ident for key in network_fields)):
+                raise HTTPException(422, "Stage removal or reassignment of every interface referencing this segment first")
+        if any(change["kind"] in {"nic", "new_nic"} and change.get("after") and
+               any(change["after"].get(key) == ident for key in network_fields) for change in changes):
+            raise HTTPException(422, "A planned interface still references the segment staged for removal")
 
 
 def eligible_nics(system_id: UUID, db: Session):
@@ -525,6 +593,7 @@ def compare_registered_change(
             "impacts": linked_business_impacts(change.kind, change.id, db),
         })
     validate_planned_nics(row, output, proposed_vm_rows, db)
+    validate_segment_lifecycle(row, output, db)
     return output
 
 
@@ -533,6 +602,7 @@ def staged_architecture_stale(row: Any, db: Session) -> bool:
     changes = read_staged(row, db)
     try:
         validate_planned_nics(row, changes, row.proposed_vms or [], db)
+        validate_segment_lifecycle(row, changes, db)
     except HTTPException:
         return True
     segment_ids = {s.id for s in eligible_segments(row.system_id, db)} if any(
@@ -636,6 +706,8 @@ def reconcile_existing_changes(row: Any, db: Session, can_read: Callable[[str], 
     for change in staged:
         if change["kind"] == "nic" and not all(can_read(layer) for layer in ("systems", "infrastructure", "networks")):
             continue
+        if segment_lifecycle_change(change) and not all(can_read(layer) for layer in ("systems", "infrastructure", "networks", "flows")):
+            continue
         if change["kind"] == "flow" and hidden.intersection(
                 str((change.get("after") or {}).get(key, "")) for key in ("source_id", "target_id")):
             continue
@@ -654,6 +726,13 @@ def reconcile_existing_changes(row: Any, db: Session, can_read: Callable[[str], 
             continue
         current = snapshot(change["kind"], UUID(change["id"]), db)
         before, after = change["before"], dict(change["after"] or {})
+        segment_refs_remain = False
+        if segment_lifecycle_change(change):
+            if action == "update":
+                fields = sorted(before)
+            else:
+                interfaces, hops = segment_references(UUID(change["id"]), db)
+                segment_refs_remain = bool(interfaces or hops)
         unresolved = False
         wrong_nic_owner = False
         if change["kind"] == "nic":
@@ -686,7 +765,7 @@ def reconcile_existing_changes(row: Any, db: Session, can_read: Callable[[str], 
                 else:
                     after[endpoint] = resolved
         match = (
-            ("absent" if current is None and not wrong_nic_owner else "present") if action == "remove"
+            ("absent" if current is None and not wrong_nic_owner and not segment_refs_remain else "present") if action == "remove"
             else "missing" if current is None
             else "unresolved_endpoint" if unresolved
             else "matches" if all(current[k] == after[k] for k in fields)

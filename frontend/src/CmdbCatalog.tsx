@@ -123,7 +123,12 @@ export default function CmdbCatalog({request,onChange}:Props){
     }catch(err){setError('Ошибка сохранения правила: '+String(err))}
     finally{setBusy(false)}
   }
-  return <section className="cmdbCatalog" aria-label="Настройки классификатора CMDB">
+  const originalClass=classes.find(item=>item.id===selected)||emptyClass()
+  const originalRule=rules.find(rule=>rule.id===ruleDraft.id)||emptyRule()
+  const dirty=ready&&(JSON.stringify(classDraft)!==JSON.stringify(originalClass)||
+    JSON.stringify(ruleDraft)!==JSON.stringify(originalRule)||Boolean(reason.trim()||ruleReason.trim()))
+  return <section className="cmdbCatalog" aria-label="Настройки классификатора CMDB"
+    data-workspace-draft={dirty} data-workspace-save-pending={busy}>
     <p>Классы определяют состав паспортов. Правила управляют допустимыми направленными связями. Существующие связи не удаляются.</p>
     {loading&&<p role="status">Загружаем классификатор…</p>}
     {error&&<p role="alert">{error}{!loading&&!ready&&<button type="button" onClick={()=>retryLoad(v=>v+1)}>Повторить загрузку</button>}</p>}

@@ -34,9 +34,9 @@ function values(p:Passport){
  }))}
 }
 export function BusinessProcessPassport({processId,processes,systems,components,flows,
-  request,canEdit,onClose,onSaved,linkedSystemIds,onOpenSystem,onEditLinks}:{
+  request,canEdit,onClose,onSaved,linkedSystemIds,onOpenSystem,onEditLinks,onOpenCmdb}:{
  processId:string;processes:Process[];systems:System[];components:Component[];flows:Flow[]
- linkedSystemIds:string[];onOpenSystem?:(id:string)=>void;onEditLinks?:()=>void
+ linkedSystemIds:string[];onOpenSystem?:(id:string)=>void;onEditLinks?:()=>void;onOpenCmdb?:()=>void
  request:Api;canEdit:boolean;onClose:()=>void;onSaved?:(passport:Passport)=>void
 }){
  const [record,setRecord]=useState<Passport|null>(null)
@@ -218,6 +218,7 @@ export function BusinessProcessPassport({processId,processes,systems,components,
      </div>
      <aside className="businessPassportSide" aria-label="Свойства бизнес-процесса">
       <h3>Свойства процесса</h3>
+      {onOpenCmdb&&<button type="button" disabled={busy} onClick={onOpenCmdb}>Управление КЕ</button>}
       <label>Владелец<input aria-label="Владелец бизнес-процесса" maxLength={200} value={data.owner} disabled={!canEdit||busy} onChange={e=>modify({owner:e.target.value})}/></label>
       <label>Участники<input aria-label="Участники бизнес-процесса" maxLength={1000} value={data.participants} disabled={!canEdit||busy} onChange={e=>modify({participants:e.target.value})}/></label>
       <label>Ожидаемый результат<textarea aria-label="Результат бизнес-процесса" maxLength={2000} value={data.result} disabled={!canEdit||busy} onChange={e=>modify({result:e.target.value})}/></label>

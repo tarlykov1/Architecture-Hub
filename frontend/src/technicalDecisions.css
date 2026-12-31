@@ -106,3 +106,15 @@
 .decisionDiscussion li :is(p,small),.decisionVoteHistory li :is(p,small){font-size:12px}
 .decisionSide :is(.decisionReviewerActions,.decisionDiscussion) textarea{resize:vertical;min-height:68px;max-height:160px}
 .decisionVoteHistory summary{font-size:12px;cursor:pointer}
+.decisionSide nav { flex-wrap:wrap; gap:4px }
+.decisionSide nav button { padding:6px 8px }
+.decisionAdr,.adrValues,.adrHistory,.adrRefs{display:grid;gap:8px;min-width:0}
+.adrValues{margin:0}
+.adrValues dt{font-weight:600}
+.adrValues dd{margin:3px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;color:#626575}
+.adrHistory{border:1px solid #e4e4ec;border-radius:6px;padding:8px}
+.adrHistory summary{cursor:pointer;overflow-wrap:anywhere}
+.adrRefs{list-style:none;padding:0;margin:6px 0}
+.adrRefs li{display:grid;gap:3px;padding:6px 0;border-bottom:1px solid #ededf3}
+.adrRefs code{overflow-wrap:anywhere;white-space:normal;font-size:11px}
+.decisionAdr textarea{max-width:100%;width:100%;box-sizing:border-box}

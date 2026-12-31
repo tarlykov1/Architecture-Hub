@@ -1152,3 +1152,5 @@ button:disabled{cursor:not-allowed;opacity:.55}
 .unsavedFlowDecision h2{margin:0;font-size:18px}
 .unsavedFlowDecision p{margin:9px 0 16px;color:#46566a}
 .unsavedFlowActions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.cmdbCatalogEditor {border:0;border-top:1px solid #e2e8f0;margin:0;min-inline-size:0}
+.cmdbCatalogEditor:disabled {opacity:.68}

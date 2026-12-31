@@ -15,6 +15,7 @@ import type {AuthProfile} from './UserManagement'
 import {buildTechnicalDecisionMarkdown} from './technicalDecisionDocument'
 import {DecisionExistingChanges,type DecisionSegment,type DecisionBusinessLink,type DecisionBusinessProcess,type ExistingChange,type ExistingInput,existingSummary} from './DecisionExistingChanges'
 import {DecisionReconciliation} from './DecisionReconciliation'
+import {DecisionAdr} from './DecisionAdr'
 import './technicalDecisions.css'
 
 type Api = <T>(url: string, init?: RequestInit) => Promise<T>
@@ -118,7 +119,7 @@ export default function TechnicalDecisions({request, profile, systems, items, fl
 function DecisionInspector({id,initialReview,request,profile,items,flows,system,schema,openSchema,close,update}:{id:string;initialReview:boolean;request:Api;profile:AuthProfile|null;items:Item[];flows:Link[];system?:System;schema:boolean;openSchema:()=>void;close:()=>void;update:(row:Decision)=>void}) {
  const measurements=useDiagramMeasurements()
   const [row,setRow]=useState<Details|null>(null)
-  const [tab,setTab]=useState<'items'|'changes'|'review'>(initialReview?'review':'items')
+  const [tab,setTab]=useState<'items'|'changes'|'review'|'adr'>(initialReview?'review':'items')
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const [attempt,retry]=useState(0)
@@ -131,6 +132,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
   const [menu,setMenu]=useState<null|{kind:'vm'|'flow';id:string;x:number;y:number}>(null)
   const [changeFocus,setChangeFocus]=useState<null|{kind:'vm'|'flow';id:string}>(null)
   const [existingFormDirty,setExistingFormDirty]=useState(false)
+  const [adrDirty,setAdrDirty]=useState(false)
   const [undoStack,setUndoStack]=useState<ProposalSnapshot[]>([])
   const [redoStack,setRedoStack]=useState<ProposalSnapshot[]>([])
   const [draft,setDraft]=useState<Link>(emptyFlow)
@@ -239,7 +241,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
   const newVMFormDirty=tool==='vm'&&Boolean(name.trim()||newVM.parent_id!==initialNewVM.parent_id
     ||newVM.kind!==initialNewVM.kind||newVM.description.trim()!==initialNewVM.description.trim()
     ||newVM.environment.trim()!==initialNewVM.environment.trim())
-  const hasUnsavedForm=vmFormDirty||flowFormDirty||newVMFormDirty||existingFormDirty
+  const hasUnsavedForm=vmFormDirty||flowFormDirty||newVMFormDirty||existingFormDirty||adrDirty
   function canDiscardForm(){
     return !busy&&(!hasUnsavedForm||window.confirm('Отбросить несохранённые изменения?'))
   }
@@ -455,10 +457,10 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
     <aside className="decisionSide" data-workspace-draft={hasUnsavedForm} aria-label="Карточка технического решения">
       <DrawerHeader context="Техническое решение" title={row.title} busy={busy} onClose={exitEditor} closeLabel="Закрыть решение"/>
       <small>Версия {row.revision} · Автор: {row.author_name||row.author}</small>
-      <nav aria-label="Сведения о решении">{(['items','changes','review'] as const).map(t=><button key={t} aria-pressed={tab===t} onClick={()=>{
+      <nav aria-label="Сведения о решении">{(['items','changes','review','adr'] as const).map(t=><button key={t} aria-pressed={tab===t} onClick={()=>{
           if(!canDiscardForm())return
           setTab(t);clearSelection()
-        }}>{t==='items'?'Состав':t==='changes'?'Изменения':'Согласование'}</button>)}</nav>
+        }}>{t==='items'?'Состав':t==='changes'?'Изменения':t==='review'?'Согласование':'ADR'}</button>)}</nav>
       {row.base_changed&&<p role="status">Исходная архитектура изменилась после отправки на согласование. Для подписи требуется пересогласование обновлённой версии.</p>}
       {tab==='items'?<>
         {row.description&&<p>{row.description}</p>}
@@ -574,7 +576,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
         {row.status==='published'&&<DecisionReconciliation key={row.id+':'+row.revision} id={row.id} revision={row.revision} request={request} systemId={row.system_id} items={items} flows={flows}/>}
         {row.status!=='published'&&row.base_changed&&<p role="alert">Исходная архитектура изменилась. Перед публикацией потребуется пересогласование новой версии.</p>}
         <small>План изменений и документ согласуются без внесения изменений в действующий реестр. Внедрение подтверждается отдельным процессом.</small>
-      </section>:<>
+      </section>:tab==='adr'?(profile?.auth_kind==='open_access'?<p role="status">Для просмотра ADR войдите в систему.</p>:<DecisionAdr<Details> key={row.id+':'+row.revision} id={row.id} revision={row.revision} editable={editable&&profile?.auth_kind==='named_user'} request={request} onDirtyChange={setAdrDirty} onBusyChange={setBusy} onSaved={next=>{setRow(next);setRoute(next.required_services);update(next)}}/>):<>
         <section className="decisionApprovalRoute" aria-label="Маршрут согласования">
           <h4>Маршрут согласования</h4>
           <p>Каждая выбранная служба согласует решение отдельно. Отправка не создаёт реальные ВМ и потоки.</p>

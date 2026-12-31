@@ -1,0 +1,62 @@
+import {test,expect} from '@playwright/test'
+import {readFile} from 'node:fs/promises'
+const api='http://127.0.0.1:8001'
+for(const width of [1440,390]){
+  test('CMDB quality supports filter, actual data and CSV at '+width,async({page})=>{
+    await page.setViewportSize({width,height:900})
+    await page.addInitScript(()=>sessionStorage.setItem('architecture-hub:access-token:session','browser-ci-development-token'))
+    const prefix='Quality '+width+' '+Date.now()
+    const systemResponse=await page.request.post(api+'/api/objects',{data:{name:prefix,kind:'system'}})
+    expect(systemResponse.status()).toBe(201)
+    const system=await systemResponse.json()
+    const vmResponse=await page.request.post(api+'/api/infra',{data:{name:prefix+' VM',kind:'vm',system_id:system.id}})
+    expect(vmResponse.status()).toBe(201)
+    const vm=await vmResponse.json()
+    const recordResponse=await page.request.put(api+'/api/cmdb/records/system:'+system.id,{data:{
+      expected_revision:0,lifecycle:'active',owner:'Team',technical_owner:'Platform',criticality:'high',
+      source_system:'manual-review',source_record_id:'quality-'+system.id,notes:'Fixture',reason:'Synthetic QA'
+    }})
+    expect(recordResponse.ok(),await recordResponse.text()).toBe(true)
+    const verify=await page.request.post(api+'/api/cmdb/records/system:'+system.id+'/verify',{data:{expected_revision:1,evidence:'Synthetic QA verification'}})
+    expect(verify.ok(),await verify.text()).toBe(true)
+    await page.goto('/')
+    await page.getByRole('navigation',{name:'Разделы архитектуры'}).getByRole('button',{name:'Системы',exact:true}).click()
+    const qualityToggle=page.getByRole('button',{name:'Качество данных CMDB',exact:true})
+    await expect(qualityToggle).toBeVisible()
+    if(width===390){
+      const search=page.getByRole('textbox',{name:'Фильтр по названию'})
+      const first=page.locator('.systemsTable tbody tr').first()
+      await expect(first).toBeVisible()
+      const [buttonBox,searchBox,firstBox]=await Promise.all([qualityToggle.boundingBox(),search.boundingBox(),first.boundingBox()])
+      expect(Math.abs(buttonBox!.y-searchBox!.y)).toBeLessThan(3)
+      expect(firstBox!.y).toBeLessThan(340)
+    }
+    await qualityToggle.click()
+    const panel=page.getByRole('region',{name:'Качество данных CMDB'})
+    await panel.getByRole('searchbox',{name:'Поиск КЕ'}).fill(prefix)
+    const results=panel.getByRole('region',{name:'Результаты качества КЕ'})
+    await expect(results.locator('tbody tr')).toHaveCount(2)
+    const row=results.getByRole('row').filter({hasText:'component:'+vm.id})
+    await expect(row).toContainText('Технический ответственный')
+    await expect(row).toContainText('Не подтверждена')
+    await expect(results.getByRole('row').filter({hasText:'system:'+system.id})).toContainText('100%')
+    await panel.getByRole('combobox',{name:'Состояние качества'}).selectOption('unverified')
+    await expect(results.locator('tbody tr')).toHaveCount(1)
+    await panel.getByRole('combobox',{name:'Класс КЕ'}).selectOption('vm')
+    await expect(row).toBeVisible()
+    const downloaded=page.waitForEvent('download')
+    await panel.getByRole('button',{name:'Экспорт CSV (1)'}).click()
+    const path=await (await downloaded).path()
+    const csv=await readFile(path,'utf8')
+    expect(csv).toContain('component:'+vm.id)
+    expect(csv).not.toContain('system:'+system.id)
+    await panel.getByRole('combobox',{name:'Срок актуальности'}).selectOption('30')
+    await expect(panel).toContainText('не старше 30 дней')
+    await expect(row).toBeVisible()
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+2)
+    await row.getByRole('button',{name:prefix+' VM'}).click()
+    const card=page.getByRole('dialog',{name:'Карточка компонента '+prefix+' VM'})
+    await expect(card).toBeVisible()
+    await expect(card.getByRole('region',{name:'Управление конфигурационной единицей'})).toContainText('версия 0')
+  })
+}

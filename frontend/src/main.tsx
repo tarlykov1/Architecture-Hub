@@ -33,6 +33,7 @@ import UserManagement,{ChangePasswordDialog,roleLabel,type AuthProfile} from './
 import {canAccess,canOpenSection,sectionWriteLayer,type PermissionLayer} from './permissions'
 import CmdbImpact from './CmdbImpact'
 import CmdbRecord from './CmdbRecord'
+import CmdbQuality from './CmdbQuality'
 import {DiagramComponentLabel,DiagramNodeLabel,diagramCardStyle} from './DiagramVisual'
 import {SystemLogo,logoFromAttributes,prepareSystemLogo} from './SystemLogo'
 import {SystemSecurityEditor,SystemSecurityMarker,SystemSecuritySummary,readSystemSecurity,pdnLevelLabel,gisClassLabel,type SystemSecurityProfile} from './SystemSecurity'
@@ -177,6 +178,7 @@ function readBusinessView() {
 }
 function App() {
   useWorkspaceKeyboard()
+  const [qualityOpen,setQualityOpen]=useState(false)
   const [componentGroupMode,setComponentGroupMode]=useState<'auto'|'environment'|'zone'|'components'>('auto')
   const [expandedComponentGroup,setExpandedComponentGroup]=useState('')
   const [componentView,setComponentView]=useState<'diagram'|'registry'|'cards'|'composition'|'resources'>(readComponentView)
@@ -1203,6 +1205,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     {layer==='systems'&&<button type="button" className="mobileSystemsFilterToggle" aria-expanded={systemFiltersOpen} aria-controls="systems-security-filters" onClick={()=>setSystemFiltersOpen(open=>!open)}>
       Фильтры{activeSystemFilters>0?' · '+activeSystemFilters:''}
     </button>}
+    {layer==='systems'&&!equipmentOpen&&!systemsShowTechnologyInventory&&tokenReady&&canOpenSection(authProfile,tokenReady,'systems')&&<button type="button" className="systemQualityToggle" aria-label={qualityOpen?'Скрыть качество CMDB':'Качество данных CMDB'} aria-expanded={qualityOpen} onClick={()=>setQualityOpen(v=>!v)}>{qualityOpen?'Скрыть качество':'Качество CMDB'}</button>}
     {(layer==='systems'||layer==='infrastructure')&&<select aria-label="Фильтр типа объекта" value={workspaceKind} onChange={e=>setWorkspaceKind(e.target.value)}><option value="all">Все типы</option>{Array.from(new Set((layer==='systems'?objects:infra).map(x=>x.kind))).sort().map(k=><option key={k} value={k}>{cmdbKinds.find(kind=>kind.id===k)?.label||({system:'Информационная система',vm:'Виртуальная машина',database:'База данных',application:'Приложение',service:'Сервис',server:'Сервер',queue:'Очередь'} as Record<string,string>)[k]||k}</option>)}</select>}
     {layer==='flows'&&<select aria-label="Фильтр достоверности" value={workspaceVerified} onChange={e=>setWorkspaceVerified(e.target.value)}><option value="all">Все статусы</option><option value="draft">Черновик</option><option value="assumed">Предположение</option><option value="verified">Подтверждено</option></select>}
     <button type="button" onClick={()=>{setWorkspaceQuery('');setWorkspaceKind('all');setWorkspaceVerified('all');if(layer==='systems'){setSystemPdFilter('all');setSystemProtectionFilter('all')}}} disabled={!workspaceQuery&&workspaceKind==='all'&&workspaceVerified==='all'&&(layer!=='systems'||(systemPdFilter==='all'&&systemProtectionFilter==='all'))}>Сбросить</button>
@@ -1411,7 +1414,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   const navSection=layer==='infrastructure'?'systems':layer==='flows'?'home':layer
   const relationType=layer==='flows'?'flows':homeEntry
   function resetWorkspacePanels(){
-    setInspectorOpen(false);setInspectorExpanded(false);setPanelTab('overview')
+    setQualityOpen(false);setInspectorOpen(false);setInspectorExpanded(false);setPanelTab('overview')
     setSelected('');setSelectedFlow('');setLinkedFlowCard('');setNetworkDetailId('');setProcessDetailId('')
     setBusinessPassportId('');setBusinessEditorOpen(false);setSystemDataId('')
     setFlowDataOpen(false);setNetworkPathOpen(false);setComponentInspectId('')
@@ -1740,6 +1743,9 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
 
           <label className="mobileFullSystemTable"><input type="checkbox" checked={fullSystemTable} onChange={event=>setFullSystemTable(event.target.checked)}/> Все столбцы реестра</label>
         </div></div>}
+        {qualityOpen&&!equipmentOpen&&!systemsShowTechnologyInventory&&tokenReady&&canSee('systems')&&<CmdbQuality request={request}
+          canOpen={key=>{const [kind,id]=key.split(':');return kind==='system'?objects.some(o=>o.id===id):kind==='component'&&canSee('infrastructure')?infra.some(o=>o.id===id):kind==='process'&&canSee('business')&&processes.some(o=>o.id===id)}}
+          onOpen={key=>{const [kind,id]=key.split(':');if(!leaveWorkspace())return;if(kind==='system'){setSelected(id);setInspectorOpen(true);setPanelTab('overview')}else if(kind==='component'){setComponentInspectId(id);setComponentInspectTab('governance')}else if(kind==='process'){setBusinessPassportId(id)}}}/>}
         {equipmentOpen&&canSee('networks') ? <NetworkPathCatalog inventory initialAssetId={inventoryAssetId} systems={objects} canEditAssets={canWrite('networks')} request={request} flows={flows} components={infra} interfaces={nics} segments={segments} initialFlowId={selectedFlow} onClose={()=>setEquipmentOpen(false)}/> : systemsShowTechnologyInventory ? <TechnologyInventory request={request} onOpenSystem={id=>{setSystemsShowTechnologyInventory(false);setSelected(id);setInspectorOpen(true);setPanelTab('technologies')}}/> : <div className="systemsTableWrap">
                 <table className="workspaceTable systemsTable"><thead><tr><th>Система</th><th>Тип</th><th>Статус</th><th>ПДн</th><th>УЗ ПДн</th><th>Класс ГИС</th><th>Внутренний класс ИБ</th><th>Компоненты</th><th>Действия</th></tr></thead><tbody>
           {registrySystems.map(o=><tr key={o.id} className={inspectorOpen && selected === o.id ? 'inspectedRow' : undefined}><td><button type="button" className="systemNameLink entityName" onClick={()=>{setSelected(o.id);setInspectorOpen(true);setPanelTab('overview')}}><span className="systemNameWithLogo"><SystemLogo size="small" logo={logoFromAttributes(o.attributes)}/>{o.name}</span></button>{o.description&&<small className="systemDescription">{o.description}</small>}</td><td>{o.kind==='system'?'ИС':o.kind||'ИС'}</td><td><span className="tag">{({active:'Действует',draft:'Черновик',planned:'Планируется',retired:'Выведена'} as Record<string,string>)[o.status]||o.status||'Не указан'}</span></td><td><SystemSecurityMarker profile={readSystemSecurity(o.attributes)}/></td><td>{readSystemSecurity(o.attributes).personal_data==='yes'?pdnLevelLabel(readSystemSecurity(o.attributes).pdn_level):'—'}</td><td>{gisClassLabel(readSystemSecurity(o.attributes).gis_class)}</td><td>{readSystemSecurity(o.attributes).internal_class||'—'}</td><td>{infra.filter(i=>i.system_id===o.id).length}</td><td><div className="systemRowActions"><button type="button" onClick={()=>{setSelected(o.id);setInspectorOpen(true);setPanelTab('overview')}}>Паспорт</button><button type="button" onClick={()=>{if(!leaveWorkspace())return;setViewSystem(o.id);setComponentView('diagram');setLayer('infrastructure');setInspectorOpen(false)}}>Компоненты</button>{canSee('infrastructure')&&<button onClick={()=>openResourceMap(o.id)}>Ресурсная карта</button>}{canSee('home')&&<button type="button" onClick={()=>openSystemDependencies(o.id)}>Схема зависимостей</button>}</div></td></tr>)}

@@ -78,6 +78,10 @@ def test_cmdb_metadata_review_and_quality_does_not_mutate_inventory():
         assert record["verified"] is True
         assert record["completeness_percent"] == 100
         assert record["missing"] == []
+        assert record["missing_labels"] == []
+        assert record["class_label"] == "Информационная система"
+        assert record["verified_at"]
+        assert record["source_system"] == "manual-review"
 
         history = client.get("/api/cmdb/records/" + key + "/history", headers=VIEWER).json()
         assert [row["action"] for row in history[:2]] == ["verification", "update"]
@@ -152,6 +156,32 @@ def test_cmdb_quality_reports_unknown_instead_of_claiming_missing_links_are_heal
         row = next(x for x in quality.json()["items"] if x["ci_id"] == key)
         assert "technical_owner" in row["missing"]
         assert row["verified"] is False
+        assert row["verified_at"] is None
+        assert row["class_label"] == "Виртуальная машина"
+        assert "Технический ответственный" in row["missing_labels"]
         assert quality.json()["stale_days"] == 30
         assert client.get("/api/cmdb/quality?stale_days=0", headers=VIEWER).status_code == 422
         assert client.get("/api/cmdb/quality").status_code == 401
+
+
+def test_cmdb_quality_stale_threshold_preserves_exact_age():
+    from datetime import datetime, timedelta, timezone
+    from app.main import CmdbRecord, SessionLocal
+
+    with TestClient(app) as client:
+        item = create(client, "/api/objects", {"name": "Stale threshold " + str(uuid4())})
+        key = "system:" + item["id"]
+        assert client.put("/api/cmdb/records/" + key, headers=ADMIN, json=metadata()).status_code == 200
+        assert client.post("/api/cmdb/records/" + key + "/verify", headers=ADMIN,
+                           json={"expected_revision": 1, "evidence": "Synthetic age fixture"}).status_code == 200
+        with SessionLocal() as db:
+            row = db.get(CmdbRecord, key)
+            row.verified_at = datetime.now(timezone.utc) - timedelta(days=30, hours=2)
+            db.commit()
+        for days, expected in [(30, True), (31, False)]:
+            data = client.get("/api/cmdb/quality", params={"stale_days": days}, headers=VIEWER).json()
+            row = next(item for item in data["items"] if item["ci_id"] == key)
+            assert row["verified"] is True
+            assert row["stale"] == expected
+            assert row["verified_at"]
+            assert data["stale"] == sum(item["stale"] for item in data["items"])

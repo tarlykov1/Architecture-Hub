@@ -1439,11 +1439,21 @@ def cmdb_quality(stale_days: int = Query(default=90, ge=1, le=3650),
         except (ValueError, TypeError):
             verified_time = None
         verified = node["verification_status"] == "verified" and verified_time is not None
-        stale = bool(verified and (now - verified_time).days > stale_days)
+        stale = bool(verified and now - verified_time > timedelta(days=stale_days))
+        field_labels = {
+            "lifecycle": "Жизненный цикл", "owner": "Владелец",
+            "technical_owner": "Технический ответственный", "criticality": "Критичность",
+            "source_system": "Источник данных", "source_record_id": "ID в источнике",
+            "notes": "Примечания",
+            **{field["key"]: field["label"] for field in (definition or {}).get("fields", [])},
+        }
         items.append({
             "ci_id": node["id"], "name": node["name"],
             "ci_class": node["ci_class"],
+            "class_label": definition["label"] if definition else node["ci_class"],
             "missing": missing,
+            "missing_labels": [field_labels.get(key, key) for key in missing],
+            "verified_at": verified_time.isoformat() if verified_time else None,
             "completeness_percent": round(100 * (len(needed) - len(missing)) / len(needed)) if needed else 100,
             "verified": verified, "stale": stale,
             "verification_status": node["verification_status"],

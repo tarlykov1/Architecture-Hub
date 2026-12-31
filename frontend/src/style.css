@@ -1154,3 +1154,12 @@ button:disabled{cursor:not-allowed;opacity:.55}
 .unsavedFlowActions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .cmdbCatalogEditor {border:0;border-top:1px solid #e2e8f0;margin:0;min-inline-size:0}
 .cmdbCatalogEditor:disabled {opacity:.68}
+.impactContextPanel{min-width:0;border:1px solid #dfe5ec;border-radius:8px;padding:10px;overflow-wrap:anywhere}
+.impactContextPanel summary{cursor:pointer;color:#1d4ed8;font-size:13px;font-weight:600}
+.impactContextBody{display:grid;gap:8px;padding-top:12px;min-width:0}
+.impactContextBody h4{margin:8px 0 0;font-size:13px}
+.impactContextBody p{margin:0;color:#64748b;font-size:12px}
+.impactContextBody ul{list-style:none;padding:0;display:grid;gap:6px;margin:0;min-width:0}
+.impactContextBody li{display:grid;gap:4px;padding:6px;border-left:2px solid #e2e8f0;min-width:0}
+.impactContextBody li ul{padding-left:6px}
+.impactContextBody small,.impactContextRef{font-size:11px;color:#64748b;overflow-wrap:anywhere;white-space:normal}

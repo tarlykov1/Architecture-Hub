@@ -11,10 +11,11 @@ type Row={
   actual_id?:string|null
   fields:Array<{key:string;before:string|null;planned:string;actual:string|null}>
 }
-type Mapping={kind:'vm'|'flow'|'new_system'|'new_segment';proposal_id:string;actual_id:string}
+type Mapping={kind:'vm'|'flow'|'new_system'|'new_segment'|'new_nic';proposal_id:string;actual_id:string}
 type Item={id:string;name:string;system_id:string;kind:string}
 type Link={id:string;name:string;source_id:string;target_id:string}
 type RegistryObject={id:string;name:string;kind:string}
+type RegistryNIC={id:string;name:string;item_id:string}
 type Receipt={audit_id:string;confirmed_at:string;confirmed_by:string}
 type Implementation={can_confirm:boolean;matches_now:boolean;receipt:Receipt|null}
 type Reconciliation={revision:number;checks:Row[];new_checks?:Row[];implementation?:Implementation}
@@ -47,6 +48,7 @@ export function DecisionReconciliation({id,revision,request,systemId,items,flows
   const [registryFlows,setRegistryFlows]=useState(flows)
   const [registrySystems,setRegistrySystems]=useState<RegistryObject[]>([])
   const [registrySegments,setRegistrySegments]=useState<RegistryObject[]>([])
+  const [registryNics,setRegistryNics]=useState<RegistryNIC[]>([])
   const [candidateWarning,setCandidateWarning]=useState('')
   const base='/api/technical-decisions/'+id
   const mappedSystemIds=new Set([systemId,...mappings.filter(m=>m.kind==='new_system').map(m=>m.actual_id)])
@@ -72,20 +74,23 @@ export function DecisionReconciliation({id,revision,request,systemId,items,flows
         // A deployment may have been entered elsewhere after this workspace
         // was opened. Refresh the actual options rather than matching by name.
         const hasFlows=data.new_checks.some(row=>row.kind==='flow')
-        const hasVM=hasFlows||data.new_checks.some(row=>row.kind==='vm')
+        const hasNics=data.new_checks.some(row=>row.kind==='new_nic')
+        const hasVM=hasNics||hasFlows||data.new_checks.some(row=>row.kind==='vm')
         const hasSystems=data.new_checks.some(row=>row.kind==='new_system')
         const hasSegments=data.new_checks.some(row=>row.kind==='new_segment')
-        const [freshItems,freshFlows,freshSystems,freshSegments]=await Promise.allSettled([
+        const [freshItems,freshFlows,freshSystems,freshSegments,freshNics]=await Promise.allSettled([
           hasVM?request<Item[]>('/api/infra',{cache:'no-store'}):Promise.resolve([]),
           hasFlows?request<Link[]>('/api/flows',{cache:'no-store'}):Promise.resolve([]),
           hasSystems?request<RegistryObject[]>('/api/objects',{cache:'no-store'}):Promise.resolve([]),
           hasSegments?request<RegistryObject[]>('/api/networks',{cache:'no-store'}):Promise.resolve([]),
+          hasNics?request<RegistryNIC[]>('/api/network-interfaces',{cache:'no-store'}):Promise.resolve([]),
         ])
         if(freshItems.status==='fulfilled'&&Array.isArray(freshItems.value))setRegistryItems(freshItems.value)
         if(freshFlows.status==='fulfilled'&&Array.isArray(freshFlows.value))setRegistryFlows(freshFlows.value)
         if(freshSystems.status==='fulfilled'&&Array.isArray(freshSystems.value))setRegistrySystems(freshSystems.value.filter(item=>item.kind==='system'&&item.id!==systemId))
         if(freshSegments.status==='fulfilled'&&Array.isArray(freshSegments.value))setRegistrySegments(freshSegments.value)
-        if([freshItems,freshFlows,freshSystems,freshSegments].some(result=>result.status==='rejected'))setCandidateWarning('Не удалось обновить список объектов. Доступны ранее загруженные ID; сверка выполняется по серверным данным.')
+        if(freshNics.status==='fulfilled'&&Array.isArray(freshNics.value))setRegistryNics(freshNics.value)
+        if([freshItems,freshFlows,freshSystems,freshSegments,freshNics].some(result=>result.status==='rejected'))setCandidateWarning('Не удалось обновить список объектов. Доступны ранее загруженные ID; сверка выполняется по серверным данным.')
       }
       setReport(data)
       setMappings((data.new_checks||[]).filter(row=>!!row.actual_id).map(row=>({
@@ -145,7 +150,9 @@ export function DecisionReconciliation({id,revision,request,systemId,items,flows
         const current=mappings.find(m=>m.kind+':'+m.proposal_id===mappingKey(row))?.actual_id||''
         const taken=new Set(mappings.filter(m=>m.kind===row.kind&&m.proposal_id!==row.id).map(m=>m.actual_id))
         const owner=row.fields.find(field=>field.key==='system_id')?.planned||systemId
-        const choices=row.kind==='new_system'?registrySystems:row.kind==='new_segment'?registrySegments:row.kind==='vm'?localItems.filter(item=>item.system_id===owner):localFlows
+        const nicOwner=row.fields.find(field=>field.key==='item_id')?.planned||''
+        const mappedNicOwner=mappings.find(m=>m.kind==='vm'&&m.proposal_id===nicOwner)?.actual_id||nicOwner
+        const choices=row.kind==='new_nic'?registryNics.filter(nic=>localIds.has(nic.item_id)&&nic.item_id===mappedNicOwner):row.kind==='new_system'?registrySystems:row.kind==='new_segment'?registrySegments:row.kind==='vm'?localItems.filter(item=>item.system_id===owner):localFlows
         return <article className="decisionExistingCard" key={'new:'+mappingKey(row)}>
           <header><span>{row.kind==='vm'?'Компонент':row.kind==='flow'?'Поток':changeKindLabels[row.kind]} · новый</span><strong>{row.name}</strong></header>
           {report.implementation&&!report.implementation.receipt?<label>Объект реестра
@@ -153,7 +160,7 @@ export function DecisionReconciliation({id,revision,request,systemId,items,flows
               onChange={event=>selectMapping(row,event.target.value)}>
               <option value="">Не выбрано</option>
               {current&&!choices.some(item=>item.id===current)&&<option value={current}>{current} · нет в доступном списке</option>}
-              {choices.map(item=><option key={item.id} value={item.id} disabled={taken.has(item.id)}>{item.name} · {'kind' in item?item.kind:nameOf(item.source_id)+' → '+nameOf(item.target_id)} · {item.id}</option>)}
+              {choices.map(item=><option key={item.id} value={item.id} disabled={taken.has(item.id)}>{item.name} · {'kind' in item?item.kind:'item_id' in item?nameOf(item.item_id):nameOf(item.source_id)+' → '+nameOf(item.target_id)} · {item.id}</option>)}
             </select>
           </label>:row.actual_id?<p>Канонический ID: {row.actual_id}</p>:null}
           <p>{reviewed?outcomes[row.result]:'Требуется повторная сверка'}</p>

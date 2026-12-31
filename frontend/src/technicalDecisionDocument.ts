@@ -26,7 +26,7 @@ export type DecisionDocument={
   updated_at?: string
   proposed_vms:Array<{id:string;name:string;kind:string;system_id?:string;parent_id?:string|null;x:number;y:number;description?:string;environment?:string}>
   existing_changes?:Array<{
-    id:string;kind:'system'|'vm'|'flow'|'segment'|'business_link'|'new_business_link'|'new_system'|'new_segment';action:'update'|'remove'|'create'
+    id:string;kind:'system'|'vm'|'flow'|'segment'|'business_link'|'new_business_link'|'new_system'|'new_segment'|'new_nic';action:'update'|'remove'|'create'
     fields:Record<string,string>;before:Record<string,string>;after:Record<string,string>|null;impacts?:string[]
   }>
   proposed_flows:Array<{
@@ -84,7 +84,7 @@ export function buildTechnicalDecisionMarkdown(decision:DecisionDocument,systemN
     const state=change.action==='create'?'Запланировано создание':change.action==='remove'?'Запланировано удаление':'Изменение'
     const keys=change.action==='remove'?Object.keys(change.before):Object.keys(change.fields)
     for(const key of keys)rows.push(
-      '| '+(change.kind==='new_system'?'Проектируемая ИС · ':change.kind==='new_segment'?'Проектируемый сегмент · ':change.kind==='system'?'ИС · ':change.kind==='segment'?'Сетевой сегмент · ':(change.kind==='business_link'||change.kind==='new_business_link')?'Связь ИС с БП · ':'')+cell(change.before.name||change.after?.name||change.id)+' (`'+change.id+'`)'+' | '+
+      '| '+(change.kind==='new_system'?'Проектируемая ИС · ':change.kind==='new_segment'?'Проектируемый сегмент · ':change.kind==='new_nic'?'Проектируемый сетевой интерфейс · ':change.kind==='system'?'ИС · ':change.kind==='segment'?'Сетевой сегмент · ':(change.kind==='business_link'||change.kind==='new_business_link')?'Связь ИС с БП · ':'')+cell(change.before.name||change.after?.name||change.id)+' (`'+change.id+'`)'+' | '+
       state+' | '+cell(change.kind==='segment'&&key==='description'?'Описание':(change.kind==='business_link'||change.kind==='new_business_link')&&key==='role'?'Роль ИС в процессе':key)+' | '+cell(change.before[key]||'—')+
       ' | '+cell(change.after?.[key]||'—')+' |'
     )
@@ -124,8 +124,8 @@ export function buildTechnicalDecisionMarkdown(decision:DecisionDocument,systemN
     rows.push('| Объект | Автор | Дата | Замечание |', '| --- | --- | --- | --- |')
     for (const comment of decision.comments) {
       let target = 'Техническое решение'
-      if (comment.anchor_kind === 'vm' || comment.anchor_kind === 'flow' || comment.anchor_kind === 'system' || comment.anchor_kind === 'segment' || comment.anchor_kind === 'business_link' || comment.anchor_kind === 'new_system' || comment.anchor_kind === 'new_segment') {
-        const kind = comment.anchor_kind === 'vm' ? 'ВМ' : comment.anchor_kind === 'flow' ? 'Поток' : comment.anchor_kind === 'new_segment' ? 'Проектируемый сегмент' : comment.anchor_kind === 'new_system' ? 'Проектируемая ИС' : comment.anchor_kind === 'segment' ? 'Сегмент' : comment.anchor_kind === 'business_link' ? 'Связь ИС с БП' : 'ИС'
+      if (comment.anchor_kind === 'vm' || comment.anchor_kind === 'flow' || comment.anchor_kind === 'system' || comment.anchor_kind === 'segment' || comment.anchor_kind === 'business_link' || comment.anchor_kind === 'new_system' || comment.anchor_kind === 'new_segment' || comment.anchor_kind === 'new_nic') {
+        const kind = comment.anchor_kind === 'vm' ? 'ВМ' : comment.anchor_kind === 'flow' ? 'Поток' : comment.anchor_kind === 'new_segment' ? 'Проектируемый сегмент' : comment.anchor_kind === 'new_nic' ? 'Проектируемый сетевой интерфейс' : comment.anchor_kind === 'new_system' ? 'Проектируемая ИС' : comment.anchor_kind === 'segment' ? 'Сегмент' : comment.anchor_kind === 'business_link' ? 'Связь ИС с БП' : 'ИС'
         const name = anchors.get(comment.anchor_kind+':'+comment.anchor_id)
         target = [kind, name, comment.anchor_id].filter(Boolean).join(' · ')
       }

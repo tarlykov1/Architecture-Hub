@@ -19,7 +19,7 @@ from .main import (
 router = APIRouter()
 FIELDS = ("decision", "rationale", "alternatives", "consequences", "evidence")
 LAYERS = {"system": "systems", "vm": "infrastructure", "flow": "flows",
-          "segment": "networks", "business_link": "business", "business_process": "business"}
+          "segment": "networks", "nic": "networks", "business_link": "business", "business_process": "business"}
 
 
 class AdrInput(BaseModel):
@@ -62,7 +62,7 @@ def refs(row: TechnicalDecision, db: Session) -> list[dict]:
             targets.add(("vm", ident, "proposed" if ident in proposed else "registered"))
     for change in read_staged(row, db):
         kind = change["kind"]
-        if kind in {"new_system", "new_segment"}:
+        if kind in {"new_system", "new_segment", "new_nic"}:
             targets.add((kind.removeprefix("new_"), str(change["id"]), "proposed"))
         else:
             targets.add(("business_process" if kind == "new_business_link" else kind,
@@ -80,7 +80,8 @@ def visible_refs(values, request: Request):
     return [{key: value for key, value in ref.items() if key != "requires_system_access"}
             for ref in values if isinstance(ref, dict) and ref.get("kind") in LAYERS
             and _can_read_decision_layer(request, LAYERS[ref["kind"]])
-            and (not ref.get("requires_system_access") or _can_read_decision_layer(request, "systems"))]
+            and (not ref.get("requires_system_access") or _can_read_decision_layer(request, "systems"))
+            and (ref["kind"] != "nic" or all(_can_read_decision_layer(request, layer) for layer in ("systems", "infrastructure")))]
 
 
 def record(event: BoardAudit, row: TechnicalDecision, db: Session, request: Request):

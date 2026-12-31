@@ -4190,7 +4190,7 @@ from .decision_change_plans import (
     ExistingChangeInput, NEW_ARCHITECTURE_KINDS, compare_registered_change, eligible_business_links, eligible_business_processes,
     eligible_segments, read_staged, reconcile_existing_changes, ProposalMapping,
     normalize_proposal_mappings, reconcile_new_proposals,
-    staged_architecture_stale, verify_staged_architecture, write_staged,
+    staged_architecture_stale, verify_staged_architecture, write_staged, validate_planned_nics,
 )
 
 
@@ -4253,7 +4253,7 @@ class DecisionImplementationInput(TechnicalDecisionTransition):
 
 class TechnicalDecisionCommentInput(BaseModel):
     body: str = Field(min_length=1, max_length=2000)
-    anchor_kind: Literal["decision", "vm", "flow", "system", "segment", "business_link", "new_system", "new_segment"] = "decision"
+    anchor_kind: Literal["decision", "vm", "flow", "system", "segment", "business_link", "new_system", "new_segment", "new_nic"] = "decision"
     anchor_id: str = Field(default="", max_length=100)
 
 
@@ -4477,11 +4477,13 @@ def _can_read_decision_layer(request: Request, layer: str) -> bool:
 _DECISION_CHANGE_LAYERS = {
     "system": "systems", "vm": "infrastructure", "flow": "flows",
     "segment": "networks", "business_link": "business", "new_business_link": "business",
-    "new_system": "systems", "new_segment": "networks",
+    "new_system": "systems", "new_segment": "networks", "new_nic": "networks",
 }
 
 
 def _can_read_staged_change(request: Request, kind: str) -> bool:
+    if kind == "new_nic":
+        return all(_can_read_decision_layer(request, layer) for layer in ("systems", "networks", "infrastructure"))
     layer = _DECISION_CHANGE_LAYERS.get(kind)
     return bool(layer and _can_read_decision_layer(request, layer))
 
@@ -4572,6 +4574,8 @@ def _decision_response(row: TechnicalDecision, db: Session, request: Request, *,
                                    if not ({str(item["source_id"]), str(item["target_id"])} & hidden)]
         result["existing_changes"] = visible_staged
         can_edit = board_actor(request) == row.author or getattr(request.state, "role", None) in ("admin", "architect")
+        if can_edit and row.status in ("draft", "changes_requested"):
+            result["can_plan_nics"] = _can_read_staged_change(request, "new_nic")
         if can_edit and row.status in ("draft", "changes_requested") and _can_read_decision_layer(request, "networks"):
             result["eligible_segments"] = [
                 {"id": str(segment.id), "name": segment.name, "kind": segment.kind,
@@ -4783,6 +4787,9 @@ def edit_technical_decision(decision_id: UUID, payload: TechnicalDecisionDraftIn
             row, payload.existing_changes, db, payload.proposed_vms, payload.proposed_flows
         )
     else:
+        if any(c["kind"] == "new_nic" and not _can_read_staged_change(request, "new_nic") for c in staged_before):
+            if [x.model_dump(mode="json", exclude_none=True) for x in payload.proposed_vms] != row.proposed_vms:
+                raise HTTPException(403, "Registry access required to modify components with planned interfaces")
         verify_staged_architecture(row, db)
         planned = staged_before
     proposed_system_ids = {UUID(change["id"]) for change in planned if change["kind"] == "new_system"}
@@ -4791,6 +4798,7 @@ def edit_technical_decision(decision_id: UUID, payload: TechnicalDecisionDraftIn
         if not _can_read_decision_layer(request, "systems"):
             raise HTTPException(403, "System register access required for proposal placement")
     _decision_validate_draft(row, payload, db, proposed_system_ids)
+    validate_planned_nics(row, planned, payload.proposed_vms, db)
     new_object_ids = {str(change["id"]) for change in planned if change["kind"] in NEW_ARCHITECTURE_KINDS}
     if new_object_ids & {str(item.id) for item in [*payload.proposed_vms, *payload.proposed_flows]}:
         raise HTTPException(422, "Proposed object IDs must be distinct from other draft objects")

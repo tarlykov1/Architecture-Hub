@@ -4315,6 +4315,17 @@ def _decision_current_baseline(row: TechnicalDecision, db: Session) -> str:
     component_ids = local_ids | {
         endpoint for flow in connected_flows for endpoint in (flow.source_id, flow.target_id)
     }
+    # New-system proposals can reference existing endpoints without touching
+    # the anchor IS. Fingerprint those explicit sources and parents, not the
+    # whole enterprise. Legacy anchor-only hashes remain byte-compatible.
+    expanded_proposal = any(str(item["system_id"]) != str(row.system_id) for item in row.proposed_vms)
+    if expanded_proposal:
+        proposed_ids = {str(item["id"]) for item in row.proposed_vms}
+        refs = [item.get("parent_id") for item in row.proposed_vms]
+        refs += [flow[key] for flow in row.proposed_flows for key in ("source_id", "target_id")]
+        refs += [value for change in read_staged(row, db) if change["kind"] == "flow"
+                 for key, value in (change.get("after") or {}).items() if key in ("source_id", "target_id")]
+        component_ids.update(UUID(str(value)) for value in refs if value and str(value) not in proposed_ids)
     components = db.scalars(select(InfrastructureItem).where(
         InfrastructureItem.id.in_(component_ids)
     )).all() if component_ids else []
@@ -4405,19 +4416,26 @@ def _decision_current_baseline(row: TechnicalDecision, db: Session) -> str:
             "sensitivity": attr.sensitivity,
         }),
     }
+    if expanded_proposal:
+        owner_ids = {c.system_id for c in components if c.system_id != row.system_id}
+        owners = db.scalars(select(ArchitectureObject).where(ArchitectureObject.id.in_(owner_ids))).all() if owner_ids else []
+        body["referenced_systems"] = ordered(owners, lambda owner: {
+            "id": str(owner.id), "name": owner.name, "kind": owner.kind,
+            "status": owner.status, "description": owner.description,
+        })
     return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 def _decision_validate_draft(row: TechnicalDecision, payload: TechnicalDecisionDraftInput,
-                             db: Session):
+                             db: Session, proposed_system_ids: set[UUID]):
     if len(set(payload.required_services)) != len(payload.required_services):
         raise HTTPException(422, "Duplicate review services")
     vms = payload.proposed_vms
     new_ids = [vm.id for vm in vms]
     if len(set(new_ids)) != len(new_ids):
         raise HTTPException(422, "Duplicate proposed VM")
-    if any(vm.system_id != row.system_id for vm in vms):
-        raise HTTPException(422, "New VMs must belong to the selected IS")
+    if any(vm.system_id not in {row.system_id, *proposed_system_ids} for vm in vms):
+        raise HTTPException(422, "New components must belong to the selected or proposed IS")
     if any(db.get(InfrastructureItem, vm.id) for vm in vms):
         raise HTTPException(409, "Proposed VM ID already exists in the live register")
     hosts = {"vm", "host", "server"}
@@ -4426,7 +4444,7 @@ def _decision_validate_draft(row: TechnicalDecision, payload: TechnicalDecisionD
         if item.parent_id is None:
             continue
         parent = proposed.get(item.parent_id) or db.get(InfrastructureItem, item.parent_id)
-        if item.kind in hosts or not parent or parent.kind not in hosts or parent.system_id != row.system_id:
+        if item.kind in hosts or not parent or parent.kind not in hosts or parent.system_id != item.system_id:
             raise HTTPException(422, "Выберите ВМ или сервер из этой ИС для размещения компонента")
     flows = payload.proposed_flows
     if len({flow.id for flow in flows}) != len(flows):
@@ -4481,14 +4499,23 @@ def _visible_staged_change(request: Request, change: dict) -> dict:
     return {**change, "impacts": impacts}
 
 
+def _restricted_proposed_component_ids(request: Request, row: TechnicalDecision) -> set[str]:
+    if _can_read_decision_layer(request, "systems"):
+        return set()
+    return {str(item["id"]) for item in row.proposed_vms if str(item["system_id"]) != str(row.system_id)}
+
+
 def _can_read_decision_anchor(request: Request, row: TechnicalDecision, kind: str, anchor_id: str) -> bool:
     if kind == "decision":
         return True
     # Authored, new proposal IDs are part of the review document itself.
+    hidden = _restricted_proposed_component_ids(request, row)
     if kind == "vm" and any(str(item["id"]) == anchor_id for item in row.proposed_vms):
-        return True
-    if kind == "flow" and any(str(item["id"]) == anchor_id for item in row.proposed_flows):
-        return True
+        return anchor_id not in hidden
+    if kind == "flow":
+        for item in row.proposed_flows:
+            if str(item["id"]) == anchor_id:
+                return not ({str(item["source_id"]), str(item["target_id"])} & hidden)
     return _can_read_staged_change(request, kind)
 
 
@@ -4514,8 +4541,11 @@ def _decision_response(row: TechnicalDecision, db: Session, request: Request, *,
         "verdict": item.verdict, "note": item.note, "created_at": item.created_at.isoformat(),
     } for item in review_rows if item.revision == row.revision}
     can_read_business = _can_read_decision_layer(request, "business")
+    hidden = _restricted_proposed_component_ids(request, row)
     visible_staged = [_visible_staged_change(request, change) for change in read_staged(row, db)
-                      if _can_read_staged_change(request, change["kind"])]
+                      if _can_read_staged_change(request, change["kind"])
+                      and not (change["kind"] == "flow" and hidden.intersection(
+                          str((change.get("after") or {}).get(key, "")) for key in ("source_id", "target_id")))]
     result = {
         "id": str(row.id), "title": row.title, "description": row.description,
         "system_id": str(row.system_id), "status": row.status,
@@ -4537,8 +4567,9 @@ def _decision_response(row: TechnicalDecision, db: Session, request: Request, *,
         comments = db.scalars(select(TechnicalDecisionComment).where(
             TechnicalDecisionComment.decision_id == row.id
         ).order_by(TechnicalDecisionComment.created_at)).all()
-        result["proposed_vms"] = row.proposed_vms
-        result["proposed_flows"] = row.proposed_flows
+        result["proposed_vms"] = [item for item in row.proposed_vms if str(item["id"]) not in hidden]
+        result["proposed_flows"] = [item for item in row.proposed_flows
+                                   if not ({str(item["source_id"]), str(item["target_id"])} & hidden)]
         result["existing_changes"] = visible_staged
         can_edit = board_actor(request) == row.author or getattr(request.state, "role", None) in ("admin", "architect")
         if can_edit and row.status in ("draft", "changes_requested") and _can_read_decision_layer(request, "networks"):
@@ -4741,7 +4772,6 @@ def edit_technical_decision(decision_id: UUID, payload: TechnicalDecisionDraftIn
     if row.status not in ("draft", "changes_requested"):
         raise HTTPException(409, "Decision is in review or is already approved")
     _lock_decision_version(row, payload.expected_revision, db)
-    _decision_validate_draft(row, payload, db)
     staged_before = read_staged(row, db)
     if payload.existing_changes is not None:
         # The supplied array replaces the entire staged plan. A restricted
@@ -4755,6 +4785,12 @@ def edit_technical_decision(decision_id: UUID, payload: TechnicalDecisionDraftIn
     else:
         verify_staged_architecture(row, db)
         planned = staged_before
+    proposed_system_ids = {UUID(change["id"]) for change in planned if change["kind"] == "new_system"}
+    if (any(item.system_id != row.system_id for item in payload.proposed_vms)
+            or any(str(item["system_id"]) != str(row.system_id) for item in row.proposed_vms)):
+        if not _can_read_decision_layer(request, "systems"):
+            raise HTTPException(403, "System register access required for proposal placement")
+    _decision_validate_draft(row, payload, db, proposed_system_ids)
     new_object_ids = {str(change["id"]) for change in planned if change["kind"] in NEW_ARCHITECTURE_KINDS}
     if new_object_ids & {str(item.id) for item in [*payload.proposed_vms, *payload.proposed_flows]}:
         raise HTTPException(422, "Proposed object IDs must be distinct from other draft objects")

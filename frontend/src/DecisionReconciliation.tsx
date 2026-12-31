@@ -49,7 +49,8 @@ export function DecisionReconciliation({id,revision,request,systemId,items,flows
   const [registrySegments,setRegistrySegments]=useState<RegistryObject[]>([])
   const [candidateWarning,setCandidateWarning]=useState('')
   const base='/api/technical-decisions/'+id
-  const localItems=registryItems.filter(item=>item.system_id===systemId)
+  const mappedSystemIds=new Set([systemId,...mappings.filter(m=>m.kind==='new_system').map(m=>m.actual_id)])
+  const localItems=registryItems.filter(item=>mappedSystemIds.has(item.system_id))
   const localIds=new Set(localItems.map(item=>item.id))
   const localFlows=registryFlows.filter(flow=>localIds.has(flow.source_id)||localIds.has(flow.target_id))
   const nameOf=(key:string)=>registryItems.find(item=>item.id===key)?.name||key
@@ -143,7 +144,8 @@ export function DecisionReconciliation({id,revision,request,systemId,items,flows
       {report.new_checks.map(row=>{
         const current=mappings.find(m=>m.kind+':'+m.proposal_id===mappingKey(row))?.actual_id||''
         const taken=new Set(mappings.filter(m=>m.kind===row.kind&&m.proposal_id!==row.id).map(m=>m.actual_id))
-        const choices=row.kind==='new_system'?registrySystems:row.kind==='new_segment'?registrySegments:row.kind==='vm'?localItems:localFlows
+        const owner=row.fields.find(field=>field.key==='system_id')?.planned||systemId
+        const choices=row.kind==='new_system'?registrySystems:row.kind==='new_segment'?registrySegments:row.kind==='vm'?localItems.filter(item=>item.system_id===owner):localFlows
         return <article className="decisionExistingCard" key={'new:'+mappingKey(row)}>
           <header><span>{row.kind==='vm'?'Компонент':row.kind==='flow'?'Поток':changeKindLabels[row.kind]} · новый</span><strong>{row.name}</strong></header>
           {report.implementation&&!report.implementation.receipt?<label>Объект реестра

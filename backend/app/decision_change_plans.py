@@ -492,7 +492,12 @@ def reconcile_created_business_link(change, system_id: UUID, db: Session) -> dic
 
 def reconcile_existing_changes(row: Any, db: Session, can_read: Callable[[str], bool]) -> list[dict[str, Any]]:
     checks = []
+    hidden = {str(item["id"]) for item in row.proposed_vms
+              if not can_read("systems") and str(item["system_id"]) != str(row.system_id)}
     for change in read_staged(row, db):
+        if change["kind"] == "flow" and hidden.intersection(
+                str((change.get("after") or {}).get(key, "")) for key in ("source_id", "target_id")):
+            continue
         if change["kind"] == "new_business_link":
             if change["action"] == "create" and can_read("business"):
                 checks.append(reconcile_created_business_link(change, row.system_id, db))
@@ -549,7 +554,15 @@ def normalize_proposal_mappings(row: Any, db: Session, mappings: list[ProposalMa
     # published plan explicitly treats as a different, existing object.
     references = [item.get("parent_id") for item in row.proposed_vms]
     references += [item[key] for item in row.proposed_flows for key in ("source_id", "target_id")]
-    existing.update(("vm", str(item)) for item in references if item and str(item) not in new_vm_ids)
+    existing_endpoints = {str(item) for item in references if item and str(item) not in new_vm_ids}
+    existing.update(("vm", item) for item in existing_endpoints)
+    # A new IS must not collapse into a registered IS explicitly used by
+    # another existing endpoint in this very proposal.
+    from .main import InfrastructureItem
+    existing.update(("new_system", str(item.system_id))
+                    for item in db.scalars(select(InfrastructureItem).where(
+                        InfrastructureItem.id.in_([UUID(ident) for ident in existing_endpoints])
+                    )).all())
     by_proposal = set()
     by_actual = set()
     result = []
@@ -577,6 +590,8 @@ def reconcile_new_proposals(row: Any, db: Session, can_read: Callable[[str], boo
 
     selected = {(item["kind"], item["proposal_id"]): item["actual_id"] for item in mappings}
     new_vm_ids = {str(item["id"]) for item in row.proposed_vms}
+    proposed_system_ids = {change["id"] for change in read_staged(row, db) if change["kind"] == "new_system"}
+    system_by_proposal: dict[str, str] = {}
     vm_by_proposal = {}
     checks = []
 
@@ -603,18 +618,31 @@ def reconcile_new_proposals(row: Any, db: Session, can_read: Callable[[str], boo
             continue
         mapped = selected.get((kind, change["id"]))
         current = snapshot(canonical_kind, UUID(mapped), db) if mapped else None
+        if kind == "new_system" and current is not None and mapped:
+            system_by_proposal[change["id"]] = mapped
         planned = change["after"]
         fields = add_fields(planned, current)
         outcome = ("unmapped" if not mapped else "missing" if current is None
                    else "matches" if field_match(fields) else "differs")
         checks.append(result(kind, {**planned, "id": change["id"]}, mapped, outcome, fields))
 
+    def owner_id(proposal):
+        owner = str(proposal["system_id"])
+        if owner == str(row.system_id):
+            return owner
+        if owner in proposed_system_ids:
+            return system_by_proposal.get(owner)
+        return None
+
+    def visible_component(proposal):
+        return str(proposal["system_id"]) == str(row.system_id) or can_read("systems")
+
     # Resolve all component identities first, regardless of proposal order.
     if can_read("infrastructure"):
         for proposal in row.proposed_vms:
             mapped = selected.get(("vm", str(proposal["id"])))
             actual = db.get(InfrastructureItem, UUID(mapped)) if mapped else None
-            if actual and actual.system_id == row.system_id:
+            if visible_component(proposal) and actual and str(actual.system_id) == owner_id(proposal):
                 vm_by_proposal[str(proposal["id"])] = actual
 
     def endpoint(proposal_id):
@@ -626,15 +654,18 @@ def reconcile_new_proposals(row: Any, db: Session, can_read: Callable[[str], boo
 
     if can_read("infrastructure"):
         for proposal in row.proposed_vms:
+            if not visible_component(proposal):
+                continue
+            owner = owner_id(proposal)
             mapped = selected.get(("vm", str(proposal["id"])))
             actual = vm_by_proposal.get(str(proposal["id"]))
             parent = str(proposal.get("parent_id") or "")
             mapped_parent = endpoint(parent) if parent else ""
             if mapped_parent:
                 live_parent = db.get(InfrastructureItem, UUID(mapped_parent))
-                if not live_parent or live_parent.system_id != row.system_id or live_parent.kind not in {"vm", "server", "host"}:
+                if not live_parent or str(live_parent.system_id) != owner or live_parent.kind not in {"vm", "server", "host"}:
                     mapped_parent = None
-            planned = {"system_id": str(row.system_id), "name": proposal["name"],
+            planned = {"system_id": owner or str(proposal["system_id"]), "name": proposal["name"],
                        "kind": proposal["kind"], "parent_id": mapped_parent if mapped_parent is not None else parent}
             for key in ("description", "environment"):
                 if key in proposal:
@@ -645,13 +676,18 @@ def reconcile_new_proposals(row: Any, db: Session, can_read: Callable[[str], boo
                 "environment": str((actual.details or {}).get("environment") or ""),
             }
             fields = add_fields(planned, current)
-            status = ("unmapped" if not mapped else "missing" if actual is None
+            status = ("unmapped" if not mapped else "unresolved_endpoint" if owner is None
+                      else "missing" if actual is None
                       else "unresolved_endpoint" if mapped_parent is None
                       else "matches" if field_match(fields) else "differs")
             checks.append(result("vm", proposal, mapped, status, fields))
 
     if can_read("flows") and can_read("infrastructure"):
+        hidden_ids = {str(item["id"]) for item in row.proposed_vms if not visible_component(item)}
+        scoped_system_ids = {str(row.system_id), *system_by_proposal.values()}
         for proposal in row.proposed_flows:
+            if {str(proposal["source_id"]), str(proposal["target_id"])} & hidden_ids:
+                continue
             mapped = selected.get(("flow", str(proposal["id"])))
             actual = db.get(DataFlow, UUID(mapped)) if mapped else None
             # Do not expose details of unrelated flows, even if an arbitrary
@@ -659,7 +695,7 @@ def reconcile_new_proposals(row: Any, db: Session, can_read: Callable[[str], boo
             if actual:
                 source = db.get(InfrastructureItem, actual.source_id)
                 target = db.get(InfrastructureItem, actual.target_id)
-                if not source or not target or row.system_id not in (source.system_id, target.system_id):
+                if not source or not target or not ({str(source.system_id), str(target.system_id)} & scoped_system_ids):
                     actual = None
             source_id, target_id = endpoint(str(proposal["source_id"])), endpoint(str(proposal["target_id"]))
             planned = {"source_id": source_id or str(proposal["source_id"]),

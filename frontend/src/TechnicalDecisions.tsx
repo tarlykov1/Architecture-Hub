@@ -25,9 +25,9 @@ type Link = {id: string; name: string; source_id: string; target_id: string; pro
 type ProposedVM = Item & {x: number; y: number; description?:string; environment?:string}
 const componentKinds:Record<string,string>={vm:'ВМ',server:'Сервер',host:'Хост',application:'Приложение',service:'Сервис',database:'База данных',queue:'Очередь'}
 const isHost=(kind:string)=>['vm','server','host'].includes(kind)
-type VMForm = {name:string;kind:string;parent_id:string;description:string;environment:string}
+type VMForm = {name:string;kind:string;system_id:string;parent_id:string;description:string;environment:string}
 type ProposalSnapshot = {vms:ProposedVM[];flows:Link[];existing:ExistingChange[]}
-const blankVM = ():VMForm=>({name:'',kind:'vm',parent_id:'',description:'',environment:''})
+const blankVM = ():VMForm=>({name:'',kind:'vm',system_id:'',parent_id:'',description:'',environment:''})
 const decisionEdgeTypes={proposal:ObstacleAwareEdge}
 const emptyFlow:Link={id:'',source_id:'',target_id:'',source_handle:'',target_handle:'',name:'',protocol:'',port:'',data_description:'',security:'',schedule:'',verification:'draft'}
 const states = {draft:'Черновик', in_review:'На согласовании', changes_requested:'На доработке', approved:'Согласовано', published:'Опубликовано'}
@@ -214,6 +214,10 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
     element.remove()
     window.setTimeout(()=>URL.revokeObjectURL(uri),1000)
   }
+  const proposedSystems=loaded.existing_changes.filter(c=>c.kind==='new_system'&&c.action==='create').map(c=>({id:c.id,name:c.after?.name||c.id}))
+  const decisionSystems=[{id:loaded.system_id,name:system?.name||'ИС решения'},...proposedSystems]
+  const decisionSystemIds=new Set(decisionSystems.map(item=>item.id))
+  const systemName=(id:string)=>decisionSystems.find(item=>item.id===id)?.name||id
   const localItems=items.filter(i=>i.system_id===loaded.system_id)
   const localIds=new Set(localItems.map(i=>i.id))
   const baseFlows=flows.filter(f=>localIds.has(f.source_id)||localIds.has(f.target_id))
@@ -229,7 +233,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
   // do not produce a misleading preview.
   const previewEndpoints=choices.filter(i=>i.id===draft.source_id||i.id===draft.target_id)
   const previewId=editable&&tool==='flow'&&tab==='items'&&previewEndpoints.length===2
-    &&previewEndpoints.some(i=>i.system_id===loaded.system_id)
+    &&previewEndpoints.some(i=>decisionSystemIds.has(i.system_id))
     &&(!draft.id||loaded.proposed_flows.some(f=>f.id===draft.id))
     ?draft.id||'decision-local-unsaved-flow':''
   const canvasLines=previewId?[...lines.filter(f=>f.id!==previewId),{...draft,id:previewId,name:draft.name.trim()||'Несохранённый поток'}]:lines
@@ -237,7 +241,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
   const baseline=items.filter(i=>localIds.has(i.id)||linkedIds.has(i.id))
   // Append an external candidate without moving existing registered cards.
   if(previewId)baseline.push(...items.filter(i=>!baseline.some(node=>node.id===i.id)&&(i.id===draft.source_id||i.id===draft.target_id)))
-  const compositionItems=choices.filter(item=>item.system_id===loaded.system_id&&currentChanges.get('vm:'+item.id)?.action!=='remove').map(item=>{
+  const compositionItems=choices.filter(item=>decisionSystemIds.has(item.system_id)&&currentChanges.get('vm:'+item.id)?.action!=='remove').map(item=>{
     const change=currentChanges.get('vm:'+item.id)
     return change?.action==='update'?{...item,...change.after}:item
   })
@@ -246,10 +250,10 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
   const proposedVmIds=new Set(proposedPositions.map(vm=>vm.id))
   const selectedVM=choices.find(vm=>vm.id===selectedVMId)
   const selectedProposedVM=loaded.proposed_vms.find(vm=>vm.id===selectedVMId)
-  const vmFormDirty=!!selectedProposedVM&&(vmForm.parent_id!==(selectedProposedVM.parent_id||'')||vmForm.name!==selectedProposedVM.name||vmForm.kind!==selectedProposedVM.kind||vmForm.description!==(selectedProposedVM.description||'')||vmForm.environment!==(selectedProposedVM.environment||''))
+  const vmFormDirty=!!selectedProposedVM&&(vmForm.system_id!==selectedProposedVM.system_id||vmForm.parent_id!==(selectedProposedVM.parent_id||'')||vmForm.name!==selectedProposedVM.name||vmForm.kind!==selectedProposedVM.kind||vmForm.description!==(selectedProposedVM.description||'')||vmForm.environment!==(selectedProposedVM.environment||''))
   const editingFlow=loaded.proposed_flows.find(flow=>flow.id===draft.id)
   const flowFormDirty=tool==='flow'&&JSON.stringify({...emptyFlow,...editingFlow})!==JSON.stringify({...emptyFlow,...draft})
-  const newVMFormDirty=tool==='vm'&&Boolean(name.trim()||newVM.parent_id!==initialNewVM.parent_id
+  const newVMFormDirty=tool==='vm'&&Boolean(name.trim()||newVM.system_id!==initialNewVM.system_id||newVM.parent_id!==initialNewVM.parent_id
     ||newVM.kind!==initialNewVM.kind||newVM.description.trim()!==initialNewVM.description.trim()
     ||newVM.environment.trim()!==initialNewVM.environment.trim())
   const hasUnsavedForm=vmFormDirty||flowFormDirty||newVMFormDirty||existingFormDirty||adrDirty
@@ -262,7 +266,8 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
   function openNewVM(defaults:VMForm){
     if(!canDiscardForm())return
     clearSelection();setTool('vm');setTab('items');setName(defaults.name)
-    setInitialNewVM(defaults);setNewVM(defaults)
+    const initial={...defaults,system_id:defaults.system_id||loaded.system_id}
+    setInitialNewVM(initial);setNewVM(initial)
   }
   function selectTool(){
     if(!canDiscardForm())return
@@ -282,7 +287,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
     const vm=choices.find(x=>x.id===vmId)
     if(!vm)return
     setMenu(null);setSelectedVMId(vmId);setViewFlowId('');setTool(null);setTab('items');setError('')
-    setVmForm({name:vm.name,kind:vm.kind,parent_id:vm.parent_id||'',description:(vm as ProposedVM).description||'',environment:(vm as ProposedVM).environment||''})
+    setVmForm({name:vm.name,kind:vm.kind,system_id:vm.system_id,parent_id:vm.parent_id||'',description:(vm as ProposedVM).description||'',environment:(vm as ProposedVM).environment||''})
   }
   function deleteProposedVM(vmId:string){
     if(!editable||busy)return
@@ -314,7 +319,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
           subtitle={change?.action==='remove'?'Планируется удаление':change?.action==='update'?'Изменение':''} detail={parent?'Размещение: '+parent.name:undefined}/>},
         style:diagramCardStyle(change?{border:change.action==='remove'?'2px dashed #ae7648':'2px solid #6550ad'}:{})}
     }),
-    ...loaded.proposed_vms.map(vm=>({type:'diagramPort',id:vm.id,position:dragPositions[vm.id]||{x:vm.x,y:vm.y},draggable:editable&&!busy,data:{label:<DiagramNodeLabel name={vm.name} kind={vm.kind} subtitle={componentKinds[vm.kind]} detail={choices.find(parent=>parent.id===vm.parent_id)?.name}/>},style:diagramCardStyle({border:'1px dashed #a46c26'})}))]
+    ...loaded.proposed_vms.map(vm=>({type:'diagramPort',id:vm.id,position:dragPositions[vm.id]||{x:vm.x,y:vm.y},draggable:editable&&!busy,data:{label:<DiagramNodeLabel name={vm.name} kind={vm.kind} subtitle={componentKinds[vm.kind]} detail={[vm.system_id!==loaded.system_id?'Проектируемая ИС: '+systemName(vm.system_id):'',choices.find(parent=>parent.id===vm.parent_id)?.name].filter(Boolean).join(' · ')||undefined}/>},style:diagramCardStyle({border:'1px dashed #a46c26'})}))]
   const positions=new Map(nodes.map(n=>[n.id,n.position]))
   const proposedIds=new Set(loaded.proposed_flows.map(f=>f.id))
   function openFlow(flow:Link) {
@@ -345,7 +350,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
   })
   const flowError=flowPortError(draft.port)
   const sameEnds=!!draft.source_id&&draft.source_id===draft.target_id
-  const outside=!!draft.source_id&&!!draft.target_id&&!choices.some(i=>i.system_id===loaded.system_id&&(i.id===draft.source_id||i.id===draft.target_id))
+  const outside=!!draft.source_id&&!!draft.target_id&&!choices.some(i=>decisionSystemIds.has(i.system_id)&&(i.id===draft.source_id||i.id===draft.target_id))
   function connect(c:Connection){
     if(!editable||busy||c.source===c.target)return
     openFlow({...emptyFlow,source_id:c.source,target_id:c.target,source_handle:c.sourceHandle||'',target_handle:(c.targetHandle||'').replace('out-','in-')})
@@ -389,7 +394,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
   function saveVMProperties(){
     if(!selectedProposedVM||!vmForm.name.trim()||!vmFormDirty)return
     persist(loaded.proposed_vms.map(vm=>vm.id===selectedProposedVM.id?{
-      ...vm,name:vmForm.name.trim(),kind:vmForm.kind,parent_id:vmForm.parent_id||undefined,
+      ...vm,name:vmForm.name.trim(),kind:vmForm.kind,system_id:vmForm.system_id,parent_id:vmForm.parent_id||undefined,
       description:vmForm.description.trim(),environment:vmForm.environment.trim(),
     }:vm),loaded.proposed_flows)
   }
@@ -404,7 +409,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
   function saveProposal() {
     if(!row)return
     if(tool==='vm'&&name.trim()){
-      const vm={id:crypto.randomUUID(),system_id:loaded.system_id,kind:newVM.kind,parent_id:newVM.parent_id||undefined,name:name.trim(),description:newVM.description.trim(),environment:newVM.environment.trim(),...nextGridPosition()}
+      const vm={id:crypto.randomUUID(),system_id:newVM.system_id||loaded.system_id,kind:newVM.kind,parent_id:newVM.parent_id||undefined,name:name.trim(),description:newVM.description.trim(),environment:newVM.environment.trim(),...nextGridPosition()}
       persist([...loaded.proposed_vms,vm],loaded.proposed_flows)
     }else if(tool==='flow'&&draft.name.trim()&&draft.source_id&&draft.target_id&&!sameEnds&&!outside&&!flowError){
       const flow={...draft,id:draft.id||crypto.randomUUID(),name:draft.name.trim(),protocol:draft.protocol.trim(),port:draft.port.trim(),data_description:draft.data_description?.trim()||'',security:draft.security?.trim()||'',schedule:draft.schedule?.trim()||'',verification:draft.verification||'draft'}
@@ -412,7 +417,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
     }
   }
   return <>
-    {schema&&<div className="decisionDrawing"><header><button aria-label="Вернуться к списку" disabled={busy} onClick={exitEditor}><ArrowLeft size={16}/></button><h2>{row.title}</h2><Status value={row.status}/>{editable&&<button type="button" disabled={busy} onClick={()=>openNewVM({...blankVM(),kind:'application',parent_id:availableHosts.find(host=>host.id===selectedVMId)?.id||''})}><Plus size={15}/> Компонент</button>}</header>
+    {schema&&<div className="decisionDrawing"><header><button aria-label="Вернуться к списку" disabled={busy} onClick={exitEditor}><ArrowLeft size={16}/></button><h2>{row.title}</h2><Status value={row.status}/>{editable&&<button type="button" disabled={busy} onClick={()=>openNewVM({...blankVM(),kind:'application',system_id:availableHosts.find(host=>host.id===selectedVMId)?.system_id||loaded.system_id,parent_id:availableHosts.find(host=>host.id===selectedVMId)?.id||''})}><Plus size={15}/> Компонент</button>}</header>
       <div className="decisionCanvas">{nodes.length?<ReactFlow nodes={measurements.apply(nodes)} edges={edges} onNodesChange={changes=>{
         measurements.record(changes)
         if(!editable||busy)return
@@ -478,16 +483,19 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
       {row.base_changed&&<p role="status">Исходная архитектура изменилась после отправки на согласование. Для подписи требуется пересогласование обновлённой версии.</p>}
       {tab==='items'?<>
         {row.description&&<p>{row.description}</p>}
-        {schema&&<details><summary>Размещение по техрешению</summary><SystemComposition flows={lines.filter(flow=>currentChanges.get('flow:'+flow.id)?.action!=='remove')} items={compositionItems} onOpen={inspectVM}/></details>}
+        {schema&&<details><summary>Размещение по техрешению</summary>{decisionSystems.map(entry=><div key={entry.id}>{proposedSystems.length>0&&<h4>{entry.name}{entry.id!==loaded.system_id?' · проектируемая ИС':''}</h4>}<SystemComposition flows={lines.filter(flow=>currentChanges.get('flow:'+flow.id)?.action!=='remove')} items={compositionItems.filter(item=>item.system_id===entry.id)} onOpen={inspectVM}/></div>)}</details>}
         {schema&&selectedVM?<section className="decisionVmDetails" aria-label={isHost(selectedVM.kind)?'Паспорт выбранной ВМ':'Паспорт компонента'}>
           <h4>{selectedProposedVM?(isHost(selectedProposedVM.kind)?'Проектируемая ВМ':'Проектируемый компонент'):['vm','server','host'].includes(selectedVM.kind)?'Действующая ВМ или сервер':'Действующий компонент'}</h4>
           {selectedProposedVM&&editable?<form onSubmit={event=>{event.preventDefault();saveVMProperties()}}>
             <label>{isHost(vmForm.kind)?'Имя проектируемой ВМ':'Имя компонента'}<input aria-label={isHost(vmForm.kind)?'Имя проектируемой ВМ':'Имя компонента'} required maxLength={250} value={vmForm.name} onChange={event=>setVmForm({...vmForm,name:event.target.value})}/></label>
+            {proposedSystems.length>0&&<label>Владелец компонента<select aria-label="Информационная система компонента" value={vmForm.system_id} onChange={event=>setVmForm({...vmForm,system_id:event.target.value,parent_id:''})}>
+              {decisionSystems.map(item=><option key={item.id} value={item.id}>{item.name}{item.id===loaded.system_id?'':' · проектируемая ИС'}</option>)}
+            </select></label>}
             <label>Тип<select aria-label="Тип проектируемой ВМ" value={vmForm.kind} onChange={e=>setVmForm({...vmForm,kind:e.target.value,parent_id:isHost(e.target.value)?'':vmForm.parent_id})}>
               {Object.entries(componentKinds).map(([id,label])=><option key={id} value={id}>{label}</option>)}
             </select></label>
             {!isHost(vmForm.kind)&&<label>Размещение<select aria-label="Размещение" value={vmForm.parent_id} onChange={e=>setVmForm({...vmForm,parent_id:e.target.value})}>
-              <option value="">Без привязки к ВМ</option>{availableHosts.filter(host=>host.id!==selectedVMId).map(host=><option key={host.id} value={host.id}>{host.name}</option>)}
+              <option value="">Без привязки к ВМ</option>{availableHosts.filter(host=>host.id!==selectedVMId&&host.system_id===vmForm.system_id).map(host=><option key={host.id} value={host.id}>{host.name}</option>)}
             </select></label>}
             <label>Среда<input aria-label="Среда проектируемой ВМ" maxLength={120} value={vmForm.environment} onChange={event=>setVmForm({...vmForm,environment:event.target.value})} placeholder="prod / test / dev"/></label>
             <label>Описание<textarea aria-label="Описание проектируемой ВМ" maxLength={4000} value={vmForm.description} onChange={event=>setVmForm({...vmForm,description:event.target.value})}/></label>
@@ -519,11 +527,14 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
         </section>:schema&&tool&&editable?<form key={tool} onSubmit={e=>{e.preventDefault();saveProposal()}}>
           <label>{tool==='vm'?(isHost(newVM.kind)?'Название ВМ':'Название компонента'):'Название потока'}<input autoFocus required maxLength={250} value={tool==='vm'?name:draft.name} onChange={e=>tool==='vm'?setName(e.target.value):setDraft({...draft,name:e.target.value})}/></label>
           {tool==='vm'&&<>
+            {proposedSystems.length>0&&<label>Владелец компонента<select aria-label="Информационная система компонента" value={newVM.system_id} onChange={event=>setNewVM({...newVM,system_id:event.target.value,parent_id:''})}>
+              {decisionSystems.map(item=><option key={item.id} value={item.id}>{item.name}{item.id===loaded.system_id?'':' · проектируемая ИС'}</option>)}
+            </select></label>}
             <label>Тип<select aria-label="Тип новой ВМ" value={newVM.kind} onChange={e=>setNewVM({...newVM,kind:e.target.value,parent_id:isHost(e.target.value)?'':newVM.parent_id})}>
               {Object.entries(componentKinds).map(([id,label])=><option key={id} value={id}>{label}</option>)}
             </select></label>
             {!isHost(newVM.kind)&&<label>Размещение<select aria-label="Размещение" value={newVM.parent_id} onChange={e=>setNewVM({...newVM,parent_id:e.target.value})}>
-              <option value="">Без привязки к ВМ</option>{availableHosts.filter(host=>host.id!==selectedVMId).map(host=><option key={host.id} value={host.id}>{host.name}</option>)}
+              <option value="">Без привязки к ВМ</option>{availableHosts.filter(host=>host.id!==selectedVMId&&host.system_id===newVM.system_id).map(host=><option key={host.id} value={host.id}>{host.name}</option>)}
             </select></label>}
             <label>Среда<input maxLength={120} value={newVM.environment} onChange={e=>setNewVM({...newVM,environment:e.target.value})}/></label>
             <label>Описание<textarea maxLength={4000} value={newVM.description} onChange={e=>setNewVM({...newVM,description:e.target.value})}/></label>
@@ -544,7 +555,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
             <label>Достоверность<select aria-label="Достоверность проектируемого потока" value={draft.verification||'draft'} onChange={e=>setDraft({...draft,verification:e.target.value as Link['verification']})}>
               <option value="draft">Черновик</option><option value="assumed">Предполагается</option><option value="verified">Подтверждено</option>
             </select></label>
-            {(sameEnds||outside||flowError)&&<small role="alert">{sameEnds?'Выберите два разных компонента.':outside?'Один из компонентов должен принадлежать системе решения.':flowError}</small>}
+            {(sameEnds||outside||flowError)&&<small role="alert">{sameEnds?'Выберите два разных компонента.':outside?'Один из компонентов должен принадлежать исходной или проектируемой ИС решения.':flowError}</small>}
           </>}
           <div className="decisionActions workspaceActionBar"><button className="primary" disabled={busy||(tool==='vm'?!name.trim():!draft.name.trim()||!draft.source_id||!draft.target_id||sameEnds||outside||!!flowError)}>{tool==='flow'&&draft.id?'Сохранить поток':'Добавить в черновик'}</button>
           <button type="button" disabled={busy} onClick={()=>{
@@ -554,7 +565,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
           {tool==='flow'&&draft.id&&<button type="button" disabled={busy} onClick={()=>{if(window.confirm('Удалить поток из этого черновика?'))persist(row.proposed_vms,row.proposed_flows.filter(f=>f.id!==draft.id))}}>Удалить поток</button>}</div>
         </form>:<>
           {row.proposed_vms.map(vm=><div className="decisionItem" key={vm.id}>
-            <button type="button" onClick={()=>{openSchema();inspectVM(vm.id)}}>{vm.name}</button><small>{componentKinds[vm.kind]}</small>
+            <button type="button" onClick={()=>{openSchema();inspectVM(vm.id)}}>{vm.name}</button><small>{componentKinds[vm.kind]}{vm.system_id!==loaded.system_id?' · '+systemName(vm.system_id):''}</small>
             {editable&&<button type="button" disabled={busy} aria-label={'Удалить ВМ '+vm.name} onClick={()=>deleteProposedVM(vm.id)}>Удалить ВМ</button>}
           </div>)}
           {row.proposed_flows.map(f=><div className="decisionItem" key={f.id}>
@@ -575,7 +586,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
           <strong>− {existingSummary(row.existing_changes).removed} к удалению</strong>
         </div>
         {row.proposed_vms.map(vm=><div className="decisionItem" key={vm.id}>
-          <span>+ {vm.name}</span><small>{vm.kind} · {vm.environment||'Среда не указана'}</small>
+          <span>+ {vm.name}</span><small>{vm.kind} · {vm.environment||'Среда не указана'}{vm.system_id!==loaded.system_id?' · '+systemName(vm.system_id):''}</small>
         </div>)}
         {row.proposed_flows.map(flow=><div className="decisionItem" key={flow.id}>
           <span>+ {flow.name}</span><small className="decisionFlowSummary">

@@ -67,12 +67,20 @@ def refs(row: TechnicalDecision, db: Session) -> list[dict]:
         else:
             targets.add(("business_process" if kind == "new_business_link" else kind,
                          str(change["id"]), "registered"))
-    return [{"kind": kind, "id": ident, "scope": scope} for kind, ident, scope in sorted(targets)]
+    owned = {str(item["id"]) for item in row.proposed_vms if str(item["system_id"]) != str(row.system_id)}
+    related_flows = {str(flow["id"]) for flow in row.proposed_flows
+                     if {str(flow["source_id"]), str(flow["target_id"])} & owned}
+    return [{"kind": kind, "id": ident, "scope": scope,
+             **({"requires_system_access": True} if scope == "proposed" and
+                ((kind == "vm" and ident in owned) or (kind == "flow" and ident in related_flows)) else {})}
+            for kind, ident, scope in sorted(targets)]
 
 
 def visible_refs(values, request: Request):
-    return [ref for ref in values if isinstance(ref, dict) and ref.get("kind") in LAYERS
-            and _can_read_decision_layer(request, LAYERS[ref["kind"]])]
+    return [{key: value for key, value in ref.items() if key != "requires_system_access"}
+            for ref in values if isinstance(ref, dict) and ref.get("kind") in LAYERS
+            and _can_read_decision_layer(request, LAYERS[ref["kind"]])
+            and (not ref.get("requires_system_access") or _can_read_decision_layer(request, "systems"))]
 
 
 def record(event: BoardAudit, row: TechnicalDecision, db: Session, request: Request):

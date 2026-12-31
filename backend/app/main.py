@@ -20,6 +20,7 @@ from .access import access_middleware, configured_keys, ROLE_ACCESS
 from .password_auth import configured_password_auth, check_password, issue_session, issue_user_session, login_allowed, record_login_attempt, SESSION_SECONDS, make_password_hash
 from .cmdb import ci_graph, potential_impact, CI_CLASSES, LIFECYCLE_STATES, LIFECYCLE_TRANSITIONS, CRITICALITY_LEVELS, VERIFICATION_STATES
 from .cmdb_catalog import validate_class_schema, validate_custom_values, missing_required, assess_relation, RELATION_KINDS
+from .cmdb_portfolio import PORTFOLIO_FIELDS, portfolio_schema, portfolio_row
 from .architecture_metamodel import get_logical_relation_types, logical_relation_validation_error, summarize_legacy_relations
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -898,6 +899,11 @@ class CmdbClassInput(BaseModel):
     reason: str = Field(min_length=5, max_length=1000)
 
 
+class CmdbPortfolioTemplateInput(BaseModel):
+    expected_revision: int = Field(ge=0)
+    reason: str = Field(min_length=5, max_length=1000)
+
+
 class CmdbRuleInput(BaseModel):
     relation_kind: str = Field(pattern=r"^(supplies_data_to|integrates_with|depends_on)$")
     source_class: str = Field(pattern=r"^[a-z][a-z0-9_]{1,49}$")
@@ -1158,6 +1164,50 @@ def save_cmdb_class(class_id: str, payload: CmdbClassInput, request: Request,
     _schema_audit(db, "class", class_id, previous, after, payload.reason, request)
     db.commit()
     return after
+
+
+@app.post("/api/cmdb/classes/application/portfolio-template")
+def install_portfolio_template(payload: CmdbPortfolioTemplateInput, request: Request,
+                               db: Session = Depends(db_session)):
+    """Explicit, audited, additive schema opt-in; never an anonymous action."""
+    if getattr(request.state, "auth_kind", None) == "open_access":
+        raise HTTPException(403, "Administrator login required to install portfolio fields")
+    if _cmdb_actor(request) not in {"admin", "development"}:
+        raise HTTPException(403, "Only admins may change CMDB schema")
+    current = _class_definition(db, "application")
+    if current["revision"] != payload.expected_revision:
+        raise HTTPException(409, "Class definition changed, refresh before saving")
+    schema = portfolio_schema(current)
+    if not schema["can_install"]:
+        raise HTTPException(422, "Portfolio template is not available; review the existing class schema")
+    if len(payload.reason.strip()) < 5:
+        raise HTTPException(422, "Describe the reason for the schema change")
+    missing = {field["key"] for field in schema["fields"] if field["state"] == "missing"}
+    try:
+        # Keep every existing field, required flag, class label, and layer.
+        # The existing class revision and audit mechanism handles the write.
+        return save_cmdb_class("application", CmdbClassInput(
+            expected_revision=payload.expected_revision, label=current["label"],
+            layer=current["layer"], required=current["required"], enabled=current["enabled"],
+            fields=[*current["fields"], *(field for field in PORTFOLIO_FIELDS if field["key"] in missing)],
+            reason=payload.reason), request, db)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Class definition changed concurrently")
+
+
+@app.get("/api/cmdb/portfolio")
+def cmdb_portfolio(db: Session = Depends(db_session)):
+    definition = _class_definition(db, "application")
+    schema = portfolio_schema(definition)
+    overlays = {row.ci_id: row for row in db.scalars(select(CmdbRecord).where(
+        CmdbRecord.ci_id.like("system:%"))).all()}
+    items = [portfolio_row(system, _cmdb_snapshot(overlays.get("system:" + str(system.id))), schema)
+             for system in db.scalars(select(ArchitectureObject)).all()]
+    return {"schema": schema, "total": len(items),
+            "complete": sum(row["complete"] for row in items),
+            "verified": sum(row["verified"] for row in items),
+            "items": items}
 
 
 @app.get("/api/cmdb/relationship-rules")

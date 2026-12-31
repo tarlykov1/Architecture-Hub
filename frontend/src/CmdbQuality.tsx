@@ -1,5 +1,6 @@
 import {useEffect,useMemo,useState} from 'react'
 import {downloadMatrixCsv} from './matrixCsv'
+import CmdbPortfolio from './CmdbPortfolio'
 import './cmdbQuality.css'
 
 type QualityRow={ci_id:string;name:string;ci_class:string;class_label?:string;
@@ -8,14 +9,15 @@ type QualityRow={ci_id:string;name:string;ci_class:string;class_label?:string;
 type QualityReport={total:number;verified:number;stale:number;missing_required:number;stale_days:number;items:QualityRow[]}
 type Filter='all'|'missing'|'unverified'|'stale'|'current'
 type Props={request:<T>(path:string,init?:RequestInit)=>Promise<T>;canOpen:(id:string)=>boolean;
-  onOpen:(id:string)=>void}
+  onOpen:(id:string)=>void;canManageSchema:boolean;refreshKey:number}
 
 const status=(row:QualityRow)=>!row.verified?'Не подтверждена':row.stale?'Требует перепроверки':'Подтверждена'
 const fields=(row:QualityRow)=>row.missing_labels??row.missing
 const dateText=(value?:string|null)=>value?new Date(value).toLocaleDateString('ru-RU'):'—'
 const pageSize=25
 
-export default function CmdbQuality({request,canOpen,onOpen}:Props){
+export default function CmdbQuality({request,canOpen,onOpen,canManageSchema,refreshKey}:Props){
+  const [portfolio,setPortfolio]=useState(false)
   const [report,setReport]=useState<QualityReport|null>(null)
   const [days,setDays]=useState(90)
   const [refresh,setRefresh]=useState(0)
@@ -35,7 +37,7 @@ export default function CmdbQuality({request,canOpen,onOpen}:Props){
     }).catch(err=>{if(active)setError('Не удалось получить отчёт CMDB: '+(err instanceof Error?err.message:String(err)))})
       .finally(()=>{if(active)setLoading(false)})
     return ()=>{active=false}
-  },[request,days,refresh])
+  },[request,days,refresh,refreshKey])
   const classes=useMemo(()=>Array.from(new Map((report?.items??[]).map(row=>[row.ci_class,row.class_label||row.ci_class]))).sort((a,b)=>a[1].localeCompare(b[1],'ru')),[report])
   const rows=useMemo(()=>(report?.items??[]).filter(row=>{
     if(classId&&row.ci_class!==classId)return false
@@ -52,9 +54,10 @@ export default function CmdbQuality({request,canOpen,onOpen}:Props){
     ['ID КЕ','Название','Класс','Полнота (%)','Не заполнено','Подтверждение','Последняя проверка','Источник'],
     ...rows.map(row=>[row.ci_id,row.name,row.class_label||row.ci_class,row.completeness_percent,fields(row).join(', '),status(row),row.verified_at||'',row.source_system])
   ])
+  if(portfolio)return <CmdbPortfolio request={request} canOpen={id=>id.startsWith('system:')&&canOpen(id)} onOpen={onOpen} canManageSchema={canManageSchema} refreshKey={refreshKey} onBack={()=>{setPortfolio(false);setRefresh(v=>v+1)}}/>
   return <section className="cmdbQualityPanel" role="region" aria-label="Качество данных CMDB">
     <div className="cmdbQualityHeading"><div><h3>Качество данных CMDB</h3><p>Все КЕ реестра: системы, компоненты и процессы. Полнота по обязательным полям класса; проверка и заполненность – разные показатели.</p></div>
-      <button type="button" onClick={()=>{setReport(null);setLoading(true);setRefresh(v=>v+1)}} disabled={loading}>Обновить отчёт</button></div>
+      <div className="workspaceActionBar"><button type="button" onClick={()=>setPortfolio(true)}>Портфель ИС</button><button type="button" onClick={()=>{setReport(null);setLoading(true);setRefresh(v=>v+1)}} disabled={loading}>Обновить отчёт</button></div></div>
     <div className="cmdbQualityFilters">
       <label>Срок актуальности<select aria-label="Срок актуальности" value={days} onChange={e=>{setReport(null);setLoading(true);setDays(Number(e.target.value))}}>
         {[30,60,90,180,365].map(value=><option key={value} value={value}>{value} дней</option>)}</select></label>

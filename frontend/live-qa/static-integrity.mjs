@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto'
-import {execFileSync} from 'node:child_process'
+import {spawnSync} from 'node:child_process'
 import {pathToFileURL} from 'node:url'
 import {readFileSync} from 'node:fs'
 import {resolve} from 'node:path'
@@ -25,8 +25,21 @@ export function verifyAssetBytes(entry,body){
   if(createHash('sha256').update(body).digest('hex')!==entry.sha256)throw Error(`${entry.path}: SHA-256 mismatch (${body.length} bytes)`)
 }
 
+// Allow only transport counters, not raw curl stderr/URLs or proxy metadata.
+// curl may return HTTP 200 yet time out during the response body. Distinguish
+// that state from DNS/connect/TLS failures; the original failure remains fatal.
+export function safeTransportDiagnostic(stderr,status){
+  const match=[...String(stderr||'').matchAll(/^AH_TRANSPORT (\d{3}) ([0-9.]+) (\d+) ([0-9.]+) ([0-9.]+) ([0-9.]+) ([0-9.]+) ([0-9.]+)[ \t]*$/gm)].at(-1)
+  const code=Number.isInteger(status)&&status>=0&&status<=255?status:'unknown'
+  if(!match)return `curl exit=${code}; transport counters unavailable`
+  const [,http,version,bytes,dns,connect,tls,first,total]=match
+  return `curl exit=${code}; HTTP=${http}; HTTP version=${version}; bytes=${bytes}; DNS=${dns}s; TCP=${connect}s; TLS=${tls}s; first byte=${first}s; total=${total}s`
+}
 function curl(url){
-  return execFileSync('curl',['--fail','--silent','--show-error','--compressed','--connect-timeout','10','--max-time','35','--retry','1','-H','Cache-Control: no-cache',url],{maxBuffer:36*1024*1024})
+  const format='%{stderr}\nAH_TRANSPORT %{http_code} %{http_version} %{size_download} %{time_namelookup} %{time_connect} %{time_appconnect} %{time_starttransfer} %{time_total}\n'
+  const result=spawnSync('curl',['--fail','--silent','--show-error','--compressed','--connect-timeout','10','--max-time','35','--retry','1','-H','Cache-Control: no-cache','--write-out',format,url],{maxBuffer:36*1024*1024})
+  if(result.status!==0||result.error)throw Error(safeTransportDiagnostic(result.stderr,result.status))
+  return result.stdout
 }
 export function verifyPublishedAssets(env=process.env, download=curl, log=console.log){
   const origin=new URL(env.TARGET_URL||'https://test.web-tie.ru')

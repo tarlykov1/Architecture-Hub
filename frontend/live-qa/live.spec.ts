@@ -1,4 +1,4 @@
-import { test, expect, type Page, type APIRequestContext } from '@playwright/test'
+import { test, expect, type Page, type APIRequestContext, type Request } from '@playwright/test'
 import { checkPublishedBuild, expectedReleaseRevision } from './release-revision.mjs'
 
 async function saveLocalEvidence(page:Page, options:Parameters<Page['screenshot']>[0]){
@@ -9,7 +9,15 @@ async function saveLocalEvidence(page:Page, options:Parameters<Page['screenshot'
 // curl preflight succeeds even when Chromium cannot load a document.
 async function navigateToTestSite(page:Page,request:APIRequestContext){
   const failures:string[]=[]
+  const pending=new Map<Request,{kind:string,headers:boolean}>()
+  page.on('request',req=>{
+    const type=req.resourceType()
+    pending.set(req,{kind:['document','script','stylesheet'].includes(type)?type:'other',headers:false})
+  })
+  page.on('response',response=>{const state=pending.get(response.request());if(state)state.headers=true})
+  page.on('requestfinished',req=>pending.delete(req))
   page.on('requestfailed',failed=>{
+    pending.delete(failed)
     if(failures.length>=8)return
     let path='unknown'
     try{path=new URL(failed.url()).pathname}catch{}
@@ -45,10 +53,16 @@ async function navigateToTestSite(page:Page,request:APIRequestContext){
   }catch(error){
     probe='Node HTTP probe error: '+(error instanceof Error?error.name:String(error))
   }
+  // Fixed counters only: identify response-header vs body stalls without
+  // exposing request URLs, headers, names, contents or proxy credentials.
+  const counts=['document','script','stylesheet','other'].flatMap(kind=>[
+    [...pending.values()].filter(r=>r.kind===kind&&!r.headers).length,
+    [...pending.values()].filter(r=>r.kind===kind&&r.headers).length,
+  ])
   throw new Error(
     'Live QA browser '+stage+' failed after guarded navigation; '+probe+
     '; Chromium request failures: '+(failures.join('; ')||'none observed')+
-    '; original error: '+(lastError instanceof Error?lastError.message:String(lastError))
+    '; AH_PENDING '+counts.join(',')+'; original error: '+(lastError instanceof Error?lastError.message:String(lastError))
   )
 }
 

@@ -23,6 +23,12 @@ function category(result){
   if(result.status==='failed')return 'assertion-or-other'
   return result.status==='passed'?'none':'other'
 }
+function pendingTransport(result){
+  const match=String(result.error?.message||'').match(/(?:^|; )AH_PENDING (\d{1,5}),(\d{1,5}),(\d{1,5}),(\d{1,5}),(\d{1,5}),(\d{1,5}),(\d{1,5}),(\d{1,5});/)
+  if(!match)return null
+  const values=match.slice(1).map(Number)
+  return Object.fromEntries(['document','script','stylesheet','other'].map((type,index)=>[type,{waitingHeaders:values[2*index],waitingBody:values[2*index+1]}]))
+}
 export function summarize(report, expected=''){
   if(!report||!Array.isArray(report.suites)||!report.stats)throw new Error('Invalid Live QA report')
   if(expected&&!shaPattern.test(expected))throw new Error('Invalid expected revision')
@@ -35,7 +41,8 @@ export function summarize(report, expected=''){
         if(!projects.has(test.projectName)||!Array.isArray(test.results)||!test.results.length)throw new Error('Invalid Live QA test result')
         const results=test.results.map(result=>{
           if(!outcomes.has(result.status))throw new Error('Invalid Live QA status')
-          return {status:result.status,category:category(result)}
+          const pending=pendingTransport(result)
+          return {status:result.status,category:category(result),...(pending?{pending}:{})}
         })
         const last=test.results.at(-1)
         // On the revision test, the checked runner prints one strict SHA line.
@@ -60,7 +67,7 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
     const result=summarize(JSON.parse(fs.readFileSync(process.argv[2],'utf8')),process.env.E2E_EXPECTED_REVISION||'')
     fs.writeFileSync(process.argv[3],JSON.stringify(result,null,2)+'\n')
     console.log(`Live QA: ${result.passed}/${result.total} passed; flaky=${result.flaky}; complete=${result.complete}`)
-    for(const t of result.tests)console.log(`${t.project} ${t.id}: ${t.results.map(r=>r.status+'('+r.category+')').join(', ')}${t.revision?' revision='+t.revision:''}`)
+    for(const t of result.tests)console.log(`${t.project} ${t.id}: ${t.results.map(r=>r.status+'('+r.category+')'+(r.pending?' '+JSON.stringify(r.pending):'')).join(', ')}${t.revision?' revision='+t.revision:''}`)
     if(!result.complete||result.passed!==10)process.exitCode=1
   }catch{console.error('Live QA safe summary unavailable or invalid');process.exitCode=1}
 }

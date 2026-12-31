@@ -3739,7 +3739,7 @@ def layout_audit_id(commit_id: UUID) -> UUID:
 
 def public_board_changes(changes: list) -> list:
     return [{key: value for key, value in change.items()
-             if key not in {"_layout_receipt", "_layout_parent", "_implementation_mappings"}}
+             if key not in {"_layout_receipt", "_layout_parent", "_implementation_mappings", "_adr_record"}}
             if isinstance(change, dict) else change for change in changes]
 
 
@@ -4872,3 +4872,7 @@ def publish_technical_decision(decision_id: UUID, payload: TechnicalDecisionTran
 # Export canonical architecture snapshots without modifying or duplicating the register.
 from .architecture_document import router as architecture_document_router
 app.include_router(architecture_document_router)
+
+# Revision-bound architecture decision rationale, isolated from the live registry.
+from .decision_adr import router as decision_adr_router
+app.include_router(decision_adr_router)

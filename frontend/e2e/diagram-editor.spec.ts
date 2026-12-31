@@ -1048,6 +1048,26 @@ for(const mode of ['name filter','neighboring systems'])test('diagram keeps loca
     const layout=await page.request.put(api+'/board/layout/'+system,{data:{positions:{[locals[0].id]:{x:1500,y:210}}}})
     expect(layout.ok(),await layout.text()).toBe(true)
   }
+  if(mode==='neighboring systems')await page.addInitScript(()=>{
+    const native=window.ResizeObserver
+    const pending:Array<()=>void>=[]
+    let paused=false
+    Object.defineProperty(window,'__pauseNodeResize',{value:()=>{paused=true}})
+    Object.defineProperty(window,'__resumeNodeResize',{value:()=>{paused=false;pending.splice(0).forEach(run=>run())}})
+    window.ResizeObserver=class extends native{
+      constructor(callback:ResizeObserverCallback){
+        super((entries,observer)=>{
+          const nodes=entries.filter(entry=>entry.target.matches('.miniArchitecture .react-flow__node'))
+          const other=entries.filter(entry=>!nodes.includes(entry))
+          if(other.length)callback(other,observer)
+          if(nodes.length){
+            if(paused)pending.push(()=>callback(nodes.filter(entry=>entry.target.isConnected),observer))
+            else callback(nodes,observer)
+          }
+        })
+      }
+    }
+  })
   await page.goto('/components?system='+system)
   await page.getByRole('group',{name:'Представление компонентов'}).getByRole('button',{name:'Схема',exact:true}).click()
   const viewer=page.locator('.miniArchitecture[data-active-graph="infrastructure"]')
@@ -1080,10 +1100,30 @@ for(const mode of ['name filter','neighboring systems'])test('diagram keeps loca
   const adjacent=page.getByRole('checkbox',{name:'Смежные ИС'})
   await adjacent.check()
   await expect(node(external)).toBeVisible()
-  await expect(viewer.locator('.react-flow__edge')).toHaveCount(1)
+  const edge=viewer.locator('.react-flow__edge')
+  await expect(edge).toHaveCount(1)
+  const edgeId=await edge.getAttribute('data-id')
+  expect(edgeId).toContain(locals[0].id)
+  expect(edgeId).toContain(external)
   expect(await Promise.all(locals.map(row=>point(row.id)))).toEqual(originals)
   expect((await point(external))[0]).toBeGreaterThan(Math.max(...originals.map(([x])=>x))+245)
+  // Opening unrelated controls triggers parent renders, not new node geometry.
+  const views=page.getByRole('button',{name:'Сохранённые виды',exact:false})
+  // Existing measured nodes should retain their edge even when a fresh
+  // ResizeObserver delivery is delayed. This does not fake any geometry.
+  await page.evaluate(()=>(window as unknown as {__pauseNodeResize:()=>void}).__pauseNodeResize())
+  for(let n=0;n<3;n++){
+    await views.click()
+    await expect(edge).toHaveCount(1)
+    await expect(edge).toHaveAttribute('data-id',edgeId!)
+    await expect(edge.locator('path.react-flow__edge-path')).toHaveAttribute('d',/^M.+/)
+    expect(await Promise.all(locals.map(row=>point(row.id)))).toEqual(originals)
+    await views.click()
+    await expect(edge).toHaveCount(1)
+  }
+  await page.evaluate(()=>(window as unknown as {__resumeNodeResize:()=>void}).__resumeNodeResize())
   await adjacent.uncheck()
+  await expect(edge).toHaveCount(0)
   await expect(node(external)).toHaveCount(0)
   expect(await Promise.all(locals.map(row=>point(row.id)))).toEqual(originals)
 })

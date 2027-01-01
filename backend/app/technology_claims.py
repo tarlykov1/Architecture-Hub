@@ -61,3 +61,23 @@ def technology_claims(technologies, observations, sources, links, now=None):
             "reachability_disagreement": len(reachability) > 1,
             "passport_disagreement": bool(item.version.strip() and any(v != item.version.strip() for v in versions))}
     return result
+
+
+def system_claim_coverage(technologies, claims):
+    """Count each registered technology once by its exact owning system.
+
+    Coverage means at least one active fresh nonblank field, not confirmation
+    or complete scrutiny. No claims and no registered technologies are distinct.
+    The conflict count includes disagreements with the declared passport value.
+    """
+    totals = defaultdict(lambda: {"registered": 0, "observed": 0, "conflicting": 0})
+    for item in technologies:
+        summary = totals[str(item.system_id)]
+        summary["registered"] += 1
+        entry = claims[str(item.id)]
+        if any(c["active"] and c["fresh"] for c in entry["claims"]):
+            summary["observed"] += 1
+        if any(entry[key] for key in ("version_disagreement", "reachability_disagreement",
+                                      "passport_disagreement")):
+            summary["conflicting"] += 1
+    return dict(totals)

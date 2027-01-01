@@ -3,7 +3,7 @@ from types import SimpleNamespace as N
 from uuid import uuid4
 from fastapi.testclient import TestClient
 from app.main import app
-from app.technology_claims import technology_claims
+from app.technology_claims import technology_claims, system_claim_coverage
 from test_system_technology_inventory import ADMIN, VIEWER, create
 
 
@@ -62,6 +62,21 @@ def test_source_claims_real_api_read_only_filter_and_scope():
         assert res["items"][0]["observed_version"]=="v1" and not res["items"][0]["version_mismatch"]
         assert res["items"][0]["source_claims"]==entry
         assert client.get("/api/technology-inventory",params={"q":"distinct-v2","conflicts_only":True},headers=VIEWER).json()["items"][0]["id"]==tech["id"]
+        # Scorecard aggregates only registered technology IDs, not observation rows.
+        quality=client.get("/api/cmdb/quality",headers=VIEWER)
+        assert quality.status_code==200,quality.text
+        quality=quality.json()
+        row=next(row for row in quality["items"] if row["ci_id"]=="system:"+system["id"])
+        other_row=next(row for row in quality["items"] if row["ci_id"]=="system:"+other["id"])
+        assert row["technology_claims"]=={"registered":2,"observed":1,"conflicting":1}
+        assert other_row["technology_claims"]=={"registered":0,"observed":0,"conflicting":0}
+        assert not row["verified"]  # Conflicting observations don't verify the CI.
+        assert quality["required_fields"]==sum(r["required_fields"] for r in quality["items"])
+        assert quality["filled_required_fields"]==sum(r["filled_required_fields"] for r in quality["items"])
+        assert quality["technology_claims"]["conflicting"]==sum(r["technology_claims"]["conflicting"] for r in quality["items"] if r["technology_claims"] is not None)
+        assert all(r["technology_claims"] is None for r in quality["items"] if not r["ci_id"].startswith("system:"))
+        assert "distinct-v2" not in str(row["technology_claims"])
+        assert client.get("/api/cmdb/quality").status_code==401
         # Revoking a link changes eligibility, not the original claim or passport.
         assert client.delete("/api/monitoring/links/"+links[0]["id"],headers=ADMIN).status_code==204
         after=client.get(root+"/technology-source-claims",headers=VIEWER).json()[tech["id"]]
@@ -71,3 +86,21 @@ def test_source_claims_real_api_read_only_filter_and_scope():
         assert client.get("/api/technology-inventory",params={"q":name,"conflicts_only":True},headers=VIEWER).json()["count"]==0
         assert next(row for row in client.get(root+"/technologies",headers=VIEWER).json() if row["id"]==tech["id"])==tech
         assert {p["id"] for p in client.get(root+"/technology-observations",headers=VIEWER).json()}=={p["id"] for p in reports}
+
+        updated=client.get("/api/cmdb/quality?stale_days=30",headers=VIEWER).json()
+        updated_row=next(r for r in updated["items"] if r["ci_id"]==row["ci_id"])
+        assert updated_row["technology_claims"]=={"registered":2,"observed":1,"conflicting":0}
+        assert updated_row["verified"]==row["verified"]
+        assert updated_row["filled_required_fields"]==row["filled_required_fields"]
+
+
+def test_claim_coverage_counts_unique_ids_not_fields_and_keeps_unknown():
+    s1,s2=uuid4(),uuid4()
+    tech=[N(id=uuid4(),system_id=s1),N(id=uuid4(),system_id=s1),N(id=uuid4(),system_id=s2)]
+    base={"claims":[],"version_disagreement":False,"reachability_disagreement":False,"passport_disagreement":False}
+    claims={str(t.id):dict(base) for t in tech}
+    claims[str(tech[0].id)]={**base,"claims":[{"active":True,"fresh":True},{"active":True,"fresh":True}],"version_disagreement":True,"reachability_disagreement":True,"passport_disagreement":True}
+    claims[str(tech[1].id)]={**base,"claims":[{"active":True,"fresh":False},{"active":False,"fresh":True}]}
+    assert system_claim_coverage(tech,claims)=={
+        str(s1):{"registered":2,"observed":1,"conflicting":1},
+        str(s2):{"registered":1,"observed":0,"conflicting":0}}

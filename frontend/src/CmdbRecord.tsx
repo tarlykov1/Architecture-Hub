@@ -2,7 +2,7 @@ import {useEffect,useState} from 'react'
 import CmdbCatalog from './CmdbCatalog'
 
 type RecordData={
-  ci_id:string;name:string;ci_class:string;revision:number
+  ci_id:string;name:string;ci_class:string;registry_kind?:string;revision:number
   lifecycle:string;owner:string;technical_owner:string;criticality:string
   source_system:string;source_record_id:string;verification_status:string
   verified_at:string|null;notes:string;evidence:string;updated_at:string|null
@@ -127,6 +127,7 @@ export default function CmdbRecord({ciId,request,canEdit,canManageSchema}:Props)
         <dl>
           <div><dt>ID КЕ</dt><dd style={{overflowWrap:'anywhere'}}>{record.ci_id}</dd></div>
           <div><dt>Класс</dt><dd>{currentClass?.label||record.ci_class}</dd></div>
+          {record.registry_kind&&<div><dt>Вид записи реестра</dt><dd>{({zone:'Зона',vlan:'VLAN',vrf:'VRF',technical_flow:'Технический поток'} as Record<string,string>)[record.registry_kind]||record.registry_kind}</dd></div>}
           <div><dt>Жизненный цикл</dt><dd>{lifecycleLabels[record.lifecycle]||record.lifecycle}</dd></div>
           <div><dt>Владелец</dt><dd>{record.owner||'Не указан'}</dd></div>
           <div><dt>Технический ответственный</dt><dd>{record.technical_owner||'Не указан'}</dd></div>

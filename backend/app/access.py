@@ -31,6 +31,12 @@ def classify(path: str) -> str | None:
         return "decisions"
     if path in ("/api/metamodel/relation-types", "/api/metamodel/relation-audit"):
         return "systems"  # Read-only typed link contract; no mutation endpoint.
+    # New typed metadata passports inherit the existing owning registry
+    # grant. Other CMDB routes retain the legacy systems grant.
+    if path.startswith("/api/cmdb/records/flow:"):
+        return "flows"
+    if path.startswith("/api/cmdb/records/segment:"):
+        return "networks"
     if path.startswith("/api/cmdb/"):
         return "systems"  # Same read permissions as the underlying system register.
     if path == "/api/technology-inventory":

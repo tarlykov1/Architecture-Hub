@@ -19,7 +19,7 @@ const builtInFields=[
 ] as const
 const layers=[
   ['application','Прикладной'],['platform','Платформенный'],
-  ['infrastructure','Инфраструктура'],['business','Бизнес'],
+  ['infrastructure','Инфраструктура'],['business','Бизнес'],['data','Данные'],['network','Сеть'],
 ] as const
 const kinds=[
   ['supplies_data_to','Передаёт данные'],['integrates_with','Интегрируется'],

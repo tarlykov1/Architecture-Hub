@@ -1740,6 +1740,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   const flowTools=<div className="flowToolsActions workspaceActionBar" role="group" aria-label="Действия с данными и маршрутом">
     <button onClick={()=>flowAction('attributes')}>Атрибуты</button>
     <button onClick={()=>flowAction('data')}>Данные</button>
+    {tokenReady&&canSee('systems')&&canSee('flows')&&currentFlow&&<button type="button" disabled={flowEditMode||registryBusy} onClick={()=>setCmdbPassportId('flow:'+currentFlow.id)}>Управление КЕ</button>}
     {canSee('networks')&&<><button onClick={()=>flowAction('route')}>Маршрут</button>
     <button onClick={()=>flowAction('security')}>СЗИ</button></>}
   </div>
@@ -1897,6 +1898,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
      return <p key={nic.id}>{component?.name} · {objects.find(o=>o.id===component?.system_id)?.name} · {nic.name} {nic.ip_address}</p>
    })}
    {!networkInterfaces.length&&<p>Привязанных интерфейсов нет.</p>}
+   {tokenReady&&canSee('systems')&&canSee('networks')&&['zone','vlan','vrf'].includes(currentNetwork.kind)&&<button type="button" disabled={registryBusy} onClick={()=>setCmdbPassportId('segment:'+currentNetwork.id)}>Управление КЕ</button>}
    {tokenReady&&canSee('knowledge')&&<WikiLinksDisclosure key={'segment:'+currentNetwork.id} entityType="segment" entityId={currentNetwork.id} entityName={currentNetwork.name} configured={wikiConfigured} publicUrl={wikiPublicUrl||import.meta.env.VITE_WIKI_URL||''} canEdit={canWrite('knowledge')} request={request}/>}
 
  </RegistrySelection>}</div>}
@@ -1953,8 +1955,8 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
           <label className="mobileFullSystemTable"><input type="checkbox" checked={fullSystemTable} onChange={event=>setFullSystemTable(event.target.checked)}/> Все столбцы реестра</label>
         </div></div>}
         {qualityOpen&&!equipmentOpen&&!systemsShowTechnologyInventory&&tokenReady&&canSee('systems')&&<CmdbQuality request={request} refreshKey={qualityRefresh} canManageSchema={canWrite('systems')&&authProfile?.auth_kind!=='open_access'&&(authProfile?.role==='admin'||authProfile?.auth_kind==='development')}
-          canOpen={key=>{const [kind,id]=key.split(':');return kind==='system'?objects.some(o=>o.id===id):kind==='component'&&canSee('infrastructure')?infra.some(o=>o.id===id):kind==='process'&&canSee('business')&&processes.some(o=>o.id===id)}}
-          onOpen={key=>{const [kind,id]=key.split(':');if(!leaveWorkspace())return;setQualityOpen(true);if(kind==='component'){setComponentInspectId(id);setComponentInspectTab('governance')}else if(kind==='system'||kind==='process'){setCmdbPassportId(key)}}}/>}
+          canOpen={key=>{const [kind,id]=key.split(':');return kind==='system'?objects.some(o=>o.id===id):kind==='component'&&canSee('infrastructure')?infra.some(o=>o.id===id):kind==='process'?canSee('business')&&processes.some(o=>o.id===id):kind==='flow'?canSee('flows')&&flows.some(o=>o.id===id):kind==='segment'&&canSee('networks')&&segments.some(o=>o.id===id&&['zone','vlan','vrf'].includes(o.kind))}}
+          onOpen={key=>{const [kind,id]=key.split(':');if(!leaveWorkspace())return;setQualityOpen(true);if(kind==='component'){setComponentInspectId(id);setComponentInspectTab('governance')}else if(kind==='system'||kind==='process'||kind==='flow'&&canSee('flows')||kind==='segment'&&canSee('networks')){setCmdbPassportId(key)}}}/>}
         {equipmentOpen&&canSee('networks') ? <NetworkPathCatalog inventory initialAssetId={inventoryAssetId} systems={objects} canEditAssets={canWrite('networks')} request={request} flows={flows} components={infra} interfaces={nics} segments={segments} initialFlowId={selectedFlow} onClose={()=>setEquipmentOpen(false)}/> : systemsShowTechnologyInventory ? <TechnologyInventory request={request} onOpenSystem={id=>{setSystemsShowTechnologyInventory(false);setSelected(id);setInspectorOpen(true);setPanelTab('technologies')}}/> : <div className="systemsTableWrap">
                 <table className="workspaceTable systemsTable"><thead><tr><th>Система</th><th>Тип</th><th>Статус</th><th>ПДн</th><th>УЗ ПДн</th><th>Класс ГИС</th><th>Внутренний класс ИБ</th><th>Компоненты</th><th>Действия</th></tr></thead><tbody>
           {registrySystems.map(o=><tr key={o.id} className={inspectorOpen && selected === o.id ? 'inspectedRow' : undefined}><td><button type="button" className="systemNameLink entityName" onClick={()=>{setSelected(o.id);setInspectorOpen(true);setPanelTab('overview')}}><span className="systemNameWithLogo"><SystemLogo size="small" logo={logoFromAttributes(o.attributes)}/>{o.name}</span></button>{o.description&&<small className="systemDescription">{o.description}</small>}</td><td>{o.kind==='system'?'ИС':o.kind||'ИС'}</td><td><span className="tag">{({active:'Действует',draft:'Черновик',planned:'Планируется',retired:'Выведена'} as Record<string,string>)[o.status]||o.status||'Не указан'}</span></td><td><SystemSecurityMarker profile={readSystemSecurity(o.attributes)}/></td><td>{readSystemSecurity(o.attributes).personal_data==='yes'?pdnLevelLabel(readSystemSecurity(o.attributes).pdn_level):'—'}</td><td>{gisClassLabel(readSystemSecurity(o.attributes).gis_class)}</td><td>{readSystemSecurity(o.attributes).internal_class||'—'}</td><td>{infra.filter(i=>i.system_id===o.id).length}</td><td><div className="systemRowActions"><button type="button" onClick={()=>{setSelected(o.id);setInspectorOpen(true);setPanelTab('overview')}}>Паспорт</button><button type="button" onClick={()=>{if(!leaveWorkspace())return;setViewSystem(o.id);setComponentView('diagram');setLayer('infrastructure');setInspectorOpen(false)}}>Компоненты</button>{canSee('infrastructure')&&<button onClick={()=>openResourceMap(o.id)}>Ресурсная карта</button>}{canSee('home')&&<button type="button" onClick={()=>openSystemDependencies(o.id)}>Схема зависимостей</button>}</div></td></tr>)}
@@ -2321,9 +2323,12 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
       })}/>}
     {cmdbPassportId&&tokenReady&&canSee('systems')&&(()=>{
       const [kind,id]=cmdbPassportId.split(':')
-      const row=kind==='system'?objects.find(o=>o.id===id):kind==='process'&&canSee('business')?processes.find(o=>o.id===id):undefined
+      const row=kind==='system'?objects.find(o=>o.id===id):kind==='process'&&canSee('business')?processes.find(o=>o.id===id):
+        kind==='flow'&&canSee('flows')?flows.find(o=>o.id===id):
+        kind==='segment'&&canSee('networks')?segments.find(o=>o.id===id&&['zone','vlan','vrf'].includes(o.kind)):undefined
+      const editLayer=kind==='flow'?'flows':kind==='segment'?'networks':'systems'
       return row?<CmdbPassportDrawer key={cmdbPassportId} ciId={cmdbPassportId} name={row.name} request={request}
-        canEdit={canWrite('systems')} canManageSchema={canWrite('systems')&&(authProfile?.role==='admin'||authProfile?.auth_kind==='development')}
+        canEdit={canWrite(editLayer)} canManageSchema={canWrite('systems')&&(authProfile?.role==='admin'||authProfile?.auth_kind==='development')}
         onClose={()=>{setCmdbPassportId('');setQualityRefresh(v=>v+1)}}/>:null
     })()}
     {businessEditorOpen&&<div className="editorBackdrop" onClick={()=>!businessSaving&&setBusinessEditorOpen(false)}><div className="editorDialog architectureDrawer" role="dialog" aria-modal="true" aria-label="Редактор бизнес-процесса" onClick={e=>e.stopPropagation()}><DrawerHeader context={processes.find(p=>p.id===businessEditId)?.name}

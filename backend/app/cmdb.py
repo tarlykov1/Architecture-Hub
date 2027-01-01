@@ -164,6 +164,10 @@ def potential_impact(graph: dict, ci_id: str, depth: int = 3,
 
 # Declarative CMDB class policies. Existing unknown kinds remain visible and are
 # never reclassified silently. This catalog does not mutate inventory data.
+SEGMENT_KINDS = {"zone", "vlan", "vrf"}
+NETWORK_SEGMENT_CI_CLASS = "network_segment"
+FLOW_CI_CLASS = "technical_flow"
+
 CI_CLASSES = [
     {"id": "application", "label": "Информационная система", "layer": "application",
      "required": ["owner", "technical_owner", "criticality", "lifecycle"]},
@@ -179,6 +183,10 @@ CI_CLASSES = [
      "required": ["technical_owner", "lifecycle"]},
     {"id": "business_process", "label": "Бизнес-процесс", "layer": "business",
      "required": ["owner", "criticality", "lifecycle"]},
+    {"id": FLOW_CI_CLASS, "label": "Технический поток данных", "layer": "data",
+     "required": ["owner", "technical_owner", "criticality", "lifecycle"]},
+    {"id": NETWORK_SEGMENT_CI_CLASS, "label": "Сетевой сегмент", "layer": "network",
+     "required": ["technical_owner", "criticality", "lifecycle"]},
 ]
 
 LIFECYCLE_STATES = ["planned", "active", "maintenance", "retired"]

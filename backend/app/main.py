@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse
 from fastapi.encoders import jsonable_encoder
 from .access import access_middleware, configured_keys, ROLE_ACCESS
 from .password_auth import configured_password_auth, check_password, issue_session, issue_user_session, login_allowed, record_login_attempt, SESSION_SECONDS, make_password_hash
-from .cmdb import ci_graph, potential_impact, CI_CLASSES, LIFECYCLE_STATES, LIFECYCLE_TRANSITIONS, CRITICALITY_LEVELS, VERIFICATION_STATES
+from .cmdb import ci_graph, potential_impact, CI_CLASSES, FLOW_CI_CLASS, NETWORK_SEGMENT_CI_CLASS, SEGMENT_KINDS, LIFECYCLE_STATES, LIFECYCLE_TRANSITIONS, CRITICALITY_LEVELS, VERIFICATION_STATES
 from .cmdb_catalog import validate_class_schema, validate_custom_values, missing_required, assess_relation, RELATION_KINDS
 from .cmdb_portfolio import PORTFOLIO_FIELDS, portfolio_schema, portfolio_row
 from .architecture_metamodel import get_logical_relation_types, logical_relation_validation_error, summarize_legacy_relations
@@ -242,7 +242,7 @@ class InfrastructureItem(Base):
 
 
 class CmdbRecord(Base):
-    """Versioned configuration metadata layered over canonical IS/component/process records."""
+    """Versioned configuration metadata layered over canonical registry records."""
     __tablename__ = "cmdb_records"
     ci_id: Mapped[str] = mapped_column(String(90), primary_key=True)
     lifecycle: Mapped[str] = mapped_column(String(30), default="unknown")
@@ -895,7 +895,7 @@ class CmdbFieldDef(BaseModel):
 class CmdbClassInput(BaseModel):
     expected_revision: int = Field(ge=0)
     label: str = Field(min_length=1, max_length=120)
-    layer: str = Field(pattern=r"^(application|platform|infrastructure|business)$")
+    layer: str = Field(pattern=r"^(application|platform|infrastructure|business|data|network)$")
     required: list[str] = Field(default_factory=list, max_length=40)
     fields: list[CmdbFieldDef] = Field(default_factory=list, max_length=30)
     enabled: bool = True
@@ -988,7 +988,12 @@ def _cmdb_data(db: Session) -> dict:
     )
     overlays = {row.ci_id: row for row in db.scalars(select(CmdbRecord)).all()}
     catalog_revisions = {item["id"]: item["revision"] for item in _catalog_classes(db)}
-    for node in graph["nodes"]:
+    _apply_cmdb_overlays(graph["nodes"], overlays, catalog_revisions)
+    return graph
+
+
+def _apply_cmdb_overlays(nodes, overlays, catalog_revisions):
+    for node in nodes:
         record = overlays.get(node["id"])
         node["verification_status"] = "unverified"
         node["revision"] = 0
@@ -1009,7 +1014,7 @@ def _cmdb_data(db: Session) -> dict:
                 "source_record_id": record.source_record_id or None,
                 "revision": record.revision,
             })
-    return graph
+
 
 
 def _cmdb_node(db: Session, ci_id: str) -> dict:
@@ -1028,6 +1033,59 @@ def _cmdb_node(db: Session, ci_id: str) -> dict:
     return {"ci_id": kind + ":" + str(item_id), "name": item.name,
             "ci_class": "application" if kind == "system" else
                         "business_process" if kind == "process" else item.kind}
+
+
+def _metadata_node(db: Session, ci_id: str, request: Request) -> dict:
+    """Resolve a typed metadata passport without adding new graph identities.
+
+    Check the owning registry grant before looking up any ID, including
+    history/verification. Existing system/component/process metadata remains
+    on the old access contract and relationship-preview resolver.
+    """
+    prefix, _, raw_id = ci_id.partition(":")
+    if prefix not in {"flow", "segment"}:
+        return _cmdb_node(db, ci_id)
+    layer = "flows" if prefix == "flow" else "networks"
+    role = getattr(request.state, "role", "development")
+    if role != "development":
+        grant = ROLE_ACCESS.get(role, {}).get(layer)
+        if grant not in {"read", "write"} or (request.method not in {"GET", "HEAD"} and grant != "write"):
+            raise HTTPException(403, "Insufficient permissions for " + layer)
+    try:
+        item_id = UUID(raw_id)
+    except (ValueError, TypeError):
+        raise HTTPException(404, "Configuration item not found")
+    item = db.get(DataFlow if prefix == "flow" else NetworkSegment, item_id)
+    ci_class = FLOW_CI_CLASS if prefix == "flow" else NETWORK_SEGMENT_CI_CLASS if item and item.kind in SEGMENT_KINDS else None
+    if item is None or ci_class is None:
+        raise HTTPException(404, "Configuration item not found")
+    return {"ci_id": prefix + ":" + str(item_id), "name": item.name, "ci_class": ci_class,
+            "registry_kind": "technical_flow" if prefix == "flow" else item.kind}
+
+
+def _additional_quality_nodes(db: Session, request: Request) -> list[dict]:
+    """Only add exact flow/segment records readable by the current role.
+
+    Do not add these to the impact graph: an exchange is an edge there and
+    segment membership is not proof of a physical traffic path.
+    """
+    role = getattr(request.state, "role", "development")
+    def allowed(layer):
+        return role == "development" or ROLE_ACCESS.get(role, {}).get(layer) in {"read", "write"}
+
+    nodes = []
+    def add(prefix, item, ci_class):
+        nodes.append({"id": prefix + ":" + str(item.id), "name": item.name,
+                      "ci_class": ci_class, "lifecycle": "unknown", "owner": None,
+                      "criticality": None, "source": "architecture_hub"})
+    if allowed("flows"):
+        for flow in db.scalars(select(DataFlow)):
+            add("flow", flow, FLOW_CI_CLASS)
+    if allowed("networks"):
+        for segment in db.scalars(select(NetworkSegment)):
+            if segment.kind in SEGMENT_KINDS:
+                add("segment", segment, NETWORK_SEGMENT_CI_CLASS)
+    return sorted(nodes, key=lambda node: (node["ci_class"], node["name"], node["id"]))
 
 
 def _cmdb_snapshot(record: CmdbRecord | None) -> dict:
@@ -1366,8 +1424,8 @@ def cmdb_impact(request: Request, ci_id: str = Query(min_length=1, max_length=12
 
 
 @app.get("/api/cmdb/records/{ci_id}")
-def read_cmdb_record(ci_id: str, db: Session = Depends(db_session)):
-    node = _cmdb_node(db, ci_id)
+def read_cmdb_record(ci_id: str, request: Request, db: Session = Depends(db_session)):
+    node = _metadata_node(db, ci_id, request)
     record = db.get(CmdbRecord, node["ci_id"])
     snapshot = _cmdb_snapshot(record)
     if (record and record.verification_status == "verified" and
@@ -1378,8 +1436,8 @@ def read_cmdb_record(ci_id: str, db: Session = Depends(db_session)):
 
 
 @app.get("/api/cmdb/records/{ci_id}/history")
-def cmdb_record_history(ci_id: str, db: Session = Depends(db_session)):
-    node = _cmdb_node(db, ci_id)
+def cmdb_record_history(ci_id: str, request: Request, db: Session = Depends(db_session)):
+    node = _metadata_node(db, ci_id, request)
     records = db.scalars(select(CmdbRecordAudit).where(
         CmdbRecordAudit.ci_id == node["ci_id"]
     ).order_by(CmdbRecordAudit.revision.desc()).limit(100)).all()
@@ -1394,7 +1452,7 @@ def cmdb_record_history(ci_id: str, db: Session = Depends(db_session)):
 @app.put("/api/cmdb/records/{ci_id}")
 def write_cmdb_record(ci_id: str, payload: CmdbRecordInput,
                       request: Request, db: Session = Depends(db_session)):
-    node = _cmdb_node(db, ci_id)
+    node = _metadata_node(db, ci_id, request)
     key = node["ci_id"]
     record = db.get(CmdbRecord, key)
     previous = _cmdb_snapshot(record)
@@ -1455,7 +1513,7 @@ def write_cmdb_record(ci_id: str, payload: CmdbRecordInput,
 @app.post("/api/cmdb/records/{ci_id}/verify")
 def verify_cmdb_record(ci_id: str, payload: CmdbVerificationInput,
                        request: Request, db: Session = Depends(db_session)):
-    node = _cmdb_node(db, ci_id)
+    node = _metadata_node(db, ci_id, request)
     key = node["ci_id"]
     record = db.get(CmdbRecord, key)
     if record is None:
@@ -1494,11 +1552,14 @@ def verify_cmdb_record(ci_id: str, payload: CmdbVerificationInput,
 
 
 @app.get("/api/cmdb/quality")
-def cmdb_quality(stale_days: int = Query(default=90, ge=1, le=3650),
+def cmdb_quality(request: Request, stale_days: int = Query(default=90, ge=1, le=3650),
                  db: Session = Depends(db_session)):
     graph = _cmdb_data(db)
     required = {item["id"]: item for item in _catalog_classes(db)}
     overlays = {row.ci_id: row for row in db.scalars(select(CmdbRecord)).all()}
+    additional = _additional_quality_nodes(db, request)
+    _apply_cmdb_overlays(additional, overlays, {key: cls["revision"] for key, cls in required.items()})
+    graph["nodes"].extend(additional)
     now = datetime.now(timezone.utc)
     # Same existing systems read grant as the technology inventory, no
     # source names, values, links or credentials returned in the scorecard.

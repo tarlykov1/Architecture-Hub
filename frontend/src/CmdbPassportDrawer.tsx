@@ -33,7 +33,7 @@ export default function CmdbPassportDrawer({ciId,name,canEdit,canManageSchema,re
         }
       }}>
       <DrawerHeader context="Управление конфигурационной единицей" title={name} onClose={close} closeLabel="Закрыть паспорт КЕ"/>
-      <p className="hint">Данные управления КЕ и подтверждение хранятся отдельно от технического паспорта и бизнес-процесса.</p>
+      <p className="hint">Данные управления КЕ и подтверждение хранятся отдельно от исходного реестра. Подтверждение КЕ не изменяет техническую достоверность или маршруты.</p>
       <CmdbRecord key={ciId} ciId={ciId} request={request} canEdit={canEdit} canManageSchema={canManageSchema}/>
     </section>
   </div>

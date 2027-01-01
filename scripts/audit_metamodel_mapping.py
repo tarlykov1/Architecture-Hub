@@ -45,7 +45,8 @@ FIXED_CLASSES = {
     "business_categories": "business_category", "business_processes": "business_process",
     "process_systems": "process_system_link", "cmdb_records": "metadata_overlay",
 }
-PREFIX_TABLE = {"system": "objects", "component": "infrastructure_items", "process": "business_processes"}
+PREFIX_TABLE = {"system": "objects", "component": "infrastructure_items", "process": "business_processes",
+                "flow": "data_flows", "segment": "network_segments"}
 
 
 def _uuid(value) -> str | None:
@@ -205,7 +206,8 @@ def inspect_mapping(path: Path, include_ids: bool = False) -> tuple[dict, int]:
                     findings.add("orphan_or_invalid_overlay_target")
             # Build exact canonical CMDB keys for subsequent overlay rows.
             if canonical_id and ((table == "objects" and raw_id in systems) or
-                                 table in {"infrastructure_items", "business_processes"}):
+                                 table in {"infrastructure_items", "business_processes", "data_flows"} or
+                                 (table == "network_segments" and kind in SEGMENT_CLASSES)):
                 prefix = next(key for key, value in PREFIX_TABLE.items() if value == table)
                 cmdb_ids[f"{prefix}:{canonical_id}"] = True
             for finding in findings:

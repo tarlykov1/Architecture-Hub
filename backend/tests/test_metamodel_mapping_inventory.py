@@ -201,3 +201,28 @@ def test_component_hierarchy_inventory_accepts_valid_nested_tree(tmp_path, monke
     report, status = _auditor().inspect_mapping(path)
     assert status == 0 and report["issues"] == {}, report
     assert path.read_bytes() == before
+
+
+def test_mapping_recognizes_exact_flow_and_segment_overlay_identities(tmp_path, monkeypatch):
+    path = tmp_path / "synthetic-typed-overlays.sqlite"
+    system, _, _ = _seed(path, monkeypatch)
+    with sqlite3.connect(path) as db:
+        raw_flow = db.execute("SELECT id FROM data_flows").fetchone()[0]
+        from uuid import UUID
+        flow_id = UUID(raw_flow)
+    engine = create_engine("sqlite:///" + str(path))
+    with Session(engine) as db:
+        db.add_all([CmdbRecord(ci_id=f"flow:{flow_id}"), CmdbRecord(ci_id=f"segment:{system}")])
+        db.commit()
+    engine.dispose()
+    before = path.read_bytes()
+    report, status = _auditor().inspect_mapping(path)
+    assert status == 0, report
+    assert report["tables"]["cmdb_records"]["count"] == 3
+    assert path.read_bytes() == before
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE cmdb_records SET ci_id=? WHERE ci_id=?",
+                   (f"flow:{system}", f"flow:{flow_id}"))
+    report, status = _auditor().inspect_mapping(path)
+    assert status == 2, report
+    assert report["issues"] == {"orphan_or_invalid_overlay_target": 1}

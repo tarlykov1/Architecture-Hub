@@ -33,6 +33,10 @@ for (const width of [390, 1440]) {
     for (const [path, name] of sections) {
       await test.step(name, async () => {
         await page.goto(path)
+        // The technical decisions panel is keyed by the authenticated
+        // profile. Sample geometry only after that profile is rendered. The
+        // account button is present but intentionally hidden at 390px.
+        await expect(page.locator('.globalHeader button').filter({hasText:/^Пользователи$/})).toHaveCount(1)
         const header = page.locator('header.sectionHeader')
         const title = header.getByRole('heading', {name, exact:true})
         await expect(title).toBeVisible()

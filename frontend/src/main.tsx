@@ -627,6 +627,7 @@ function App() {
   }
   const [personalViews,setPersonalViews]=useState<{owner:string;views:PersonalView[]}>({owner:'',views:[]})
   const [pendingPersonalView,setPendingPersonalView]=useState(()=>readPersonalViewId(location.search))
+  const replaceRestoredPersonalUrl=useRef(false)
   const [activePersonalLink,setActivePersonalLink]=useState<{id:string;layer:Section}|null>(null)
   const [personalViewError,setPersonalViewError]=useState('')
   const [viewCollectionsReady,setViewCollectionsReady]=useState(false)
@@ -735,7 +736,7 @@ function App() {
     // Links from bookmarks and old tabs must not open a workspace outside
     // this account's grants; server checks still enforce the real boundary.
     if(!canOpenSection(authProfile,true,layer)){
-      resetWorkspacePanels();setHomeEntry('business');setLayer('home');setViewSystem('')
+      resetWorkspacePanels();setHomeEntry('business');setLayer('home');setViewSystem('');setPendingPersonalView('')
     }
     if(!canAccess(authProfile,true,'diagrams','write'))setDiagramEditMode(false)
     if(!canAccess(authProfile,true,'flows','write'))setFlowEditMode(false)
@@ -745,7 +746,7 @@ function App() {
     let active=true
     request<AuthProfile>('/api/auth/me')
       .then(profile=>{if(active)setAuthProfile(profile)})
-      .catch(()=>{if(active)setAuthProfile(null)})
+      .catch(()=>{if(active){setAuthProfile(null);if(readPersonalViewId(location.search))setError('Не удалось проверить доступ к личному виду.')}})
     return()=>{active=false}
   },[tokenReady])
   const [wikiConfigured,setWikiConfigured]=useState(false)
@@ -771,13 +772,29 @@ function App() {
 
   const refresh = useCallback(async () => {
     setFlowCollectionLoaded(false);setViewCollectionsReady(false)
-    const [o, r, d] = await Promise.all([
-      permittedCollection<Obj>('/api/objects'),
-      permittedCollection<Rel>('/api/relations'),
-      permittedCollection<Diagram>('/api/diagrams'),
-    ])
-    setObjects(o); setRelations(r); setDiagrams(d)
-    const [i,f] = await Promise.all([permittedCollection<Infra>('/api/infra'),permittedCollection<Flow>('/api/flows')]); setInfra(i);setFlows(f);setFlowCollectionLoaded(true); const [net,interfaces]=await Promise.all([permittedCollection<Segment>('/api/networks'),permittedCollection<Nic>('/api/network-interfaces')]);setSegments(net);setNics(interfaces);const [cat,proc,links]=await Promise.all([permittedCollection<Category>('/api/business/categories'),permittedCollection<BusinessProcess>('/api/business/processes'),permittedCollection<BusinessLink>('/api/business/system-links')]);setCategories(cat);setProcesses(proc);setBusinessLinks(links);setViewCollectionsReady(true)
+    const loadBase=()=>Promise.all([permittedCollection<Obj>('/api/objects'),permittedCollection<Rel>('/api/relations'),permittedCollection<Diagram>('/api/diagrams')])
+    const loadComponents=()=>Promise.all([permittedCollection<Infra>('/api/infra'),permittedCollection<Flow>('/api/flows')])
+    const loadNetworks=()=>Promise.all([permittedCollection<Segment>('/api/networks'),permittedCollection<Nic>('/api/network-interfaces')])
+    const loadBusiness=()=>Promise.all([permittedCollection<Category>('/api/business/categories'),permittedCollection<BusinessProcess>('/api/business/processes'),permittedCollection<BusinessLink>('/api/business/system-links')])
+    let d:Diagram[]
+    // A direct personal bookmark needs all of its canonical context before
+    // rendering the section. Independent reads are parallel, and their data
+    // is published together so successive unscoped computations do not
+    // delay restoration on a large registry.
+    if(readPersonalViewId(location.search)){
+      const loadToken=accessToken,loadOpenAccess=openAccess
+      const [[o,r,diagrams],[i,f],[net,interfaces],[cat,proc,links]]=await Promise.all([loadBase(),loadComponents(),loadNetworks(),loadBusiness()])
+      if(loadToken!==accessToken||loadOpenAccess!==openAccess)return
+      d=diagrams
+      setObjects(o);setRelations(r);setDiagrams(d);setInfra(i);setFlows(f);setSegments(net);setNics(interfaces)
+      setCategories(cat);setProcesses(proc);setBusinessLinks(links);setFlowCollectionLoaded(true);setViewCollectionsReady(true)
+    }else{
+      const [o,r,diagrams]=await loadBase();d=diagrams
+      setObjects(o);setRelations(r);setDiagrams(d)
+      const [i,f]=await loadComponents();setInfra(i);setFlows(f);setFlowCollectionLoaded(true)
+      const [net,interfaces]=await loadNetworks();setSegments(net);setNics(interfaces)
+      const [cat,proc,links]=await loadBusiness();setCategories(cat);setProcesses(proc);setBusinessLinks(links);setViewCollectionsReady(true)
+    }
     if (d.length && !diagramId) {
       let preferred=''
       try{preferred=sessionStorage.getItem('architecture-hub:logical-diagram')||''}catch{/* Use the first available diagram. */}
@@ -787,13 +804,19 @@ function App() {
     }
   }, [diagramId])
 
-  useEffect(() => { refresh().catch(e => setError(e.message)) }, []) // initial load
+  const initialBookmarkLoad=useRef(false)
+  useEffect(() => {
+    // StrictMode replays mount effects. Do not fetch the complete registry
+    // twice for the same initial bookmark.
+    if(readPersonalViewId(location.search)){if(initialBookmarkLoad.current)return;initialBookmarkLoad.current=true}
+    refresh().catch(e => setError(e.message))
+  }, []) // initial load
   useEffect(()=>{
     const expired=()=>{
       setTokenReady(false);setAuthProfile(null)
       setUserManagerOpen(false);setChangePasswordOpen(false)
       setInspectorOpen(false);setInspectorExpanded(false)
-      resetWorkspacePanels();setHomeEntry('business');setLayer('home');setViewSystem('')
+      resetWorkspacePanels();setHomeEntry('business');setLayer('home');setViewSystem('');setPendingPersonalView('')
       setObjects([]);setRelations([]);setDiagrams([]);setInfra([]);setFlows([])
       setSegments([]);setNics([]);setCategories([]);setProcesses([]);setBusinessLinks([])
       setError('');setNotice('Сеанс завершился или доступ был изменён. Войдите повторно.')
@@ -1168,6 +1191,11 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   })()
   const currentConfigKey=JSON.stringify(config)
   useEffect(()=>{
+    // Keep the requested bookmark URL while the authenticated context is
+    // loading. Resolving a history entry must not add another history entry.
+    if(pendingPersonalView)return
+    const replacePersonal=replaceRestoredPersonalUrl.current
+    replaceRestoredPersonalUrl.current=false
     const nextUrl=new URL(workspaceRouteUrl(layer,viewSystem,inspectorOpen?selected:'',inspectorExpanded,layer==='flows'&&flowView==='diagram'?selectedFlow:''),window.location.origin)
     if(layer==='infrastructure'&&componentView!=='registry')nextUrl.searchParams.set('view',componentView)
     if(layer==='systems'&&viewSystem)nextUrl.searchParams.set('system',viewSystem)
@@ -1195,7 +1223,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     const next=nextUrl.pathname+nextUrl.search
     if(window.location.pathname+window.location.search===next)return
     const currentRoute=parseWorkspaceRoute(window.location)
-    if((location.pathname==='/'&&currentRoute.layer===layer)||(layer==='infrastructure'&&componentView==='resources'&&currentRoute.layer===layer&&!currentRoute.systemId&&new URLSearchParams(location.search).get('view')==='resources')){
+    if(replacePersonal||(location.pathname==='/'&&currentRoute.layer===layer)||(layer==='infrastructure'&&componentView==='resources'&&currentRoute.layer===layer&&!currentRoute.systemId&&new URLSearchParams(location.search).get('view')==='resources')){
       writeWorkspaceUrl(next,true)
     }else if(layer==='systems'&&currentRoute.passportId&&currentRoute.passportId===nextUrl.searchParams.get('passport')){
       writeWorkspaceUrl(next,true)
@@ -1225,6 +1253,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   useEffect(()=>{
     if(!pendingPersonalView||!viewCollectionsReady||tokenReady&&!authProfile||personalViews.owner!==personalOwner)return
     const saved=savedViews.find(v=>v.id===pendingPersonalView&&v.config.layer===workspaceLayer)
+    replaceRestoredPersonalUrl.current=true
     if(!saved)setPersonalViewError('Личный вид не найден в этом браузере или недоступен.')
     else applyPersonalView(saved)
     setPendingPersonalView('')
@@ -1521,6 +1550,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     return true
   }
   function openSection(id:Section){
+    if(pendingPersonalView){setPendingPersonalView('');setPersonalViewError('')}
     if(id==='flows'){openFlowWorkspace('',false);return}
     if(!leaveWorkspace())return
     if(id==='home'||id==='systems')setViewSystem('')
@@ -1670,7 +1700,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
               onClick={()=>openSection(id)}>{label}</button>
           })}
       </nav>
-        {(canWrite('systems')||canWrite('infrastructure')||canWrite('networks')||canWrite('flows')||canWrite('import'))&&<div className="globalCommands"><details className="layerActions">
+        {!pendingPersonalView&&(canWrite('systems')||canWrite('infrastructure')||canWrite('networks')||canWrite('flows')||canWrite('import'))&&<div className="globalCommands"><details className="layerActions">
           <summary className="actionButton" aria-label="Создать или импортировать"><ActionIcon action="add" label="Создать или импортировать"/></summary>
           <div className="layerActionMenu">
             {canWrite('systems')&&<button onClick={()=>{setPassportEditId('');setComponentInspectId('');setRegistryOpen(null);setCreateObjectOpen(true)}}>Система</button>}
@@ -1720,6 +1750,12 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
       {notice && <div className="notice" role="status">{notice}<button onClick={()=>setNotice('')}>×</button></div>}
       {error && <div className="error" role="alert">{error}<button onClick={() => setError('')}>×</button></div>}
 
+      {pendingPersonalView?<section className="sectionScene" aria-label="Восстановление личного вида">
+        <p role="status">{error?'Личный вид не удалось загрузить.':'Восстанавливаем сохранённый контекст…'}</p>
+        <p className="hint">Проверяем доступ и точные объекты реестра.</p>
+        {error&&<button type="button" onClick={()=>location.reload()}>Повторить загрузку</button>}
+        <button type="button" onClick={()=>{replaceRestoredPersonalUrl.current=true;setPendingPersonalView('');setPersonalViewError('');setActivePersonalLink(null)}}>Открыть раздел без вида</button>
+      </section>:<>
       {navSection==='systems'&&<SectionHeader title="Системы" views={systemsTabs} actions={<>
         <button type="button" onClick={()=>openSection('home')}>Общая карта</button>
         {canWrite('systems')&&<ActionButton action="add" label="Создать ИС" className="primary" onClick={()=>{setPassportEditId('');setCreateObjectOpen(true)}}/>}
@@ -2065,6 +2101,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
           </div></>}
         </>}
       </section>}
+      </>}
     </main>
     {systemDataId&&<SystemDataMap request={request} systems={objects} components={infra} flows={flows} processes={processes} initialSystemId={systemDataId} onClose={()=>setSystemDataId('')} onOpenFlow={id=>{setSelectedFlow(id);setSystemDataId('');setFlowDataOpen(true)}}/>}
     {networkPathOpen&&<NetworkPathCatalog security={securityTab} systems={objects} canEditAssets={canWrite('networks')} request={request} flows={flows} components={infra} interfaces={nics} segments={segments} initialFlowId={selectedFlow} onClose={()=>{setSecurityTab(false);setNetworkPathOpen(false)}}/>}

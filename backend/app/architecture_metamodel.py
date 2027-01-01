@@ -80,7 +80,7 @@ def summarize_legacy_relations(
     problems: dict[str, int] = {
         "unknown_kind": 0, "invalid_endpoints": 0,
         "orphan_endpoints": 0, "duplicate_direction": 0,
-        "deprecated_data_flow": 0,
+        "deprecated_data_flow": 0, "self_connection": 0,
     }
     samples: list[dict[str, str]] = []
     seen: set[tuple[str, str, str]] = set()
@@ -101,6 +101,8 @@ def summarize_legacy_relations(
         ):
             # Deprecated is a separate diagnostic category, not a bad endpoint.
             issues.append("invalid_endpoints")
+        if source == target:
+            issues.append("self_connection")
         signature = (kind, source, target)
         if signature in seen:
             issues.append("duplicate_direction")
@@ -120,6 +122,7 @@ def summarize_legacy_relations(
         "relation_kinds": dict(sorted(relation_counts.items())),
         "issues": problems,
         "active_logical_duplicates": duplicate_active_logical,
+        # Duplication only: does not clear other historical anomalies.
         "logical_unique_index_ready": duplicate_active_logical == 0,
         "samples": samples,
         "read_only": True,

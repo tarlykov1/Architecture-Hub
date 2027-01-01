@@ -76,3 +76,9 @@
 .decisionExistingControls{border:0;padding:0;margin:0;min-width:0}
 .decisionExistingControlGrid{display:grid;gap:8px;min-width:0}
 .decisionExistingEditor>p[role=status]{margin:0;color:var(--hub-muted,#717583);font-size:12px}
+.architectureDiffRelation{display:grid;gap:8px;min-width:0}
+.architectureDiffField{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}
+.architectureDiffField>span{display:flex;flex-wrap:wrap;gap:4px;align-items:center;color:var(--hub-muted,#717583)}
+.architectureDiffField>strong{white-space:pre-wrap}
+
+.decisionItem>.architectureDiff{flex-basis:100%;box-sizing:border-box}

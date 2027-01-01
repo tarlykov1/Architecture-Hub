@@ -18,6 +18,7 @@ import {DecisionExistingChanges,type DecisionSegment,type DecisionNIC,type Decis
 import {frameId,isFrame,segmentId,segmentLabel,plannedNetworkGeometry,frameFields,networkFrameNodes,frameNode,NetworkGeometryForm,type FrameFields} from './DecisionNetworkFrames'
 import {DecisionReconciliation} from './DecisionReconciliation'
 import {DecisionAdr} from './DecisionAdr'
+import {DecisionArchitectureDiff} from './DecisionArchitectureDiff'
 import './technicalDecisions.css'
 
 type Api = <T>(url: string, init?: RequestInit) => Promise<T>
@@ -233,6 +234,8 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
   })
   const lines=[...projectedFlows,...loaded.proposed_flows]
   const choices=[...items,...loaded.proposed_vms]
+  const comparisonNames=new Map(choices.map(i=>[i.id,i.name]))
+  const comparisonSystems=new Map(decisionSystems.map(i=>[i.id,i.name]))
   // Show the exact pending endpoints/ports before saving, but never alter
   // the registered flow or the saved proposal. Invalid/incomplete endpoints
   // do not produce a misleading preview.
@@ -632,6 +635,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
         </div>
         {row.proposed_vms.map(vm=><div className="decisionItem" key={vm.id}>
           <span>+ {vm.name}</span><small>{vm.kind} · {vm.environment||'Среда не указана'}{vm.system_id!==loaded.system_id?' · '+systemName(vm.system_id):''}</small>
+          <DecisionArchitectureDiff change={{kind:'vm',id:vm.id,action:'create',before:{},after:{name:vm.name,kind:vm.kind,environment:vm.environment,description:vm.description,system_id:vm.system_id,parent_id:vm.parent_id}}} names={comparisonNames} systems={comparisonSystems}/>
         </div>)}
         {row.proposed_flows.map(flow=><div className="decisionItem" key={flow.id}>
           <span>+ {flow.name}</span><small className="decisionFlowSummary">
@@ -639,6 +643,7 @@ function DecisionInspector({id,initialReview,request,profile,items,flows,system,
             {' · '}{flow.protocol||'Протокол не указан'}{flow.port?':'+flow.port:''}
           </small>
           <small>{flow.data_description||'Состав данных не описан'} · {flow.security||'Защита не указана'}</small>
+          <DecisionArchitectureDiff change={{kind:'flow',id:flow.id,action:'create',before:{},after:flow}} names={comparisonNames} systems={comparisonSystems}/>
         </div>)}
         {!row.proposed_vms.length&&!row.proposed_flows.length&&!row.existing_changes.length&&<small>{row.registry_scope_limited?'В доступной области изменений нет.':'Изменений пока нет.'}</small>}
         <DecisionExistingChanges systemId={row.system_id} system={system} items={items} proposedItems={row.proposed_vms} canPlanNics={row.can_plan_nics} canPlanSegmentLifecycle={row.can_plan_segment_lifecycle} canPlanFlowPaths={row.can_plan_flow_paths} flowPaths={row.eligible_flow_paths} nics={row.eligible_nics} flows={flows} segments={row.eligible_segments} businessLinks={row.eligible_business_links} businessProcesses={row.eligible_business_processes}

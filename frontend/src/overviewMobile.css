@@ -14,3 +14,11 @@
 .logicalRelationDepth{display:inline-flex;align-items:center;gap:7px}
 .logicalDependencyPaths{margin:6px 0 12px;padding:8px 12px;border:1px solid var(--hub-border,#cbd5e1);border-radius:8px}
 .logicalDependencyPaths details{margin:6px 0 6px 12px}
+
+.architecturePerspectiveSelect{display:flex;align-items:center;gap:8px;font-size:12px;min-width:0}
+.architecturePerspectiveSelect select{min-width:0;max-width:100%;font-size:13px}
+.architecturePerspectivePanel{display:grid;gap:8px;min-width:0;margin:12px 0}
+.architecturePerspectivePanel h3,.architecturePerspectivePanel p{margin:4px 0}
+.architecturePerspectivePanel .perspectiveFact{display:grid;gap:3px;text-align:left;width:100%;min-width:0;padding:10px 12px;border:1px solid var(--hub-line,#d5dde5);border-radius:8px;overflow-wrap:anywhere}
+.perspectiveFact small{font-size:12px;color:#667085}
+@media(max-width:700px){.architecturePerspectiveSelect{flex-wrap:wrap}.architecturePerspectiveSelect select{flex:1 1 130px}}

@@ -40,6 +40,7 @@ import WikiLinksPanel,{WikiLinksDisclosure} from './WikiLinksPanel'
 import {DiagramComponentLabel,DiagramNodeLabel,diagramCardStyle} from './DiagramVisual'
 import {useDiagramMeasurements} from './DiagramPortNode'
 import {SystemLogo,logoFromAttributes,prepareSystemLogo} from './SystemLogo'
+import {collectPerspectiveFacts,PerspectivePanel,type Perspective,type PerspectiveAccess} from './ArchitecturePerspectives'
 import {SystemSecurityEditor,SystemSecurityMarker,SystemSecuritySummary,readSystemSecurity,pdnLevelLabel,gisClassLabel,type SystemSecurityProfile} from './SystemSecurity'
 import SystemCommercial from './SystemCommercial'
 import SystemTechStack from './SystemTechStack'
@@ -426,7 +427,8 @@ function App() {
   const [kisBusy,setKisBusy] = useState(false)
   const [kisError,setKisError] = useState('')
   const [objects, setObjects] = useState<Obj[]>([])
-  const [panelTab,setPanelTab] = useState<'overview'|'components'|'flows'|'monitoring'|'knowledge'|'incidents'|'contracts'|'technologies'|'edit'>('overview')
+  const [perspective,setPerspective]=useState<Perspective>('overview')
+  const [panelTab,setPanelTab] = useState<'overview'|'perspectives'|'components'|'flows'|'monitoring'|'knowledge'|'incidents'|'contracts'|'technologies'|'edit'>('overview')
   const [inspectorOpen,setInspectorOpen] = useState(()=>Boolean(parseWorkspaceRoute(window.location).passportId))
   const [fullSystemTable,setFullSystemTable]=useState(false)
   const [systemFiltersOpen,setSystemFiltersOpen]=useState(false)
@@ -1715,7 +1717,10 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
         </select>
   const relationEditAction=layer==='flows'&&canWrite('flows')&&<button type="button" disabled={mapNavigationLocked} className={flowEditMode?'primary':''} aria-pressed={flowEditMode}
           onClick={()=>openFlowWorkspace(viewSystem,!flowEditMode)}>{flowEditMode?'Вернуться в реестр':'Редактор потоков'}</button>
-  const architectureMap=<ArchitectureHome scopeControls={relationScope} editAction={relationEditAction} flowSystemId={viewSystem} onFlowSystemChange={setViewSystem} selectedAreaIds={areaIds} setSelectedAreaIds={setAreaIds} onOpenFlow={openFlowCard} onNavigationLockChange={setMapNavigationLocked} mode={layer==='business'?'business':flowMapActive?flowView:homeEntry} logical={{
+  const perspectiveAccess:PerspectiveAccess={overview:true,business:canSee('systems')&&canSee('business'),application:canSee('systems')&&canSee('infrastructure'),data:canSee('systems')&&canSee('flows')&&canSee('infrastructure'),network:canSee('systems')&&canSee('networks')&&canSee('infrastructure'),security:canSee('systems'),services:canSee('systems')&&canSee('infrastructure')}
+  const perspectiveFacts=useMemo(()=>collectPerspectiveFacts({systems:objects,components:infra,flows,processes,links:businessLinks,networks:segments,interfaces:nics}),[objects,infra,flows,processes,businessLinks,segments,nics])
+  const activePerspective=perspectiveAccess[perspective]?perspective:'overview'
+  const architectureMap=<ArchitectureHome perspective={activePerspective} perspectiveAccess={perspectiveAccess} perspectiveFacts={perspectiveFacts} perspectiveReady={viewCollectionsReady} onPerspectiveChange={view=>{setPerspective(view);if(inspectorOpen&&perspectiveFacts.has(selected))setPanelTab(view==='overview'?'overview':'perspectives')}} scopeControls={relationScope} editAction={relationEditAction} flowSystemId={viewSystem} onFlowSystemChange={setViewSystem} selectedAreaIds={areaIds} setSelectedAreaIds={setAreaIds} onOpenFlow={openFlowCard} onNavigationLockChange={setMapNavigationLocked} mode={layer==='business'?'business':flowMapActive?flowView:homeEntry} logical={{
         relations, positions, saveRelation:canWrite('systems')?async (draft,id)=>{
           const saved=await request<Rel>(id?'/api/relations/'+encodeURIComponent(id):'/api/relations',{
             method:id?'PUT':'POST',body:JSON.stringify(draft)
@@ -1729,7 +1734,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
         {dirty&&canWrite('diagrams')&&<ActionButton action="save" label="Сохранить изменения" className="primary" onClick={saveDiagram}/>}</>,
         editing: diagramEditMode, toggleEdit: ()=>setDiagramEditMode(value=>!value), onConnect,
         move: (id,position,startingPositions)=>{setPositions(previous=>({...previous,...startingPositions,[id]:position}));setDirty(true)}
-      }} systems={objects} components={infra} flows={flows} processes={processes} categories={categories} links={businessLinks} networks={segments} interfaces={nics} focusSystemId={flowMapActive?viewSystem:homeFocusSystemId} request={tokenReady?request:undefined} onOpenProcess={canSee('business')?id=>{setInspectorOpen(false);setBusinessPassportId(id)}:undefined} canEditLayers={canWrite('diagrams')} canEditFlows={canWrite('flows')} onOpenSystem={id=>{setSelected(id);setInspectorOpen(true);setPanelTab('overview')}} inspectorOpen={inspectorOpen} onCloseSystem={()=>{setInspectorOpen(false);setInspectorExpanded(false);setSelected('');setHomeFocusSystemId('')}} onOpenComponent={id=>{setComponentInspectId(id);setComponentInspectTab('passport')}} onOpenNetworks={()=>openSection('networks')}/>
+      }} systems={objects} components={infra} flows={flows} processes={processes} categories={categories} links={businessLinks} networks={segments} interfaces={nics} focusSystemId={flowMapActive?viewSystem:homeFocusSystemId} request={tokenReady?request:undefined} onOpenProcess={canSee('business')?id=>{setInspectorOpen(false);setBusinessPassportId(id)}:undefined} canEditLayers={canWrite('diagrams')} canEditFlows={canWrite('flows')} onOpenSystem={id=>{setSelected(id);setInspectorOpen(true);setPanelTab(activePerspective==='overview'||!perspectiveFacts.has(id)?'overview':'perspectives')}} inspectorOpen={inspectorOpen} onCloseSystem={()=>{setInspectorOpen(false);setInspectorExpanded(false);setSelected('');setHomeFocusSystemId('')}} onOpenComponent={id=>{setComponentInspectId(id);setComponentInspectTab('passport')}} onOpenNetworks={()=>openSection('networks')}/>
   return <div className={`shell shellNoCatalog${inspectorOpen&&!inspectorExpanded?" shellInspectorOpen":""}${diagramEditing?" shellDiagramEditing":""}`}>
     <header ref={globalHeaderRef} className="globalHeader workspaceHeader" aria-label="Главная панель Architecture Hub">
       <div className="globalBrand" aria-label="Architecture Hub"><span aria-hidden="true" className="globalBrandMark"/><strong>ArchHub</strong></div>
@@ -2158,6 +2163,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
         <h2 className="systemPassportLogo"><SystemLogo size="normal" logo={logoFromAttributes(detail.attributes)}/>{detail.name}</h2><span className="tag">{detail.kind}</span>
         <div className="inspectorTabs">
           <button className={panelTab==='overview'?'current':''} onClick={()=>setPanelTab('overview')}>Обзор</button>
+          {detail.kind==='system'&&canSee('systems')&&<button className={panelTab==='perspectives'?'current':''} onClick={()=>setPanelTab('perspectives')}>Ракурсы</button>}
           <button className={panelTab==='components'?'current':''} onClick={()=>setPanelTab('components')}>Компоненты</button>
           <button className={panelTab==='flows'?'current':''} onClick={()=>setPanelTab('flows')}>Потоки</button>
           <button className={panelTab==='contracts'?'current':''} onClick={()=>setPanelTab('contracts')}>Договоры и лицензии</button>
@@ -2165,6 +2171,12 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
           <button className={panelTab==='monitoring'?'current':''} onClick={()=>setPanelTab('monitoring')}>Мониторинг</button>
           <button className={panelTab==='incidents'?'current':''} onClick={()=>setPanelTab('incidents')}>Инциденты</button><button className={panelTab==='knowledge'?'current':''} onClick={()=>setPanelTab('knowledge')}>База знаний</button>
         </div>
+        {panelTab==='perspectives'&&detail.kind==='system'&&canSee('systems')&&<PerspectivePanel row={perspectiveFacts.get(detail.id)} view={activePerspective} access={perspectiveAccess} ready={viewCollectionsReady} onChange={setPerspective}
+          onOpenProcess={id=>{if(leaveWorkspace())setBusinessPassportId(id)}}
+          onOpenComponent={id=>{if(leaveWorkspace()){setComponentInspectId(id);setComponentInspectTab('passport')}}}
+          onOpenFlow={openFlowCard}
+          onOpenData={()=>{if(leaveWorkspace())setSystemDataId(detail.id)}}
+          onOpenNetwork={id=>{if(leaveWorkspace()){setLayer('networks');setNetworkFilter('');setNetworkTypeFilter('all');setNetworkDetailId(id)}}}/>}
         {panelTab==='contracts'&&detail&&<SystemCommercial key={detail.id} systemId={detail.id} request={request} readOnly={!canWrite('systems')}/>}
         {panelTab==='technologies'&&detail&&<SystemTechStack key={detail.id} systemId={detail.id} components={infra} readOnly={!canWrite('systems')} request={request}/>}
         {panelTab==='monitoring'&&detail&&<MonitoringPanel targetType="system" targetId={detail.id} request={request} systems={objects.map(o=>({id:o.id,name:o.name}))}/>}

@@ -1,5 +1,5 @@
-import React from 'react'
-import {Handle, Position} from '@xyflow/react'
+import React,{useEffect} from 'react'
+import {Handle, Position,useStore,useStoreApi,useUpdateNodeInternals} from '@xyflow/react'
 import './flowPorts.css'
 
 export type FlowPortPair={source_handle:string;target_handle:string}
@@ -89,6 +89,31 @@ export function FlowPortHandles({
 }
 
 /** Same anchor geometry without editing handles in read-only architecture mode. */
-export function ReadonlyFlowNode({data}:{data:{label?:React.ReactNode}}){
+export function ReadonlyFlowNode({id,data}:{id:string;data:{label?:React.ReactNode}}){
+ // Controlled node hydration can race the first ResizeObserver delivery:
+ // a real card remains visible but its internal handle bounds are empty.
+ // Ask React Flow to measure its mounted DOM handles when that happens.
+ const missing=useStore(state=>{
+   const node=state.nodeLookup.get(id)
+   return !!node&&!node.hidden&&(!node.internals.handleBounds?.source?.length||!node.internals.handleBounds?.target?.length)
+ })
+ const update=useUpdateNodeInternals()
+ const store=useStoreApi()
+ useEffect(()=>{
+   if(!missing)return
+   // The store's DOM root may not exist on the first frame; a single call
+   // then silently does nothing. Wait for mounted geometry, and make a
+   // bounded retry if a concurrent controlled render drops the bounds.
+   let frame=0,attempt=0
+   function ensure(){
+     const state=store.getState(),node=state.nodeLookup.get(id)
+     if(!node||node.hidden||((node.internals.handleBounds?.source?.length||0)>0&&(node.internals.handleBounds?.target?.length||0)>0))return
+     if(++attempt>120)return
+     if(state.domNode?.querySelector('.react-flow__node[data-id="'+CSS.escape(id)+'"]'))update(id)
+     frame=requestAnimationFrame(ensure)
+   }
+   frame=requestAnimationFrame(ensure)
+   return ()=>cancelAnimationFrame(frame)
+ },[id,missing,update,store])
  return <>{data.label}<FlowPortHandles/></>
 }

@@ -54,8 +54,26 @@ for(const width of [1440,390])test('AH-05: edit ordered declared path without ch
  page.once('dialog',d=>d.accept());await planner.getByRole('button',{name:'Отмена',exact:true}).click()
  await type.selectOption('nic');await object.selectOption(nic.id)
  await planner.getByRole('combobox',{name:'Новое значение: Зона'}).selectOption(future)
- await planner.getByRole('button',{name:'Сохранить в черновик'}).click()
- await expect.poll(async()=>(await row()).existing_changes.find((c:{id:string})=>c.id===nic.id)?.after.zone_id).toBe(future)
+ // Deliver the actual server write but stall the POST-save UI response.
+ // The editor must not allow a new draft to be overwritten by the old
+ // save's completion callback in this interval.
+ let release!:()=>void
+ const hold=new Promise<void>(resolve=>{release=resolve})
+ await page.route('**/api/technical-decisions/'+decision.id,async route=>{
+  if(route.request().method()!=='PUT'){await route.continue();return}
+  const response=await route.fetch()
+  await hold
+  await route.fulfill({response})
+ })
+ try{
+  await planner.getByRole('button',{name:'Сохранить в черновик'}).click()
+  await expect.poll(async()=>(await row()).existing_changes.find((c:{id:string})=>c.id===nic.id)?.after.zone_id).toBe(future)
+  await expect(type).toBeDisabled()
+  await expect(object).toBeDisabled()
+  await expect(planner.getByRole('combobox',{name:'Новое значение: Зона'})).toBeDisabled()
+  await expect(planner.getByRole('button',{name:'Отмена',exact:true})).toBeDisabled()
+ }finally{release();await page.unrouteAll({behavior:'wait'})}
+ await expect(type).toBeEnabled()
  await type.selectOption('segment');await object.selectOption(zone.id)
  await planner.getByRole('combobox',{name:'Планируемое действие'}).selectOption('remove')
  await planner.getByRole('button',{name:'Сохранить в черновик'}).click()

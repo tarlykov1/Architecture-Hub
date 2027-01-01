@@ -1347,14 +1347,20 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     drillFlowGroups.set(pair,[...(drillFlowGroups.get(pair)||[]),flow])
   }
   function closeDrillBundle(restoreFocus=false){
+    const trigger=drillBundleTrigger.current
+    drillBundleTrigger.current=null
     setDrillBundle(null)
-    if(restoreFocus)requestAnimationFrame(()=>{if(drillBundleTrigger.current?.isConnected)drillBundleTrigger.current.focus({preventScroll:true})})
+    // The arrow is outside the closing panel and already exists in the DOM.
+    // Restore synchronously: a delayed frame can steal focus from the next
+    // keyboard target or even use a trigger belonging to a newer selection.
+    if(restoreFocus&&trigger?.isConnected)trigger.focus({preventScroll:true})
   }
   function selectDrillEdge(pair:string){
     const group=drillFlowGroups.get(pair)
     if(!group?.length||!mayLeaveComponentPassport())return
     setComponentDraftOwner('')
-    drillBundleTrigger.current=document.activeElement instanceof HTMLElement?document.activeElement:null
+    const edgeId='flow-pair:'+pair
+    drillBundleTrigger.current=Array.from(document.querySelectorAll<HTMLButtonElement>('.miniArchitecture button[data-edge-id]')).find(el=>el.dataset.edgeId===edgeId)||null
     setComponentInspectId('');setSelectedFlow('');setFocusedComponent('')
     setDrillBundle({pair,system:viewSystem,ids:group.map(f=>f.id).sort()})
   }

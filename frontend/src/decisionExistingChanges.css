@@ -73,3 +73,6 @@
 .networkDiffMembership{display:grid;gap:8px;min-width:0}
 .networkDiffRemoved{border:1px dashed #b57742;border-radius:6px;padding:6px;color:#9a5630}
 @media(max-width:720px){.networkDiffColumns{grid-template-columns:minmax(0,1fr)}}
+.decisionExistingControls{border:0;padding:0;margin:0;min-width:0}
+.decisionExistingControlGrid{display:grid;gap:8px;min-width:0}
+.decisionExistingEditor>p[role=status]{margin:0;color:var(--hub-muted,#717583);font-size:12px}

@@ -10,6 +10,7 @@ export {architectureIcon} from './DiagramVisual'
 import {ReactFlow,Background,Controls,MarkerType,Position,type NodeChange} from '@xyflow/react'
 import './overviewMobile.css'
 import {Pencil, Save, X} from 'lucide-react'
+import {PerspectiveSelect,perspectiveCaption,type Perspective,type PerspectiveAccess,type PerspectiveFacts} from './ArchitecturePerspectives'
 import {logicalDependencyPaths} from './logicalDependencyPaths'
 import {editableLogicalRelation,LogicalRelationEditor,type LogicalRelation,type LogicalRelationInput} from './LogicalRelationEditor'
 
@@ -66,9 +67,10 @@ type LogicalMap = {
  move: (id:string, point:{x:number;y:number}, startingPositions?:LogicalMap['positions'])=>void
  onConnect: (connection:Connection)=>void
 }
-export default function ArchitectureHome({scopeControls,editAction,flowSystemId,onFlowSystemChange,selectedAreaIds,setSelectedAreaIds,onNavigationLockChange,onOpenFlow,mode,logical,systems,components,flows,processes,categories,links,onOpenProcess,onOpenSystem,onCloseSystem,inspectorOpen,onOpenComponent,focusSystemId='',request,canEditLayers=false,canEditFlows=false}:{scopeControls:React.ReactNode;editAction:React.ReactNode;flowSystemId:string;onFlowSystemChange:(id:string)=>void;selectedAreaIds:string[];setSelectedAreaIds:React.Dispatch<React.SetStateAction<string[]>>;onNavigationLockChange:(locked:boolean)=>void;onOpenFlow:(id:string)=>void;mode:OverviewMode;logical:LogicalMap;systems:System[];components:Component[];flows:Flow[];processes:Process[];categories:Category[];links:Link[];networks:Network[];interfaces:Interface[];onOpenProcess?:(id:string)=>void;onOpenSystem:(id:string)=>void;onCloseSystem:()=>void;inspectorOpen:boolean;onOpenComponent:(id:string)=>void;onOpenNetworks:()=>void;focusSystemId?:string;request?:<T>(url:string,init?:RequestInit)=>Promise<T>;canEditLayers?:boolean;canEditFlows?:boolean}){
+export default function ArchitectureHome({perspective,perspectiveAccess,perspectiveFacts,perspectiveReady,onPerspectiveChange,scopeControls,editAction,flowSystemId,onFlowSystemChange,selectedAreaIds,setSelectedAreaIds,onNavigationLockChange,onOpenFlow,mode,logical,systems,components,flows,processes,categories,links,onOpenProcess,onOpenSystem,onCloseSystem,inspectorOpen,onOpenComponent,focusSystemId='',request,canEditLayers=false,canEditFlows=false}:{perspective:Perspective;perspectiveAccess:PerspectiveAccess;perspectiveFacts:PerspectiveFacts;perspectiveReady:boolean;onPerspectiveChange:(view:Perspective)=>void;scopeControls:React.ReactNode;editAction:React.ReactNode;flowSystemId:string;onFlowSystemChange:(id:string)=>void;selectedAreaIds:string[];setSelectedAreaIds:React.Dispatch<React.SetStateAction<string[]>>;onNavigationLockChange:(locked:boolean)=>void;onOpenFlow:(id:string)=>void;mode:OverviewMode;logical:LogicalMap;systems:System[];components:Component[];flows:Flow[];processes:Process[];categories:Category[];links:Link[];networks:Network[];interfaces:Interface[];onOpenProcess?:(id:string)=>void;onOpenSystem:(id:string)=>void;onCloseSystem:()=>void;inspectorOpen:boolean;onOpenComponent:(id:string)=>void;onOpenNetworks:()=>void;focusSystemId?:string;request?:<T>(url:string,init?:RequestInit)=>Promise<T>;canEditLayers?:boolean;canEditFlows?:boolean}){
  const [layers,setLayers]=useState({systems:true,components:false,flows:false,business:false})
  const sequence=mode==='sequence'
+ const activePerspective=perspectiveAccess[perspective]?perspective:'overview'
  const mapMode=sequence?'flows':mode
  const logicalMode=mapMode==='logical'
  const [fitRequest,setFitRequest]=useState(0)
@@ -338,7 +340,7 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
      data:{label:<span title={c.name}>{architectureIcon(c.kind)} {c.name}</span>},style:{width:136,fontSize:11,padding:'7px',borderRadius:6,border:'1px solid #cbd5e1',background:'#fff',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap' as const},selectable:true,draggable:false,zIndex:20}]:[]
  }):[]
 
- const nodes=shownSystems.map(s=>({id:s.id,draggable:editingSystems,initialWidth:245,initialHeight:86,handles:systemHandles,sourcePosition:Position.Right,targetPosition:Position.Left,position:shownPositions[s.id],data:{label:<DiagramNodeLabel name={s.name} kind={s.kind} logo={logoFromAttributes(s.attributes)} subtitle={components.filter(c=>c.system_id===s.id).length+' компонентов · '+links.filter(l=>l.system_id===s.id).length+' бизнес-связей'}>
+ const nodes=shownSystems.map(s=>({id:s.id,draggable:editingSystems,initialWidth:245,initialHeight:86,handles:systemHandles,sourcePosition:Position.Right,targetPosition:Position.Left,position:shownPositions[s.id],data:{label:<DiagramNodeLabel name={s.name} kind={s.kind} logo={logoFromAttributes(s.attributes)} subtitle={activePerspective==='overview'?components.filter(c=>c.system_id===s.id).length+' компонентов · '+links.filter(l=>l.system_id===s.id).length+' бизнес-связей':perspectiveCaption(perspectiveFacts.get(s.id),activePerspective,perspectiveReady)}>
    {areaLabels.has(s.id)&&<><span className="systemAreaStripes" aria-hidden="true">
      {areaLabels.get(s.id)!.map(group=><span key={group.id} style={{backgroundColor:groupColor(group)}}/>)}
    </span><span className="systemAreaLabels">{areaLabels.get(s.id)!.map(group=><span key={group.id} className="systemAreaLabel" title={group.name} role="img" aria-label={group.name}><i aria-hidden="true" style={{backgroundColor:groupColor(group)}}/><span className="areaNameAccessible">{group.name}</span></span>)}</span></>}
@@ -434,6 +436,7 @@ export default function ArchitectureHome({scopeControls,editAction,flowSystemId,
      onClick={()=>logical.onDirectionChange(direction)}>{label}</button>)}
  </div>}
  <div className="homeMapTools"><input ref={mapSearchRef} aria-label="Поиск на карте" value={searchInput} onChange={e=>setQuery(e.target.value)} placeholder="ИС, ВМ или компонент…"/><Disclosure label={mode==='flows'&&selectedAreas.length?'Фильтры и слои · '+selectedAreas.length:'Фильтры и слои'}><select aria-label="Контур карты" value={environment} onChange={e=>setEnvironment(e.target.value)}><option value="all">Все контуры</option>{environments.map(e=><option key={e} value={e}>{e}</option>)}</select>
+ {!showLogicalRegister&&<PerspectiveSelect value={activePerspective} access={perspectiveAccess} onChange={onPerspectiveChange} disabled={editingLayers||editingSystems}/>}
   {!sequence&&!showLogicalRegister&&<details className="homeMapLayersDisclosure"><summary>Слои карты <span aria-hidden="true">▾</span></summary><div className="homeMapLayers" aria-label="Слои карты">{([['systems','Информационные системы']] as const).map(([key,label])=><label key={key}><input type="checkbox" checked={layers[key]} onChange={e=>setLayers(old=>({...old,[key]:e.target.checked}))}/>{label}</label>)}</div></details>}{mode==='flows'&&areaFilters}</Disclosure></div>
   {logicalFocus&&<label className="logicalRelationDepth"><input type="checkbox" checked={showChains} disabled={editingSystems} onChange={event=>setShowChains(event.target.checked)}/> Включить цепочки зависимостей</label>}
  {editAction}

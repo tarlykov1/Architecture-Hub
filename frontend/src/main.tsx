@@ -49,7 +49,7 @@ import {publicDemoJourney,publicDemoResponse} from './publicDemo'
 import FlowDataCatalog from './FlowDataCatalog'
 import SystemDataMap from './SystemDataMap'
 import {parseWorkspaceRoute,withBusinessAreas,workspaceRouteUrl,type Section} from './workspaceRoutes'
-import {personalViewOwner,hasUnownedViews,readPersonalViews,writePersonalViews,personalViewUrl,readPersonalViewId,validConfig,type PersonalView,type PersonalViewConfig,type TeamView} from './workspaceViews'
+import {personalViewOwner,hasUnownedViews,readPersonalViews,mutatePersonalViews,subscribePersonalViews,PERSONAL_VIEW_LIMIT,PersonalViewCapacityError,personalViewUrl,readPersonalViewId,validConfig,type PersonalView,type PersonalViewConfig,type TeamView} from './workspaceViews'
 import SystemResourceMap from './SystemResourceMap'
 import NetworkPathCatalog from './NetworkPathCatalog'
 import {scopedFlowIds} from './flowScope'
@@ -1124,6 +1124,9 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   const filterFlow=(f:Flow)=>(!viewSystem||scopedIds.has(f.source_id)||scopedIds.has(f.target_id))&&(workspaceVerified==='all'||f.verification===workspaceVerified)&&(!workspaceQuery||[f.name,f.data_description,f.protocol,infra.find(i=>i.id===f.source_id)?.name||'',infra.find(i=>i.id===f.target_id)?.name||''].join(' ').toLowerCase().includes(workspaceQuery.toLowerCase()))
   const workspaceLayer=layer==='business'||layer==='systems'||layer==='infrastructure'||layer==='flows'?layer:null
   const personalOwner=personalViewOwner(authProfile,tokenReady)
+  const personalOwnerRef=useRef(personalOwner);personalOwnerRef.current=personalOwner
+  const personalMutationRef=useRef<{owner:string;id:symbol}|null>(null)
+  const [personalViewBusy,setPersonalViewBusy]=useState(false)
   const savedViews=personalViews.owner===personalOwner?personalViews.views:[]
   const activeSavedViews=savedViews.filter(v=>v.config.layer===workspaceLayer)
   const teamSession=tokenReady&&authProfile?authProfile.auth_kind+':'+(authProfile.id||authProfile.role):''
@@ -1178,8 +1181,13 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
       setWorkspaceFiltersBySection({});setSystemPdFilter('all');setSystemProtectionFilter('all');setViewSystem('');setAreaIds([]);setFlowComponentFocus('');setFlowComponentQuery('');setSelectedFlow('');setLinkedFlowCard('');setFlowFocusOnly(false)
     }
     previousPersonalOwner.current=personalOwner
+    personalMutationRef.current=null;setPersonalViewBusy(false)
+    const unsubscribe=subscribePersonalViews(personalOwner,views=>{
+      if(personalOwnerRef.current===personalOwner)setPersonalViews({owner:personalOwner,views})
+    })
     setPersonalViews({owner:personalOwner,views:readPersonalViews(personalOwner)})
     setViewSelection('');setActivePersonalLink(null);setPersonalViewError('')
+    return unsubscribe
   },[personalOwner])
   const config:PersonalViewConfig|null=(()=>{
     const common={query:workspaceQuery,kind:workspaceKind,verification:workspaceVerified}
@@ -1252,7 +1260,9 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   }
   useEffect(()=>{
     if(!pendingPersonalView||!viewCollectionsReady||tokenReady&&!authProfile||personalViews.owner!==personalOwner)return
-    const saved=savedViews.find(v=>v.id===pendingPersonalView&&v.config.layer===workspaceLayer)
+    const latest=readPersonalViews(personalOwner)
+    const saved=latest.find(v=>v.id===pendingPersonalView&&v.config.layer===workspaceLayer)
+    setPersonalViews({owner:personalOwner,views:latest})
     replaceRestoredPersonalUrl.current=true
     if(!saved)setPersonalViewError('Личный вид не найден в этом браузере или недоступен.')
     else applyPersonalView(saved)
@@ -1265,25 +1275,57 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     const saved=savedViews.find(v=>v.id===activePersonalLink.id)
     if(!saved||JSON.stringify(saved.config)!==currentConfigKey){setActivePersonalLink(null);setViewSelection('')}
   },[activePersonalLink,currentConfigKey,personalViews,personalOwner])
-  function saveCurrentView(){
-    if(!personalOwner||!config||!validConfig(config)||!viewCollectionsReady)return
+  function beginPersonalMutation(){
+    if(!personalOwner||personalMutationRef.current)return null
+    const operation={owner:personalOwner,id:Symbol()}
+    personalMutationRef.current=operation;setPersonalViewBusy(true)
+    return operation
+  }
+  const personalMutationCurrent=(operation:{owner:string;id:symbol})=>personalOwnerRef.current===operation.owner&&personalMutationRef.current===operation
+  function finishPersonalMutation(operation:{owner:string;id:symbol}){
+    if(personalMutationRef.current===operation){personalMutationRef.current=null;setPersonalViewBusy(false)}
+  }
+  async function saveCurrentView(){
+    if(!personalOwner||!config||!validConfig(config)||!viewCollectionsReady||personalMutationRef.current)return
     const name=window.prompt('Название представления (например, Только критичные потоки)')
     if(!name?.trim())return
-    const title=name.trim().slice(0,80)
-    const existing=savedViews.find(v=>v.name===title&&v.config.layer===config.layer)
-    const view:PersonalView={id:existing?.id||crypto.randomUUID(),name:title,config}
-    const next=[...savedViews.filter(v=>v.id!==view.id),view].slice(-30)
-    try{writePersonalViews(personalOwner,next);setPersonalViews({owner:personalOwner,views:next});setViewSelection(view.id);setActivePersonalLink({id:view.id,layer:view.config.layer});setPersonalViewError('');setNotice('Представление сохранено в этом браузере')}catch{setPersonalViewError('Не удалось сохранить представление в браузере')}
+    const title=name.trim().slice(0,80),operation=beginPersonalMutation()
+    if(!operation)return
+    try{
+      const changed=await mutatePersonalViews(operation.owner,()=>personalMutationCurrent(operation),latest=>{
+        const existing=latest.find(v=>v.name===title&&v.config.layer===config.layer)
+        if(!existing&&latest.length>=PERSONAL_VIEW_LIMIT)throw new PersonalViewCapacityError()
+        const view:PersonalView={id:existing?.id||crypto.randomUUID(),name:title,config}
+        return {views:[...latest.filter(v=>v.id!==view.id),view],result:view}
+      })
+      if(changed&&personalMutationCurrent(operation)){
+        const view=changed.result
+        setPersonalViews({owner:operation.owner,views:readPersonalViews(operation.owner)})
+        setViewSelection(view.id);setActivePersonalLink({id:view.id,layer:view.config.layer});setPersonalViewError('');setNotice('Представление сохранено в этом браузере')
+      }
+    }catch(error){if(personalMutationCurrent(operation))setPersonalViewError(error instanceof PersonalViewCapacityError?'Достигнут лимит 30 личных видов. Удалите ненужный или обновите существующий.':'Не удалось сохранить представление в браузере')}
+    finally{finishPersonalMutation(operation)}
   }
   function selectSavedView(id:string){
     if(!id){setViewSelection('');setActivePersonalLink(null);return}
-    const saved=activeSavedViews.find(v=>v.id===id)
+    const latest=readPersonalViews(personalOwner)
+    const saved=latest.find(v=>v.id===id&&v.config.layer===workspaceLayer)
+    setPersonalViews({owner:personalOwner,views:latest})
     if(saved&&viewCollectionsReady)applyPersonalView(saved)
+    else if(!saved){setViewSelection('');setActivePersonalLink(null);setPersonalViewError('Личный вид не найден в этом браузере или недоступен.')}
   }
-  function deleteSavedView(){
-    if(!personalOwner||!activeSavedViews.some(v=>v.id===viewSelection))return
-    const next=savedViews.filter(v=>v.id!==viewSelection)
-    try{writePersonalViews(personalOwner,next);setPersonalViews({owner:personalOwner,views:next});setViewSelection('');setActivePersonalLink(null);setPersonalViewError('')}catch{setPersonalViewError('Не удалось удалить представление')}
+  async function deleteSavedView(){
+    if(!personalOwner||!activeSavedViews.some(v=>v.id===viewSelection)||personalMutationRef.current)return
+    const id=viewSelection,operation=beginPersonalMutation()
+    if(!operation)return
+    try{
+      const changed=await mutatePersonalViews(operation.owner,()=>personalMutationCurrent(operation),latest=>({views:latest.filter(v=>v.id!==id),result:id}))
+      if(changed&&personalMutationCurrent(operation)){
+        setPersonalViews({owner:operation.owner,views:readPersonalViews(operation.owner)})
+        setViewSelection('');setActivePersonalLink(null);setPersonalViewError('')
+      }
+    }catch{if(personalMutationCurrent(operation))setPersonalViewError('Не удалось удалить представление')}
+    finally{finishPersonalMutation(operation)}
   }
   const selectedPersonalView=activeSavedViews.find(v=>v.id===viewSelection)
   const activeSystemFilters=[workspaceKind!=='all',systemPdFilter!=='all',systemProtectionFilter!=='all'].filter(Boolean).length
@@ -1304,7 +1346,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     {layer==='flows'&&<select aria-label="Фильтр достоверности" value={workspaceVerified} onChange={e=>setWorkspaceVerified(e.target.value)}><option value="all">Все статусы</option><option value="draft">Черновик</option><option value="assumed">Предположение</option><option value="verified">Подтверждено</option></select>}
     <button type="button" onClick={()=>{setWorkspaceQuery('');setWorkspaceKind('all');setWorkspaceVerified('all');if(layer==='systems'){setSystemPdFilter('all');setSystemProtectionFilter('all')}}} disabled={!workspaceQuery&&workspaceKind==='all'&&workspaceVerified==='all'&&(layer!=='systems'||(systemPdFilter==='all'&&systemProtectionFilter==='all'))}>Сбросить</button>
     <div className="workspaceViewMenu"><button type="button" aria-expanded={viewsMenuOpen} aria-controls="workspace-view-options" onClick={()=>setViewsMenuOpen(v=>!v)}>Сохранённые виды {viewsMenuOpen?'▴':'▾'}</button>
-    {viewsMenuOpen&&<div id="workspace-view-options" className="workspaceViewOptions"><label>Личный вид<select aria-label="Сохранённое представление" value={selectedPersonalView?viewSelection:''} disabled={!personalOwner||!viewCollectionsReady} onChange={e=>selectSavedView(e.target.value)}><option value="">Выбрать…</option>{activeSavedViews.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></label><div className="workspaceViewActions"><button type="button" onClick={saveCurrentView} disabled={!personalOwner||!config||!viewCollectionsReady}>Сохранить вид</button><button type="button" disabled={!selectedPersonalView} onClick={deleteSavedView}>Удалить вид</button></div>{selectedPersonalView&&<small><a href={personalViewUrl(selectedPersonalView)} onClick={e=>{e.preventDefault();selectSavedView(selectedPersonalView.id)}}>Ссылка на личный вид</a> · только в этом браузере</small>}{!personalOwner&&<small>Личные виды доступны при персональном входе или в отдельном браузерном режиме.</small>}{hasUnownedViews()&&<small>Прежние виды без владельца сохранены отдельно и не перенесены автоматически.</small>}
+    {viewsMenuOpen&&<div id="workspace-view-options" className="workspaceViewOptions"><label>Личный вид<select aria-label="Сохранённое представление" value={selectedPersonalView?viewSelection:''} disabled={!personalOwner||!viewCollectionsReady||personalViewBusy} onChange={e=>selectSavedView(e.target.value)}><option value="">Выбрать…</option>{activeSavedViews.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></label><div className="workspaceViewActions"><button type="button" onClick={saveCurrentView} disabled={!personalOwner||!config||!viewCollectionsReady||personalViewBusy}>Сохранить вид</button><button type="button" disabled={!selectedPersonalView||personalViewBusy} onClick={deleteSavedView}>Удалить вид</button></div>{personalViewBusy&&<small role="status">Сохранение личных видов…</small>}{selectedPersonalView&&<small><a href={personalViewUrl(selectedPersonalView)} onClick={e=>{e.preventDefault();selectSavedView(selectedPersonalView.id)}}>Ссылка на личный вид</a> · только в этом браузере</small>}{!personalOwner&&<small>Личные виды доступны при персональном входе или в отдельном браузерном режиме.</small>}{hasUnownedViews()&&<small>Прежние виды без владельца сохранены отдельно и не перенесены автоматически.</small>}
     <label>Вид команды (общие фильтры)<select aria-label="Командное представление" value={visibleTeamViews.some(v=>v.id===teamViewSelection&&v.layer===workspaceLayer)?teamViewSelection:''} disabled={!teamCanRead||teamViewBusy} onChange={e=>applyTeamView(e.target.value)}><option value="">Выбрать…</option>{visibleTeamViews.filter(v=>v.layer===workspaceLayer).map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></label>{teamCanWrite&&<div className="workspaceViewActions"><button type="button" disabled={teamViewBusy} onClick={saveTeamView}>Сохранить для команды</button><button type="button" disabled={teamViewBusy||!visibleTeamViews.some(v=>v.id===teamViewSelection&&v.layer===workspaceLayer)} onClick={removeTeamView}>Удалить общий вид</button></div>}{teamViewError&&<small role="status">{teamViewError}</small>}</div>}</div>{personalViewError&&<small role="alert">{personalViewError}</small>}
   </div>
     const segmentName=(id:string|null)=>segments.find(s=>s.id===id)?.name||'Не указано'

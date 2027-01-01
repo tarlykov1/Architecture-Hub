@@ -12,6 +12,8 @@ export type PersonalViewConfig=Common & (
 export type PersonalView={id:string;name:string;config:PersonalViewConfig}
 type Identity={id:string|null;auth_kind:string}
 const prefix='architecture-hub:views:v2:'
+export const PERSONAL_VIEW_LIMIT=30
+export class PersonalViewCapacityError extends Error {}
 const one=(v:unknown,values:readonly string[])=>typeof v==='string'&&values.includes(v)
 const str=(v:unknown,max=500):v is string=>typeof v==='string'&&v.length<=max
 const bool=(v:unknown)=>typeof v==='boolean'
@@ -46,16 +48,43 @@ function validView(value:unknown):value is PersonalView{
 export function hasUnownedViews():boolean{
   try {return !!localStorage.getItem('architecture-hub:views:v1')}catch{return false}
 }
+function decodePersonalViews(owner:string,strict=false):PersonalView[]{
+  const raw:unknown=JSON.parse(localStorage.getItem(prefix+owner)||'[]')
+  if(strict&&(!Array.isArray(raw)||!raw.every(validView)))throw new Error('Invalid stored personal views')
+  return Array.isArray(raw)?raw.filter(validView):[]
+}
 export function readPersonalViews(owner:string):PersonalView[]{
   if(!owner)return []
-  try {
-    const raw:unknown=JSON.parse(localStorage.getItem(prefix+owner)||'[]')
-    return Array.isArray(raw)?raw.filter(validView).slice(-30):[]
-  }catch{return []}
+  try{return decodePersonalViews(owner)}catch{return []}
 }
-export function writePersonalViews(owner:string,views:PersonalView[]){
+function writePersonalViews(owner:string,views:PersonalView[]){
   if(!owner||!views.every(validView))throw new Error('Invalid personal view')
-  localStorage.setItem(prefix+owner,JSON.stringify(views.slice(-30)))
+  localStorage.setItem(prefix+owner,JSON.stringify(views))
+}
+type Mutation<T>={views:PersonalView[];result:T}
+// Serialize read-modify-write for this exact browser owner where Web Locks
+// is available. The synchronous fallback still reads the latest storage,
+// so sequential saves/deletes in stale tabs cannot overwrite one another.
+// Truly simultaneous writes without Web Locks are not guaranteed atomic.
+export async function mutatePersonalViews<T>(owner:string,isCurrent:()=>boolean,update:(views:PersonalView[])=>Mutation<T>):Promise<Mutation<T>|null>{
+  if(!owner)throw new Error('Missing personal view owner')
+  const change=()=>{
+    if(!isCurrent())return null
+    const before=decodePersonalViews(owner,true)
+    const result=update(before)
+    writePersonalViews(owner,result.views)
+    return result
+  }
+  return navigator.locks?.request?await navigator.locks.request(prefix+owner,change):change()
+}
+export function subscribePersonalViews(owner:string,update:(views:PersonalView[])=>void):()=>void{
+  if(!owner)return ()=>{}
+  const changed=(event:StorageEvent)=>{
+    // Only the active account's localStorage bucket, or a full clear.
+    try{if(event.storageArea===localStorage&&(event.key===prefix+owner||event.key===null))update(readPersonalViews(owner))}catch{/* Storage unavailable. */}
+  }
+  window.addEventListener('storage',changed)
+  return ()=>window.removeEventListener('storage',changed)
 }
 export function personalViewUrl(view:PersonalView):string{
   return SECTION_PATHS[view.config.layer]+'?personalView='+encodeURIComponent(view.id)

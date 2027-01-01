@@ -16,6 +16,7 @@ preflight, NOT permission to migrate the live service.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -66,11 +67,50 @@ def _counts(connection: sqlite3.Connection):
         "flow_scenarios", "flow_scenario_steps",
         "technical_decisions", "business_processes", "business_process_steps",
         "network_segments", "auth_users", "board_audit",
+        "equipment_locations", "equipment_profiles", "equipment_components",
+        "technical_decision_change_plans", "shared_views",
     )
     return {
         name: connection.execute('SELECT COUNT(*) FROM "' + name + '"').fetchone()[0]
         for name in protected if name in names
     }
+
+
+
+def _registry_fingerprints(connection: sqlite3.Connection, checker, existing=None):
+    """Compare exact stored values on the disposable copy, not the live source.
+
+    Stream deterministic typed values; neither row contents nor fingerprints
+    are included in diagnostics. Full ordering also handles same-count ID swaps.
+    Newly introduced tables are excluded from the preservation comparison.
+    """
+    tables = {row[0] for row in connection.execute(
+        "SELECT name FROM sqlite_master WHERE type='table'"
+    )}
+    selected = checker.REGISTRY_PRIMARY_KEYS.keys() if existing is None else existing
+    result = {}
+    for table in sorted(selected):
+        if table not in tables:
+            continue
+        required = checker.REQUIRED_TABLES[table]
+        actual = {row[0] for row in connection.execute(
+            "SELECT name FROM pragma_table_info(?)", (table,)
+        )}
+        if not required <= actual:
+            raise ValueError("Protected registry is missing expected columns")
+        columns = [f'"{name}"' for name in sorted(required)]
+        fields = ", ".join(columns)
+        # Type and binary collation keep equal-count rows with different
+        # storage types or spelling distinguishable across SQLite rebuilds.
+        order = ", ".join(f"typeof({column}), {column} COLLATE BINARY" for column in columns)
+        digest = hashlib.sha256()
+        for row in connection.execute(f'SELECT {fields} FROM "{table}" ORDER BY {order}'):
+            encoded = json.dumps(row, ensure_ascii=True, separators=(",", ":"),
+                                 default=lambda value: {"blob_hex": value.hex()}).encode("ascii")
+            digest.update(len(encoded).to_bytes(8, "big"))
+            digest.update(encoded)
+        result[table] = digest.digest()
+    return result
 
 
 def dry_run(source: Path, backend_dir: Path | None = None) -> tuple[dict, int]:
@@ -109,6 +149,7 @@ def dry_run(source: Path, backend_dir: Path | None = None) -> tuple[dict, int]:
                     return {"status": "BLOCKED", "reason": "SQLite snapshot failed integrity check"}, 2
                 source_revision = _version(dst)
                 before = _counts(dst)
+                records_before = _registry_fingerprints(dst, checker)
                 broken_before = len(dst.execute("PRAGMA foreign_key_check").fetchall())
             if source_revision is None or scripts.get_revision(source_revision) is None:
                 return {
@@ -132,13 +173,16 @@ def dry_run(source: Path, backend_dir: Path | None = None) -> tuple[dict, int]:
             with _read_only_connection(dest) as upgraded:
                 upgraded.execute("PRAGMA query_only=ON")
                 after = _counts(upgraded)
+                records_after = _registry_fingerprints(upgraded, checker, records_before.keys())
                 upgraded_revision = _version(upgraded)
                 broken_after = len(upgraded.execute("PRAGMA foreign_key_check").fetchall())
             schema, schema_code = checker.check(dest)
             preserved = all(after.get(name, -1) == count for name, count in before.items())
+            changed_tables = sorted(name for name, digest in records_before.items()
+                                    if records_after.get(name) != digest)
             accepted = (
                 schema_code == 0 and upgraded_revision == head
-                and preserved and broken_after <= broken_before
+                and preserved and not changed_tables and broken_after <= broken_before
             )
             report = {
                 "status": "PASS" if accepted else "BLOCKED",
@@ -147,6 +191,8 @@ def dry_run(source: Path, backend_dir: Path | None = None) -> tuple[dict, int]:
                 "target_revision": head,
                 "copy_revision": upgraded_revision,
                 "existing_table_row_counts_preserved": preserved,
+                "protected_registry_records_preserved": not changed_tables,
+                "changed_protected_registry_tables": changed_tables,
                 "foreign_key_issues_before": broken_before,
                 "foreign_key_issues_after": broken_after,
                 "schema_check": schema["status"],

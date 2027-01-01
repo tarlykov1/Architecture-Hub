@@ -4,6 +4,7 @@
 # environment files, repository variables or deployment configuration.
 set -Eeuo pipefail
 umask 077
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 APP=/opt/architecture-hub/backend
 DB=/var/lib/architecture-hub/architecture_hub.db
@@ -66,7 +67,7 @@ with sqlite3.connect(f"file:{source}?mode=ro", uri=True, timeout=30) as original
         original.backup(saved, pages=100, sleep=0.1)
         result = saved.execute("PRAGMA integrity_check").fetchone()[0]
         if result != "ok":
-            raise SystemExit(f"BLOCKED: SQLite snapshot integrity check: {result}")
+            raise SystemExit("BLOCKED: SQLite snapshot integrity check failed")
 print("PASS: consistent SQLite snapshot created; integrity_check=ok")
 PY
 chmod 0600 "$snapshot/architecture_hub.db"
@@ -130,6 +131,13 @@ with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as connection:
         )
     print("PASS: migration 0013 uniqueness preflight")
 PY
+
+# An expected revision and zero violations are insufficient if bootstrap
+# created same-column tables without their declared constraints. Run the
+# checked-in read-only structure checker against the completed snapshot.
+[ -r "$SCRIPT_DIR/check_test_schema.py" ] || abort "read-only schema checker missing from verified checkout"
+"$APP/.venv/bin/python" "$SCRIPT_DIR/check_test_schema.py" --db "$snapshot/architecture_hub.db" ||
+  abort "snapshot schema differs from the verified release"
 
 if [ ! -x "$DEPLOY_SCRIPT" ]; then
   echo "BLOCKED: restricted root-owned backend deploy script is not installed." >&2

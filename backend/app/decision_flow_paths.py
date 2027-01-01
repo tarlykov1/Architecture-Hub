@@ -93,9 +93,9 @@ def eligible_flow_paths(system_id: UUID, db: Session) -> list[dict]:
     return results
 
 
-def validate_planned_paths(row, changes: list[dict], db: Session) -> None:
+def validate_planned_paths(row, changes: list[dict], db: Session, proposed_vms=None, *, materialize=False) -> None:
     from .main import DataFlow, InfrastructureItem, NetworkAsset, NetworkSegment
-    from .decision_change_plans import eligible_segments
+    from .decision_change_plans import eligible_segments, read_staged
     paths = [c for c in changes if c["kind"] == "flow_path"]
     if not paths:
         return
@@ -105,18 +105,47 @@ def validate_planned_paths(row, changes: list[dict], db: Session) -> None:
     proposed = {UUID(c["id"]) for c in changes if c["kind"] == "new_segment"}
     retired = {UUID(c["id"]) for c in changes if c["kind"] == "segment" and c["action"] == "remove"}
     flow_changes = {c["id"]: c for c in changes if c["kind"] == "flow"}
+    vm_rows = (row.proposed_vms or []) if proposed_vms is None else proposed_vms
+    def get(item, key):
+        return item[key] if isinstance(item, dict) else getattr(item, key)
+    project_owners = {str(get(vm, "id")): str(get(vm, "system_id")) for vm in vm_rows}
+    removed_vms = {c["id"] for c in changes if c["kind"] == "vm" and c["action"] == "remove"}
+    originals = {c["id"]: c for c in read_staged(row, db) if c["kind"] == "flow_path"} if materialize else {}
     for change in paths:
         flow_id = UUID(change["id"])
         flow = db.get(DataFlow, flow_id)
         before = path_snapshot(flow_id, db)
         if not flow or not ({flow.source_id, flow.target_id} & local) or before is None:
             raise HTTPException(422, "Only readable declared paths of flows touching the selected IS can be planned")
-        # A path is bound to the endpoints. Explicitly separate endpoint
-        # rewiring from path editing until both can be reconciled together.
+        # Bind the planned route to the effective directed endpoints and their
+        # exact owners, including project UUIDs. Never accept client snapshots.
         flow_plan = flow_changes.get(change["id"])
-        if flow_plan and (flow_plan["action"] == "remove" or
-                any(flow_plan["after"].get(key) != before[key] for key in ("source_id", "target_id"))):
-            raise HTTPException(422, "Complete flow endpoint changes separately before editing its declared path")
+        if flow_plan and flow_plan["action"] == "remove":
+            raise HTTPException(422, "A removed flow cannot have a planned declared path")
+        effective = flow_plan["after"] if flow_plan else before
+        endpoint_facts = {}
+        for side in ("source", "target"):
+            ident = str(UUID(effective[side + "_id"]))
+            if ident in removed_vms:
+                raise HTTPException(422, "A declared path cannot reference a removed endpoint")
+            owner = project_owners.get(ident)
+            if owner is None:
+                item = db.get(InfrastructureItem, UUID(ident))
+                if item is None:
+                    raise HTTPException(422, "Unknown endpoint of the planned declared path")
+                owner = str(item.system_id)
+                previous = originals.get(change["id"], {}).get("after", {})
+                if previous.get(side + "_id") == ident and previous.get(side + "_system_id") != owner:
+                    raise HTTPException(409, "The registered planned endpoint owner changed")
+            endpoint_facts.update({side + "_id": ident, side + "_system_id": owner})
+        if endpoint_facts["source_id"] == endpoint_facts["target_id"]:
+            raise HTTPException(422, "A declared path requires distinct endpoints")
+        if materialize:
+            change["after"].update(endpoint_facts)
+        elif any(change["after"].get(key) != value for key, value in endpoint_facts.items()):
+            raise HTTPException(409, "The planned path endpoint or owner changed")
+        if change["after"] == before:
+            raise HTTPException(422, "The declared path and endpoints are unchanged")
         previous = {(h.kind, h.id) for h in decode_path(before["hops"])}
         for hop in decode_path(change["after"]["hops"]):
             if hop.kind == "asset":

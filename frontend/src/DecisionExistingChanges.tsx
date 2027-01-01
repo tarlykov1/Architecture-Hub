@@ -33,7 +33,7 @@ const labels:Record<string,string>={
   source_id:'Источник',target_id:'Получатель',protocol:'Протокол',
   port:'Порт',data_description:'Состав данных',security:'Защита',
   schedule:'Периодичность',verification:'Достоверность',role:'Роль ИС в процессе',
-  hops:'Заявленный сетевой путь',
+  hops:'Заявленный сетевой путь',source_system_id:'ИС источника',target_system_id:'ИС получателя',
   item_id:'Компонент',ip_address:'IP-адрес / префикс',zone_id:'Зона',vlan_id:'VLAN',vrf_id:'VRF',
 }
 const SEGMENT_TYPES={zone:'Зона',vlan:'VLAN',vrf:'VRF'}
@@ -51,7 +51,9 @@ const FLOW_KEYS=['name','source_id','target_id','protocol','port','data_descript
 export {labels as changeFieldLabels,kindLabels as changeKindLabels}
 
 export function existingDiff(change:ExistingChange){
-  return (change.action==='remove'?Object.keys(change.before):Object.keys(change.fields))
+  const keys=change.action==='remove'?Object.keys(change.before):Object.keys(change.fields)
+  if(change.kind==='flow_path')for(const key of ['source_id','target_id','source_system_id','target_system_id'])if(change.before[key]!==change.after?.[key])keys.push(key)
+  return keys
     .map(key=>({
       key,label:labels[key]||key,
       before:change.before[key]||'—',after:change.after?.[key]||'—',
@@ -105,6 +107,7 @@ export function DecisionExistingChanges({
   const selectedPath=flowPaths?.find(x=>x.id===id)
   const selectedNic=nics?.find(x=>x.id===id)
   const selectedChange=changes.find(c=>c.id===id&&c.kind===kind)
+  const plannedRewire=kind==='flow_path'?changes.find(c=>c.kind==='flow'&&c.id===id&&c.action==='update'&&['source_id','target_id'].some(key=>c.before[key]!==c.after?.[key])):undefined
   const selectedSystem=system?.id===systemId?system:undefined
   const selectedSegment=segments?.find(x=>x.id===id)
   const selectedBusinessLink=businessLinks?.find(x=>x.id===id)
@@ -138,10 +141,10 @@ export function DecisionExistingChanges({
     return effective&&['zone_id','vlan_id','vrf_id'].some(key=>(effective as Record<string,string>)[key]===selectedSegment.id)?[nic.name]:[]
   }).concat(changes.filter(c=>c.kind==='new_nic'&&['zone_id','vlan_id','vrf_id'].some(key=>c.after?.[key]===selectedSegment.id)).map(c=>c.after?.name||c.id)):[]
   const restrictedLifecycle=changes.some(c=>c.kind==='segment'&&(c.action==='remove'||'name' in c.fields))&&!canPlanSegmentLifecycle
-  const names=new Map([...items,...proposedItems,...nicSegments,...(flowPaths||[]).flatMap(path=>path.options)].map(item=>[item.id,item.name]))
+  const names=new Map([...(system?[system]:[]),...changes.filter(c=>c.kind==='new_system').map(c=>({id:c.id,name:c.after?.name||c.id})),...items,...proposedItems,...nicSegments,...(flowPaths||[]).flatMap(path=>path.options)].map(item=>[item.id,item.name]))
   const pathOptions:PathOption[]=Array.from(new Map([...(selectedPath?.options||[]),...nicSegments.map(segment=>({kind:'segment' as const,id:segment.id,name:segment.name,scope:changes.some(c=>c.kind==='new_segment'&&c.id===segment.id)?'proposed' as const:'registered' as const}))].filter(option=>!retiredSegments.has(option.id)).map(option=>[option.kind+':'+option.id,option])).values())
   const fieldName=(key:string,value:string)=>(
-    key==='hops'?declaredPathText(value,names):(['source_id','target_id','item_id','zone_id','vrf_id','vlan_id'].includes(key))?names.get(value)||value:value
+    key==='hops'?declaredPathText(value,names):(['source_id','target_id','source_system_id','target_system_id','item_id','zone_id','vrf_id','vlan_id'].includes(key))?names.get(value)||value:value
   )
 
   function choose(nextKind:ExistingKind,nextId:string){
@@ -210,6 +213,7 @@ export function DecisionExistingChanges({
     if(kind==='new_nic'&&(!values.item_id||!['zone_id','vrf_id','vlan_id'].some(key=>values[key]))){setError('Выберите компонент и хотя бы один сетевой сегмент.');return}
     if(kind==='segment'&&action==='update'&&selectedSegment?.can_rename&&!values.name?.trim()){setError('Укажите название сегмента.');return}
     if(kind==='nic'&&action==='update'&&!values.name?.trim()){setError('Укажите имя сетевого интерфейса.');return}
+    if(kind==='flow_path'&&plannedRewire)fields.hops=values.hops||'[]'
     if(action==='update'&&!Object.keys(fields).length){
       setError('Изменений нет. Укажите отличающееся значение.')
       return
@@ -308,6 +312,7 @@ export function DecisionExistingChanges({
               onChange={e=>setValues(v=>({...v,[key]:e.target.value}))}/>}
           </label>)}
         </div>):<p>{kind==='segment'?'Удаление сегмента только запланировано. Сначала переназначьте или удалите все связанные интерфейсы; заявленные маршруты должны быть отвязаны отдельно. '+(activeSegmentNics.length?'Осталось подключений: '+activeSegmentNics.length+'.':'Связанные интерфейсы в плане отсутствуют.'):kind==='nic'?'Удаление интерфейса только запланировано. Проверьте связность потоков компонента. Реестр не меняется.':'Удаление только запланировано. Подключённые потоки нужно предварительно отметить к удалению или перенаправить. Реальные объекты не удаляются.'}</p>}
+        {plannedRewire&&<p role="note">Путь относится к проектируемым концам потока: {fieldName('source_id',plannedRewire.after?.source_id||'')} → {fieldName('target_id',plannedRewire.after?.target_id||'')}. Можно сохранить текущий порядок узлов как явно заявленный для новых концов.</p>}
         {error&&<p role="alert">{error}</p>}
         <div className="decisionExistingActions">
           <button type="submit" className="primary" disabled={busy||restrictedLifecycle}>Сохранить в черновик</button>

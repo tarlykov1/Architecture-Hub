@@ -35,6 +35,7 @@ REQUIRED_TABLES: dict[str, set[str]] = {
     "equipment_profiles": {"asset_id", "location_id", "model", "inventory_number", "serial_number"},
     "equipment_components": {"asset_id", "component_id"},
     "technical_decision_change_plans": {"decision_id", "changes"},
+    "shared_views": {"id", "layer", "name", "query", "kind", "verification", "updated_at"},
     "business_process_steps": {
         "id", "process_id", "position", "name", "description",
         "responsible", "input", "output", "system_id", "component_id",
@@ -109,6 +110,77 @@ def check_scenario_structure(db: sqlite3.Connection, tables: set[str]) -> dict[s
     return problems
 
 
+
+# Tables introduced by additive migrations may already exist via create_all.
+# Names/columns and foreign_key_check alone do not prove the declarations.
+REGISTRY_PRIMARY_KEYS = {
+    "equipment_locations": ("id",),
+    "equipment_profiles": ("asset_id",),
+    "equipment_components": ("asset_id", "component_id"),
+    "technical_decision_change_plans": ("decision_id",),
+    "shared_views": ("id",),
+}
+REGISTRY_NULLABLE = {"equipment_profiles": {"location_id"}}
+REGISTRY_UNIQUES = {
+    "equipment_locations": (("city", "site", "building", "room", "rack"),),
+    "shared_views": (("layer", "name"),),
+}
+REGISTRY_REFERENCES = {
+    "equipment_profiles": {
+        ("asset_id", "network_assets", "id", "NO ACTION", "NO ACTION"),
+        ("location_id", "equipment_locations", "id", "NO ACTION", "NO ACTION"),
+    },
+    "equipment_components": {
+        ("asset_id", "network_assets", "id", "NO ACTION", "CASCADE"),
+        ("component_id", "infrastructure_items", "id", "NO ACTION", "CASCADE"),
+    },
+    "technical_decision_change_plans": {
+        ("decision_id", "technical_decisions", "id", "NO ACTION", "CASCADE"),
+    },
+}
+
+
+def check_registry_structure(db: sqlite3.Connection, tables: set[str]) -> dict[str, list]:
+    problems = {
+        "incompatible_registry_primary_keys": [],
+        "incompatible_registry_nullability": [],
+        "missing_registry_unique_keys": [],
+        "missing_registry_foreign_keys": [],
+    }
+    for table in sorted(REGISTRY_PRIMARY_KEYS.keys() & tables):
+        columns = list(db.execute(
+            'SELECT name, "notnull", pk FROM pragma_table_info(?)', (table,)
+        ))
+        primary = tuple(name for name, _, pk in sorted(columns, key=lambda row: row[2]) if pk)
+        if primary != REGISTRY_PRIMARY_KEYS[table]:
+            problems["incompatible_registry_primary_keys"].append((table, REGISTRY_PRIMARY_KEYS[table]))
+        expected_nullable = REGISTRY_NULLABLE.get(table, set())
+        for name, not_null, _ in columns:
+            if name in REQUIRED_TABLES[table] and bool(not_null) == (name in expected_nullable):
+                problems["incompatible_registry_nullability"].append((table, name))
+        actual_unique = {
+            tuple(column for (column,) in db.execute(
+                'SELECT name FROM pragma_index_info(?) ORDER BY seqno', (index,)
+            ))
+            for (index,) in db.execute(
+                'SELECT name FROM pragma_index_list(?) WHERE "unique"=1 AND partial=0', (table,)
+            )
+        }
+        for key in REGISTRY_UNIQUES.get(table, ()):
+            if key not in actual_unique:
+                problems["missing_registry_unique_keys"].append((table, key))
+        declarations: dict[int, list[tuple]] = {}
+        for key, target, source, target_col, on_update, on_delete in db.execute(
+            'SELECT id, "table", "from", "to", on_update, on_delete FROM pragma_foreign_key_list(?)',
+            (table,),
+        ):
+            declarations.setdefault(key, []).append((source, target, target_col, on_update, on_delete))
+        actual = {rows[0] for rows in declarations.values() if len(rows) == 1}
+        for reference in sorted(REGISTRY_REFERENCES.get(table, set()) - actual):
+            problems["missing_registry_foreign_keys"].append((table, *reference))
+    return problems
+
+
 def check(path: Path) -> tuple[dict, int]:
     if not path.is_file():
         return {"status": "BLOCKED", "reason": "SQLite file not found"}, 3
@@ -149,6 +221,7 @@ def check(path: Path) -> tuple[dict, int]:
                 )]
                 revision = versions[0] if len(versions) == 1 else "ambiguous"
             scenario_problems = check_scenario_structure(db, names)
+            registry_problems = check_registry_structure(db, names)
             # Count violations of declared relationships without changing enforcement.
             broken_references = len(db.execute("PRAGMA foreign_key_check").fetchall())
     except (sqlite3.Error, OSError) as exc:
@@ -164,18 +237,20 @@ def check(path: Path) -> tuple[dict, int]:
         and not missing_columns
         and not missing_indexes
         and not any(scenario_problems.values())
+        and not any(registry_problems.values())
         and broken_references == 0
     )
     report = {
         "status": "PASS" if passed else "BLOCKED",
         "expected_revision": EXPECTED_REVISION,
         "actual_revision": revision,
-        "sqlite_integrity": integrity,
+        "sqlite_integrity": "ok" if integrity == "ok" else "failed",
         "missing_tables": missing_tables,
         "missing_columns": missing_columns,
         "missing_indexes": missing_indexes,
         "broken_foreign_key_count": broken_references,
         **scenario_problems,
+        **registry_problems,
     }
     if not passed:
         report["next_action"] = (

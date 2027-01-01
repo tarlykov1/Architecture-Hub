@@ -71,6 +71,8 @@ def test_release_preflight_requires_exact_current_alembic_revision():
     assert 'expected = "'+checker.EXPECTED_REVISION+'"' in body
     assert "revisions[0] != expected" in body
     assert "dry_run_test_migrations.py" in body
+    assert '"$SCRIPT_DIR/check_test_schema.py" --db "$snapshot/architecture_hub.db" ||' in body
+    assert body.index("snapshot schema differs") < body.index("READY_FOR_TEST_RELEASE_PRECHECK=1")
     subprocess.run(["bash","-n",str(script)],check=True,capture_output=True,text=True)
 
 @pytest.mark.parametrize(("defect", "field", "detail"), [

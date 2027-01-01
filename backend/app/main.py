@@ -1492,6 +1492,15 @@ def cmdb_quality(stale_days: int = Query(default=90, ge=1, le=3650),
     required = {item["id"]: item for item in _catalog_classes(db)}
     overlays = {row.ci_id: row for row in db.scalars(select(CmdbRecord)).all()}
     now = datetime.now(timezone.utc)
+    # Same existing systems read grant as the technology inventory, no
+    # source names, values, links or credentials returned in the scorecard.
+    from .monitoring import MonitoringSource, MonitoringLink
+    from .technology_claims import technology_claims, system_claim_coverage
+    technologies = db.scalars(select(SystemTechnology)).all()
+    claims = technology_claims(technologies, db.scalars(select(SystemTechnologyObservation)).all(),
+                               db.scalars(select(MonitoringSource)).all(),
+                               db.scalars(select(MonitoringLink)).all(), now)
+    coverage = system_claim_coverage(technologies, claims)
     items = []
     for node in graph["nodes"]:
         definition = required.get(node["ci_class"])
@@ -1523,7 +1532,14 @@ def cmdb_quality(stale_days: int = Query(default=90, ge=1, le=3650),
             "missing_labels": [field_labels.get(key, key) for key in missing],
             "verified_at": verified_time.isoformat() if verified_time else None,
             "completeness_percent": round(100 * (len(needed) - len(missing)) / len(needed)) if needed else 100,
+            "required_fields": len(needed),
+            "filled_required_fields": len(needed) - len(missing),
             "verified": verified, "stale": stale,
+            # Technology observations are not evidence about other CI classes.
+            "technology_claims": (
+                coverage.get(node["id"][7:], {"registered": 0, "observed": 0, "conflicting": 0})
+                if node["id"].startswith("system:") else None
+            ),
             "verification_status": node["verification_status"],
             "source_system": node.get("source", "architecture_hub"),
         })
@@ -1533,6 +1549,15 @@ def cmdb_quality(stale_days: int = Query(default=90, ge=1, le=3650),
         "stale": sum(item["stale"] for item in items),
         "missing_required": sum(bool(item["missing"]) for item in items),
         "stale_days": stale_days,
+        "required_fields": sum(item["required_fields"] for item in items),
+        "filled_required_fields": sum(item["filled_required_fields"] for item in items),
+        "technology_claims": {
+            "registered": sum(item["technology_claims"]["registered"] for item in items if item["technology_claims"]),
+            "observed": sum(item["technology_claims"]["observed"] for item in items if item["technology_claims"]),
+            "conflicting": sum(item["technology_claims"]["conflicting"] for item in items if item["technology_claims"]),
+            "systems_with_conflicts": sum(bool(item["technology_claims"] and item["technology_claims"]["conflicting"]) for item in items),
+            "systems_without_registered": sum(item["technology_claims"] is not None and not item["technology_claims"]["registered"] for item in items),
+        },
         "items": items,
     }
 

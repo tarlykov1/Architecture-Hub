@@ -143,6 +143,8 @@ class ExistingChangeInput(BaseModel):
                     self.fields[key] = value.strip()
             if key == "kind" and value not in ({"zone", "vrf", "vlan"} if self.kind == "new_segment" else {"vm", "server", "host"}):
                 raise ValueError("Invalid architecture object kind")
+            if self.kind == "flow" and key in {"source_id", "target_id"}:
+                self.fields[key] = str(UUID(value))
             if self.kind in {"new_nic", "nic"} and key in {"item_id", "zone_id", "vlan_id", "vrf_id"}:
                 if value or key == "item_id":
                     self.fields[key] = str(UUID(value))
@@ -596,7 +598,7 @@ def compare_registered_change(
                     raise HTTPException(422, "Edited flow references a VM staged for removal")
                 _require_valid_flow_port(change.fields.get("port", before["port"]))
         after = {**before, **change.fields} if change.action == "update" else None
-        if change.action == "update" and after == before:
+        if change.action == "update" and after == before and change.kind != "flow_path":
             raise HTTPException(422, "The staged edit does not change any registered property")
         output.append({
             "kind": change.kind, "id": str(change.id), "action": change.action,
@@ -604,7 +606,7 @@ def compare_registered_change(
             "impacts": linked_business_impacts(change.kind, change.id, db),
         })
     validate_planned_nics(row, output, proposed_vm_rows, db)
-    validate_planned_paths(row, output, db)
+    validate_planned_paths(row, output, db, proposed_vm_rows, materialize=True)
     validate_segment_lifecycle(row, output, db)
     return output
 
@@ -715,6 +717,9 @@ def reconcile_existing_changes(row: Any, db: Session, can_read: Callable[[str], 
               if not can_read("systems") and str(item["system_id"]) != str(row.system_id)}
     staged = read_staged(row, db)
     declared_segments = {change["id"] for change in staged if change["kind"] == "new_segment"}
+    declared_systems = {change["id"] for change in staged if change["kind"] == "new_system"}
+    mapped_systems = {check["id"]: check["actual_id"] for check in (new_checks or [])
+                      if check["kind"] == "new_system" and check["result"] == "matches" and check.get("actual_id")}
     mapped_segments = {check["id"]: check["actual_id"] for check in (new_checks or [])
                        if check["kind"] == "new_segment" and check["result"] == "matches" and check.get("actual_id")}
     for change in staged:
@@ -772,7 +777,7 @@ def reconcile_existing_changes(row: Any, db: Session, can_read: Callable[[str], 
                     else:
                         after[key] = resolved
         if change["kind"] == "flow_path":
-            fields = ["hops", "source_id", "target_id"]
+            fields = ["hops", "source_id", "target_id", "source_system_id", "target_system_id"]
             hops = decode_path(after["hops"])
             for index, hop in enumerate(hops):
                 if hop.kind == "segment" and str(hop.id) in declared_segments:
@@ -784,8 +789,27 @@ def reconcile_existing_changes(row: Any, db: Session, can_read: Callable[[str], 
             if len({(hop.kind, hop.id) for hop in hops}) != len(hops):
                 unresolved = True
             after["hops"] = encode_path(hops)
-            if current is not None and any(current[key] != before[key] for key in ("source_id", "target_id", "source_system_id", "target_system_id")):
-                # Do not expose a path that now belongs to different endpoints.
+            unresolved_pair = False
+            for side in ("source", "target"):
+                endpoint, owner = side + "_id", side + "_system_id"
+                if after[endpoint] in proposed_ids:
+                    resolved = mapped_endpoints.get(after[endpoint])
+                    if resolved is None:
+                        unresolved = unresolved_pair = True
+                    else:
+                        after[endpoint] = resolved
+                if after[owner] in declared_systems:
+                    resolved = mapped_systems.get(after[owner])
+                    if resolved is None:
+                        unresolved = unresolved_pair = True
+                    else:
+                        after[owner] = resolved
+            endpoint_keys = ("source_id", "target_id", "source_system_id", "target_system_id")
+            # Permit the original route or the exact resolved planned pair.
+            # A third-party rewire is not evidence for this decision, and its
+            # hop details must not be exposed as the route under review.
+            if current is not None and not (all(current[k] == before[k] for k in endpoint_keys) or
+                    (not unresolved_pair and all(current[k] == after[k] for k in endpoint_keys))):
                 current = None
         if change["kind"] == "flow" and action == "update":
             for endpoint in ("source_id", "target_id"):

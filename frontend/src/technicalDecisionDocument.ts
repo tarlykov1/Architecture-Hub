@@ -84,9 +84,10 @@ export function buildTechnicalDecisionMarkdown(decision:DecisionDocument,systemN
   for(const change of decision.existing_changes||[]){
     const state=change.action==='create'?'Запланировано создание':change.action==='remove'?'Запланировано удаление':'Изменение'
     const keys=change.action==='remove'?Object.keys(change.before):Object.keys(change.fields)
+    if(change.kind==='flow_path')for(const key of ['source_id','target_id','source_system_id','target_system_id'])if(change.before[key]!==change.after?.[key])keys.push(key)
     for(const key of keys)rows.push(
       '| '+(change.kind==='new_system'?'Проектируемая ИС · ':change.kind==='new_segment'?'Проектируемый сегмент · ':change.kind==='new_nic'?'Проектируемый сетевой интерфейс · ':change.kind==='nic'?'Сетевой интерфейс · ':change.kind==='flow_path'?'Заявленный сетевой путь (не измеренный маршрут) · ':change.kind==='system'?'ИС · ':change.kind==='segment'?'Сетевой сегмент · ':(change.kind==='business_link'||change.kind==='new_business_link')?'Связь ИС с БП · ':'')+cell(change.before.name||change.after?.name||change.id)+' (`'+change.id+'`)'+(change.kind==='nic'?' · компонент `'+change.before.item_id+'`':'')+' | '+
-      state+' | '+cell(key==='hops'?'Порядок узлов':change.kind==='segment'&&key==='description'?'Описание':(change.kind==='business_link'||change.kind==='new_business_link')&&key==='role'?'Роль ИС в процессе':key)+' | '+cell(key==='hops'?declaredPathText(change.before[key]):change.before[key]||'—')+
+      state+' | '+cell(key==='hops'?'Порядок узлов':change.kind==='flow_path'&&key==='source_id'?'Источник':change.kind==='flow_path'&&key==='target_id'?'Получатель':change.kind==='flow_path'&&key==='source_system_id'?'ИС источника':change.kind==='flow_path'&&key==='target_system_id'?'ИС получателя':change.kind==='segment'&&key==='description'?'Описание':(change.kind==='business_link'||change.kind==='new_business_link')&&key==='role'?'Роль ИС в процессе':key)+' | '+cell(key==='hops'?declaredPathText(change.before[key]):change.before[key]||'—')+
       ' | '+cell(key==='hops'?declaredPathText(change.after?.[key]):change.after?.[key]||'—')+' |'
     )
   }

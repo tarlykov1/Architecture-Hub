@@ -47,3 +47,29 @@
 .decisionPathHop small,.decisionPathHop strong{overflow-wrap:anywhere}
 .decisionPathHop .decisionExistingActions{flex-wrap:wrap}
 .decisionPathHop textarea{min-height:60px}
+.networkDiff{margin-top:8px;min-width:0;border:1px solid var(--hub-line,#dcdeea);border-radius:8px;padding:8px}
+.networkDiff summary{font-size:12px;font-weight:600;cursor:pointer;color:var(--hub-ink,#252937)}
+.networkDiff summary:focus-visible{outline:2px solid #6d5bbb;outline-offset:3px}
+.networkDiffNote{font-size:11px;line-height:1.45;color:var(--hub-muted,#717583);margin:8px 0}
+.networkDiffColumns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.networkDiffColumn{min-width:0;padding:7px;border-radius:6px;border:1px solid var(--hub-line,#dcdeea)}
+.networkDiffColumn.after{border-color:#9c8bca}
+.networkDiffColumn h5{margin:0 0 8px;font-size:12px;line-height:1.4}
+.networkDiffColumn p{font-size:11px;overflow-wrap:anywhere}
+.networkDiffPath,.networkDiffMembership ul{display:grid;gap:8px;list-style:none;padding:0;margin:0;min-width:0}
+.networkDiffPath{gap:16px}
+.networkDiffNode{display:grid;gap:4px;min-width:0;padding:6px;border:1px solid var(--hub-line,#dcdeea);border-radius:6px;font-size:11px;overflow-wrap:anywhere}
+.networkDiffNode.endpoint{border-color:#9685c3}
+.networkDiffNode.changed{border-color:#b78a54}
+.networkDiffNode strong{font-weight:600;font-size:11px}
+.networkDiffNode code{font-size:10px;color:var(--hub-muted,#717583);overflow-wrap:anywhere;white-space:normal}
+.networkDiffNode small{font-size:10px;color:var(--hub-muted,#717583)}
+.networkDiffNode>span{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.networkDiffPath>li{position:relative;min-width:0}
+.networkDiffPath>li:not(:last-child)::after{content:"↓";position:absolute;bottom:-17px;left:50%;transform:translateX(-50%);font-size:13px;font-weight:700;color:var(--hub-muted,#717583)}
+.networkDiffMark{display:inline-block;width:fit-content;padding:2px 4px;border-radius:4px;background:#fff2dc;color:#75451a;font-size:10px;line-height:1.3}
+.networkDiffEmpty,.networkDiffAbsent{font-size:11px;color:var(--hub-muted,#717583)}
+.networkDiffEmpty{padding:5px;border:1px dashed var(--hub-line,#dcdeea);border-radius:6px}
+.networkDiffMembership{display:grid;gap:8px;min-width:0}
+.networkDiffRemoved{border:1px dashed #b57742;border-radius:6px;padding:6px;color:#9a5630}
+@media(max-width:720px){.networkDiffColumns{grid-template-columns:minmax(0,1fr)}}

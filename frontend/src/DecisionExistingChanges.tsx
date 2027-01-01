@@ -1,6 +1,7 @@
 import {useEffect,useMemo,useState} from 'react'
 import './decisionExistingChanges.css'
 import {DecisionPathEditor} from './DecisionPathEditor'
+import {DecisionNetworkDiff} from './DecisionNetworkDiff'
 import {declaredPathText,type DecisionFlowPath,type PathOption} from './declaredPath'
 
 export type ExistingKind='system'|'vm'|'flow'|'segment'|'business_link'|'new_business_link'|'new_system'|'new_segment'|'new_nic'|'nic'|'flow_path'
@@ -143,6 +144,9 @@ export function DecisionExistingChanges({
   const restrictedLifecycle=changes.some(c=>c.kind==='segment'&&(c.action==='remove'||'name' in c.fields))&&!canPlanSegmentLifecycle
   const names=new Map([...(system?[system]:[]),...changes.filter(c=>c.kind==='new_system').map(c=>({id:c.id,name:c.after?.name||c.id})),...items,...proposedItems,...nicSegments,...(flowPaths||[]).flatMap(path=>path.options)].map(item=>[item.id,item.name]))
   const pathOptions:PathOption[]=Array.from(new Map([...(selectedPath?.options||[]),...nicSegments.map(segment=>({kind:'segment' as const,id:segment.id,name:segment.name,scope:changes.some(c=>c.kind==='new_segment'&&c.id===segment.id)?'proposed' as const:'registered' as const}))].filter(option=>!retiredSegments.has(option.id)).map(option=>[option.kind+':'+option.id,option])).values())
+  const endpointNames=new Map([...(system?[system]:[]),...changes.filter(c=>c.kind==='new_system').map(c=>({id:c.id,name:c.after?.name||c.id})),...items,...proposedItems].map(item=>[item.id,item.name]))
+  const segmentNames=new Map(nicSegments.map(segment=>[segment.id,segment.name]))
+  const hopNames=new Map([...(flowPaths||[]).flatMap(path=>path.options),...nicSegments.map(segment=>({kind:'segment',id:segment.id,name:segment.name}))].map(option=>[option.kind+':'+option.id,option.name]))
   const fieldName=(key:string,value:string)=>(
     key==='hops'?declaredPathText(value,names):(['source_id','target_id','source_system_id','target_system_id','item_id','zone_id','vrf_id','vlan_id'].includes(key))?names.get(value)||value:value
   )
@@ -244,6 +248,7 @@ export function DecisionExistingChanges({
             {change.kind==='nic'&&<small>Компонент: {names.get(change.before.item_id)||change.before.item_id} · ID: {change.id}</small>}
             {editable&&<button type="button" disabled={busy||restrictedLifecycle||(change.kind==='flow_path'&&(!canPlanFlowPaths||!flowPaths?.some(path=>path.id===change.id)))||((change.kind==='segment'||change.kind==='nic'||change.kind==='business_link'||change.kind==='new_business_link')&&!target)} onClick={()=>choose(change.kind,change.id)}>Изменить план</button>}
           </header>
+          <DecisionNetworkDiff change={change} names={endpointNames} hopNames={hopNames} segmentNames={segmentNames}/>
           <table><thead><tr><th>Поле</th><th>Было</th><th>Планируется</th></tr></thead><tbody>{existingDiff(change).map(diff=><tr key={diff.key}>
             <th scope="row">{diff.label}</th><td>{fieldName(diff.key,diff.before)}</td>
             <td aria-label={'После: '+diff.label}>{change.action==='remove'?'Удалить':fieldName(diff.key,diff.after)}</td>

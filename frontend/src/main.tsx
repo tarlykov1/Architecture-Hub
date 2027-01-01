@@ -49,6 +49,7 @@ import {publicDemoJourney,publicDemoResponse} from './publicDemo'
 import FlowDataCatalog from './FlowDataCatalog'
 import SystemDataMap from './SystemDataMap'
 import {parseWorkspaceRoute,withBusinessAreas,workspaceRouteUrl,type Section} from './workspaceRoutes'
+import {personalViewOwner,hasUnownedViews,readPersonalViews,mutatePersonalViews,subscribePersonalViews,PERSONAL_VIEW_LIMIT,PersonalViewCapacityError,personalViewUrl,readPersonalViewId,validConfig,type PersonalView,type PersonalViewConfig,type TeamView} from './workspaceViews'
 import SystemResourceMap from './SystemResourceMap'
 import NetworkPathCatalog from './NetworkPathCatalog'
 import {scopedFlowIds} from './flowScope'
@@ -74,17 +75,6 @@ type Category = {id:string;name:string}
 type BusinessProcess = {id:string;category_id:string;name:string;description:string}
 type BusinessLink = {id:string;process_id:string;system_id:string;role:string}
 type Diagram = { id: string; name: string; positions: Record<string, { x: number; y: number }> }
-
-type SavedWorkspaceView={id:string;name:string;layer:'business'|'systems'|'infrastructure'|'flows';query:string;kind:string;verification:string;flowLayoutOrientation?:'horizontal'|'vertical';flowLayoutDensity?:'compact'|'normal'|'spacious';flowSystemOverview?:boolean;flowDepth?:number;flowDirection?:'both'|'incoming'|'outgoing'}
-const VIEWS_STORAGE_KEY='architecture-hub:views:v1'
-function readSavedWorkspaceViews():SavedWorkspaceView[]{
- try{
-  const parsed:unknown=JSON.parse(localStorage.getItem(VIEWS_STORAGE_KEY)||'[]')
-  if(!Array.isArray(parsed))return []
-  const layers=['business','systems','infrastructure','flows']
-  return parsed.filter((v):v is SavedWorkspaceView=>Boolean(v)&&typeof v==='object'&&typeof v.id==='string'&&typeof v.name==='string'&&layers.includes(v.layer)&&typeof v.query==='string'&&typeof v.kind==='string'&&typeof v.verification==='string').slice(0,30)
- }catch{return []}
-}
 
 // Keep the API token across reloads in this tab, but not in persistent localStorage.
 const ACCESS_TOKEN_STORAGE_KEY = 'architecture-hub:access-token:session'
@@ -635,8 +625,13 @@ function App() {
     }
     finally{setRegistryBusy(false)}
   }
-  const [savedViews,setSavedViews]=useState<SavedWorkspaceView[]>(readSavedWorkspaceViews)
-  const [teamViews,setTeamViews]=useState<SavedWorkspaceView[]>([])
+  const [personalViews,setPersonalViews]=useState<{owner:string;views:PersonalView[]}>({owner:'',views:[]})
+  const [pendingPersonalView,setPendingPersonalView]=useState(()=>readPersonalViewId(location.search))
+  const replaceRestoredPersonalUrl=useRef(false)
+  const [activePersonalLink,setActivePersonalLink]=useState<{id:string;layer:Section}|null>(null)
+  const [personalViewError,setPersonalViewError]=useState('')
+  const [viewCollectionsReady,setViewCollectionsReady]=useState(false)
+  const [teamViews,setTeamViews]=useState<TeamView[]>([])
   const [teamViewSelection,setTeamViewSelection]=useState('')
   const [teamViewError,setTeamViewError]=useState('')
   const [viewSelection,setViewSelection]=useState('')
@@ -680,6 +675,7 @@ function App() {
       const route=parseWorkspaceRoute(window.location)
       if(!acceptWorkspaceTraversal(event,leaveWorkspace))return
       setAreaIds(new URLSearchParams(location.search).getAll('area'))
+      setPendingPersonalView(readPersonalViewId(location.search));setActivePersonalLink(null);setViewSelection('')
       setLayer(route.layer)
       if(route.layer==='business')setBusinessView(readBusinessView())
       const tab=new URLSearchParams(location.search).get('tab')
@@ -705,40 +701,6 @@ function App() {
     window.addEventListener('popstate',onPopState,true)
     return ()=>window.removeEventListener('popstate',onPopState,true)
   })
-  useEffect(()=>{
-    const nextUrl=new URL(workspaceRouteUrl(layer,viewSystem,inspectorOpen?selected:'',inspectorExpanded,layer==='flows'&&flowView==='diagram'?selectedFlow:''),window.location.origin)
-    if(layer==='infrastructure'&&componentView!=='registry')nextUrl.searchParams.set('view',componentView)
-    if(layer==='systems'&&viewSystem)nextUrl.searchParams.set('system',viewSystem)
-    if(layer==='flows'&&flowView==='cards'&&linkedFlowCard&&linkedFlowCard===selectedFlow)nextUrl.searchParams.set('card',linkedFlowCard)
-    if(layer==='flows'&&(flowView==='flows'||flowView==='sequence'))nextUrl.searchParams.set('map',flowView)
-    if(layer==='systems'&&(equipmentOpen||systemsShowTechnologyInventory))nextUrl.searchParams.set('tab',equipmentOpen?'equipment':'technologies')
-    if(layer==='business'&&businessView!=='registry')nextUrl.searchParams.set('view',businessView)
-    if(layer==='flows'||layer==='home'||layer==='business')for(const id of areaIds)nextUrl.searchParams.append('area',id)
-    if(layer==='home'&&viewSystem)nextUrl.searchParams.set('system',viewSystem)
-    if(layer==='home'&&(homeEntry==='business'||homeEntry==='logical'))nextUrl.searchParams.set('map',homeEntry)
-    if(layer==='home'&&homeEntry==='logical'&&logicalRegister)nextUrl.searchParams.set('view','register')
-    if(layer==='home'&&homeEntry==='logical'&&viewSystem&&dependencyDirection!=='all')nextUrl.searchParams.set('dependency',dependencyDirection)
-    if(layer==='home'&&homeFocusSystemId)nextUrl.searchParams.set('focus',homeFocusSystemId)
-    // Preserve a direct link to a selected VM/flow while bootstrapping Topology.
-    // The section router must not erase inspector-specific query parameters
-    // before the Topology component can restore its selected object.
-    if(layer==='topology'&&window.location.pathname===nextUrl.pathname){
-      for(const key of ['component','flow']){
-        const id=new URLSearchParams(window.location.search).get(key)
-        if(id)nextUrl.searchParams.set(key,id)
-      }
-    }
-    const next=nextUrl.pathname+nextUrl.search
-    if(window.location.pathname+window.location.search===next)return
-    const currentRoute=parseWorkspaceRoute(window.location)
-    if((location.pathname==='/'&&currentRoute.layer===layer)||(layer==='infrastructure'&&componentView==='resources'&&currentRoute.layer===layer&&!currentRoute.systemId&&new URLSearchParams(location.search).get('view')==='resources')){
-      writeWorkspaceUrl(next,true)
-    }else if(layer==='systems'&&currentRoute.passportId&&currentRoute.passportId===nextUrl.searchParams.get('passport')){
-      writeWorkspaceUrl(next,true)
-    }else{
-      writeWorkspaceUrl(next)
-    }
-  },[layer,viewSystem,inspectorOpen,selected,inspectorExpanded,homeFocusSystemId,selectedFlow,linkedFlowCard,flowView,componentView,homeEntry,logicalRegister,dependencyDirection,areaIds,businessView,equipmentOpen,systemsShowTechnologyInventory])
   const [infraName,setInfraName] = useState('')
   // The create form has its own explicit IS context; `selected` also points to passports.
   const [infraSystemId,setInfraSystemId] = useState('')
@@ -774,7 +736,7 @@ function App() {
     // Links from bookmarks and old tabs must not open a workspace outside
     // this account's grants; server checks still enforce the real boundary.
     if(!canOpenSection(authProfile,true,layer)){
-      resetWorkspacePanels();setHomeEntry('business');setLayer('home');setViewSystem('')
+      resetWorkspacePanels();setHomeEntry('business');setLayer('home');setViewSystem('');setPendingPersonalView('')
     }
     if(!canAccess(authProfile,true,'diagrams','write'))setDiagramEditMode(false)
     if(!canAccess(authProfile,true,'flows','write'))setFlowEditMode(false)
@@ -784,7 +746,7 @@ function App() {
     let active=true
     request<AuthProfile>('/api/auth/me')
       .then(profile=>{if(active)setAuthProfile(profile)})
-      .catch(()=>{if(active)setAuthProfile(null)})
+      .catch(()=>{if(active){setAuthProfile(null);if(readPersonalViewId(location.search))setError('Не удалось проверить доступ к личному виду.')}})
     return()=>{active=false}
   },[tokenReady])
   const [wikiConfigured,setWikiConfigured]=useState(false)
@@ -809,14 +771,30 @@ function App() {
   const [dirty, setDirty] = useState(false)
 
   const refresh = useCallback(async () => {
-    setFlowCollectionLoaded(false)
-    const [o, r, d] = await Promise.all([
-      permittedCollection<Obj>('/api/objects'),
-      permittedCollection<Rel>('/api/relations'),
-      permittedCollection<Diagram>('/api/diagrams'),
-    ])
-    setObjects(o); setRelations(r); setDiagrams(d)
-    const [i,f] = await Promise.all([permittedCollection<Infra>('/api/infra'),permittedCollection<Flow>('/api/flows')]); setInfra(i);setFlows(f);setFlowCollectionLoaded(true); const [net,interfaces]=await Promise.all([permittedCollection<Segment>('/api/networks'),permittedCollection<Nic>('/api/network-interfaces')]);setSegments(net);setNics(interfaces);const [cat,proc,links]=await Promise.all([permittedCollection<Category>('/api/business/categories'),permittedCollection<BusinessProcess>('/api/business/processes'),permittedCollection<BusinessLink>('/api/business/system-links')]);setCategories(cat);setProcesses(proc);setBusinessLinks(links)
+    setFlowCollectionLoaded(false);setViewCollectionsReady(false)
+    const loadBase=()=>Promise.all([permittedCollection<Obj>('/api/objects'),permittedCollection<Rel>('/api/relations'),permittedCollection<Diagram>('/api/diagrams')])
+    const loadComponents=()=>Promise.all([permittedCollection<Infra>('/api/infra'),permittedCollection<Flow>('/api/flows')])
+    const loadNetworks=()=>Promise.all([permittedCollection<Segment>('/api/networks'),permittedCollection<Nic>('/api/network-interfaces')])
+    const loadBusiness=()=>Promise.all([permittedCollection<Category>('/api/business/categories'),permittedCollection<BusinessProcess>('/api/business/processes'),permittedCollection<BusinessLink>('/api/business/system-links')])
+    let d:Diagram[]
+    // A direct personal bookmark needs all of its canonical context before
+    // rendering the section. Independent reads are parallel, and their data
+    // is published together so successive unscoped computations do not
+    // delay restoration on a large registry.
+    if(readPersonalViewId(location.search)){
+      const loadToken=accessToken,loadOpenAccess=openAccess
+      const [[o,r,diagrams],[i,f],[net,interfaces],[cat,proc,links]]=await Promise.all([loadBase(),loadComponents(),loadNetworks(),loadBusiness()])
+      if(loadToken!==accessToken||loadOpenAccess!==openAccess)return
+      d=diagrams
+      setObjects(o);setRelations(r);setDiagrams(d);setInfra(i);setFlows(f);setSegments(net);setNics(interfaces)
+      setCategories(cat);setProcesses(proc);setBusinessLinks(links);setFlowCollectionLoaded(true);setViewCollectionsReady(true)
+    }else{
+      const [o,r,diagrams]=await loadBase();d=diagrams
+      setObjects(o);setRelations(r);setDiagrams(d)
+      const [i,f]=await loadComponents();setInfra(i);setFlows(f);setFlowCollectionLoaded(true)
+      const [net,interfaces]=await loadNetworks();setSegments(net);setNics(interfaces)
+      const [cat,proc,links]=await loadBusiness();setCategories(cat);setProcesses(proc);setBusinessLinks(links);setViewCollectionsReady(true)
+    }
     if (d.length && !diagramId) {
       let preferred=''
       try{preferred=sessionStorage.getItem('architecture-hub:logical-diagram')||''}catch{/* Use the first available diagram. */}
@@ -826,13 +804,19 @@ function App() {
     }
   }, [diagramId])
 
-  useEffect(() => { refresh().catch(e => setError(e.message)) }, []) // initial load
+  const initialBookmarkLoad=useRef(false)
+  useEffect(() => {
+    // StrictMode replays mount effects. Do not fetch the complete registry
+    // twice for the same initial bookmark.
+    if(readPersonalViewId(location.search)){if(initialBookmarkLoad.current)return;initialBookmarkLoad.current=true}
+    refresh().catch(e => setError(e.message))
+  }, []) // initial load
   useEffect(()=>{
     const expired=()=>{
       setTokenReady(false);setAuthProfile(null)
       setUserManagerOpen(false);setChangePasswordOpen(false)
       setInspectorOpen(false);setInspectorExpanded(false)
-      resetWorkspacePanels();setHomeEntry('business');setLayer('home');setViewSystem('')
+      resetWorkspacePanels();setHomeEntry('business');setLayer('home');setViewSystem('');setPendingPersonalView('')
       setObjects([]);setRelations([]);setDiagrams([]);setInfra([]);setFlows([])
       setSegments([]);setNics([]);setCategories([]);setProcesses([]);setBusinessLinks([])
       setError('');setNotice('Сеанс завершился или доступ был изменён. Войдите повторно.')
@@ -845,7 +829,7 @@ function App() {
   const [systemProtectionFilter,setSystemProtectionFilter]=useState('all')
   const registrySystems=objects.filter(o=>{
     const security=readSystemSecurity(o.attributes)
-    return (!workspaceQuery||[o.name,o.kind,o.status,o.description,security.internal_class,
+    return (workspaceKind==='all'||o.kind===workspaceKind)&&(!workspaceQuery||[o.name,o.kind,o.status,o.description,security.internal_class,
       security.pdn_level,security.gis_class].join(' ').toLowerCase().includes(workspaceQuery.toLowerCase()))
       &&(systemPdFilter==='all'||security.personal_data===systemPdFilter)
       &&(systemProtectionFilter==='all'||security.pdn_level===systemProtectionFilter)
@@ -1138,51 +1122,212 @@ function App() {
 
 const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspaceKind==='all'||i.kind===workspaceKind)&&(!workspaceQuery||[i.name,i.description,i.kind,...Object.values(i.details).map(v=>typeof v==='object'?JSON.stringify(v):String(v)),objects.find(o=>o.id===i.system_id)?.name||''].join(' ').toLowerCase().includes(workspaceQuery.toLowerCase()))
   const filterFlow=(f:Flow)=>(!viewSystem||scopedIds.has(f.source_id)||scopedIds.has(f.target_id))&&(workspaceVerified==='all'||f.verification===workspaceVerified)&&(!workspaceQuery||[f.name,f.data_description,f.protocol,infra.find(i=>i.id===f.source_id)?.name||'',infra.find(i=>i.id===f.target_id)?.name||''].join(' ').toLowerCase().includes(workspaceQuery.toLowerCase()))
-  useEffect(()=>{request<SavedWorkspaceView[]>('/api/views').then(setTeamViews).catch(e=>setTeamViewError('Общие виды недоступны: '+String(e)))},[tokenReady])
+  const workspaceLayer=layer==='business'||layer==='systems'||layer==='infrastructure'||layer==='flows'?layer:null
+  const personalOwner=personalViewOwner(authProfile,tokenReady)
+  const personalOwnerRef=useRef(personalOwner);personalOwnerRef.current=personalOwner
+  const personalMutationRef=useRef<{owner:string;id:symbol}|null>(null)
+  const [personalViewBusy,setPersonalViewBusy]=useState(false)
+  const savedViews=personalViews.owner===personalOwner?personalViews.views:[]
+  const activeSavedViews=savedViews.filter(v=>v.config.layer===workspaceLayer)
+  const teamSession=tokenReady&&authProfile?authProfile.auth_kind+':'+(authProfile.id||authProfile.role):''
+  const [teamViewsOwner,setTeamViewsOwner]=useState('')
+  const teamOwnerRef=useRef(teamSession);teamOwnerRef.current=teamSession
+  const teamCanRead=!!teamSession&&canAccess(authProfile,tokenReady,'views','read')
+  const teamCanWrite=teamCanRead&&canAccess(authProfile,tokenReady,'views','write')
+  const [teamViewBusy,setTeamViewBusy]=useState(false)
+  const visibleTeamViews=teamViewsOwner===teamSession&&teamCanRead?teamViews:[]
+  useEffect(()=>{
+    setTeamViews([]);setTeamViewsOwner('');setTeamViewSelection('');setTeamViewError('')
+    if(!teamCanRead)return
+    let active=true
+    request<TeamView[]>('/api/views').then(result=>{if(active&&teamOwnerRef.current===teamSession){setTeamViews(result);setTeamViewsOwner(teamSession)}})
+      .catch(e=>{if(active)setTeamViewError('Общие виды недоступны: '+String(e))})
+    return()=>{active=false}
+  },[teamSession,teamCanRead])
   async function saveTeamView(){
-    if(!workspaceLayer)return
+    if(!workspaceLayer||!teamCanWrite||teamViewBusy)return
     const name=window.prompt('Название общего представления команды')
     if(!name?.trim())return
-    setTeamViewError('')
+    const owner=teamSession
+    setTeamViewError('');setTeamViewBusy(true)
     try{
-      const saved=await request<SavedWorkspaceView>('/api/views',{method:'POST',body:JSON.stringify({
+      const saved=await request<TeamView>('/api/views',{method:'POST',body:JSON.stringify({
         name:name.trim(),layer:workspaceLayer,query:workspaceQuery,kind:workspaceKind,verification:workspaceVerified
       })})
-      setTeamViews(await request<SavedWorkspaceView[]>('/api/views'));setTeamViewSelection(saved.id)
-      setNotice('Общее представление сохранено')
-    }catch(e){setTeamViewError(String(e))}
+      const rows=await request<TeamView[]>('/api/views')
+      if(teamOwnerRef.current===owner){setTeamViews(rows);setTeamViewsOwner(owner);setTeamViewSelection(saved.id);setNotice('Общее представление сохранено')}
+    }catch(e){if(teamOwnerRef.current===owner)setTeamViewError(String(e))}
+    finally{setTeamViewBusy(false)}
   }
   function applyTeamView(id:string){
-    setTeamViewSelection(id)
-    const v=teamViews.find(v=>v.id===id&&v.layer===workspaceLayer)
-    if(v){setWorkspaceQuery(v.query);setWorkspaceKind(v.kind);setWorkspaceVerified(v.verification)}
+    const v=visibleTeamViews.find(v=>v.id===id&&v.layer===workspaceLayer)
+    if(!v){setTeamViewSelection('');return}
+    if(!leaveWorkspace())return
+    setTeamViewSelection(id);setViewSelection('');setActivePersonalLink(null);setViewsMenuOpen(true)
+    setWorkspaceQuery(v.query);setWorkspaceKind(v.kind);setWorkspaceVerified(v.verification)
   }
   async function removeTeamView(){
-    if(!teamViews.some(v=>v.id===teamViewSelection&&v.layer===workspaceLayer))return
-    setTeamViewError('')
-    try{await request('/api/views/'+teamViewSelection,{method:'DELETE'});setTeamViews(await request<SavedWorkspaceView[]>('/api/views'));setTeamViewSelection('')}
-    catch(e){setTeamViewError(String(e))}
+    if(!teamCanWrite||teamViewBusy||!visibleTeamViews.some(v=>v.id===teamViewSelection&&v.layer===workspaceLayer))return
+    const owner=teamSession
+    setTeamViewError('');setTeamViewBusy(true)
+    try{await request('/api/views/'+teamViewSelection,{method:'DELETE'});const rows=await request<TeamView[]>('/api/views');if(teamOwnerRef.current===owner){setTeamViews(rows);setTeamViewsOwner(owner);setTeamViewSelection('')}}
+    catch(e){if(teamOwnerRef.current===owner)setTeamViewError(String(e))}
+    finally{setTeamViewBusy(false)}
   }
-  const workspaceLayer=layer==='business'||layer==='systems'||layer==='infrastructure'||layer==='flows'?layer:null
-  const activeSavedViews=savedViews.filter(v=>v.layer===workspaceLayer)
-  function saveCurrentView(){
-    if(!workspaceLayer)return
+  const previousPersonalOwner=useRef(personalOwner)
+  useEffect(()=>{
+    // Do not retain an applied private filter across a same-tab identity change.
+    if(previousPersonalOwner.current&&previousPersonalOwner.current!==personalOwner){
+      setWorkspaceFiltersBySection({});setSystemPdFilter('all');setSystemProtectionFilter('all');setViewSystem('');setAreaIds([]);setFlowComponentFocus('');setFlowComponentQuery('');setSelectedFlow('');setLinkedFlowCard('');setFlowFocusOnly(false)
+    }
+    previousPersonalOwner.current=personalOwner
+    personalMutationRef.current=null;setPersonalViewBusy(false)
+    const unsubscribe=subscribePersonalViews(personalOwner,views=>{
+      if(personalOwnerRef.current===personalOwner)setPersonalViews({owner:personalOwner,views})
+    })
+    setPersonalViews({owner:personalOwner,views:readPersonalViews(personalOwner)})
+    setViewSelection('');setActivePersonalLink(null);setPersonalViewError('')
+    return unsubscribe
+  },[personalOwner])
+  const config:PersonalViewConfig|null=(()=>{
+    const common={query:workspaceQuery,kind:workspaceKind,verification:workspaceVerified}
+    if(workspaceLayer==='systems')return {...common,layer:workspaceLayer,pd:systemPdFilter,protection:systemProtectionFilter}
+    if(workspaceLayer==='business')return {...common,layer:workspaceLayer,areas:[...areaIds]}
+    if(workspaceLayer==='infrastructure'&&(componentView==='diagram'||componentView==='registry'||componentView==='cards'))return {...common,layer:workspaceLayer,system:viewSystem,mode:componentView,group:componentGroupMode,external:showExternalDependencies,zones:zoneMode}
+    if(workspaceLayer==='flows')return {...common,layer:workspaceLayer,system:viewSystem,areas:[...areaIds],mode:flowView,orientation:flowLayoutOrientation,density:flowLayoutDensity,overview:flowSystemOverview,detail:flowDetailPreference,group:groupFlowEdges,focus:flowComponentFocus,flowId:flowFocusOnly?selectedFlow:'',focusOnly:flowFocusOnly,depth:flowDepth,direction:flowDirection}
+    return null
+  })()
+  const currentConfigKey=JSON.stringify(config)
+  useEffect(()=>{
+    // Keep the requested bookmark URL while the authenticated context is
+    // loading. Resolving a history entry must not add another history entry.
+    if(pendingPersonalView)return
+    const replacePersonal=replaceRestoredPersonalUrl.current
+    replaceRestoredPersonalUrl.current=false
+    const nextUrl=new URL(workspaceRouteUrl(layer,viewSystem,inspectorOpen?selected:'',inspectorExpanded,layer==='flows'&&flowView==='diagram'?selectedFlow:''),window.location.origin)
+    if(layer==='infrastructure'&&componentView!=='registry')nextUrl.searchParams.set('view',componentView)
+    if(layer==='systems'&&viewSystem)nextUrl.searchParams.set('system',viewSystem)
+    if(layer==='flows'&&flowView==='cards'&&linkedFlowCard&&linkedFlowCard===selectedFlow)nextUrl.searchParams.set('card',linkedFlowCard)
+    if(layer==='flows'&&(flowView==='flows'||flowView==='sequence'))nextUrl.searchParams.set('map',flowView)
+    if(layer==='systems'&&(equipmentOpen||systemsShowTechnologyInventory))nextUrl.searchParams.set('tab',equipmentOpen?'equipment':'technologies')
+    if(layer==='business'&&businessView!=='registry')nextUrl.searchParams.set('view',businessView)
+    if(layer==='flows'||layer==='home'||layer==='business')for(const id of areaIds)nextUrl.searchParams.append('area',id)
+    if(layer==='home'&&viewSystem)nextUrl.searchParams.set('system',viewSystem)
+    if(layer==='home'&&(homeEntry==='business'||homeEntry==='logical'))nextUrl.searchParams.set('map',homeEntry)
+    if(layer==='home'&&homeEntry==='logical'&&logicalRegister)nextUrl.searchParams.set('view','register')
+    if(layer==='home'&&homeEntry==='logical'&&viewSystem&&dependencyDirection!=='all')nextUrl.searchParams.set('dependency',dependencyDirection)
+    if(layer==='home'&&homeFocusSystemId)nextUrl.searchParams.set('focus',homeFocusSystemId)
+    // Preserve a direct link to a selected VM/flow while bootstrapping Topology.
+    // The section router must not erase inspector-specific query parameters
+    // before the Topology component can restore its selected object.
+    if(layer==='topology'&&window.location.pathname===nextUrl.pathname){
+      for(const key of ['component','flow']){
+        const id=new URLSearchParams(window.location.search).get(key)
+        if(id)nextUrl.searchParams.set(key,id)
+      }
+    }
+    const personalId=pendingPersonalView||(activePersonalLink?.layer===layer&&savedViews.some(v=>v.id===activePersonalLink.id&&JSON.stringify(v.config)===currentConfigKey)?activePersonalLink.id:'')
+    if(personalId)nextUrl.searchParams.set('personalView',personalId)
+    const next=nextUrl.pathname+nextUrl.search
+    if(window.location.pathname+window.location.search===next)return
+    const currentRoute=parseWorkspaceRoute(window.location)
+    if(replacePersonal||(location.pathname==='/'&&currentRoute.layer===layer)||(layer==='infrastructure'&&componentView==='resources'&&currentRoute.layer===layer&&!currentRoute.systemId&&new URLSearchParams(location.search).get('view')==='resources')){
+      writeWorkspaceUrl(next,true)
+    }else if(layer==='systems'&&currentRoute.passportId&&currentRoute.passportId===nextUrl.searchParams.get('passport')){
+      writeWorkspaceUrl(next,true)
+    }else{
+      writeWorkspaceUrl(next)
+    }
+  },[layer,viewSystem,inspectorOpen,selected,inspectorExpanded,homeFocusSystemId,selectedFlow,linkedFlowCard,flowView,componentView,homeEntry,logicalRegister,dependencyDirection,areaIds,businessView,equipmentOpen,systemsShowTechnologyInventory,pendingPersonalView,activePersonalLink,currentConfigKey,personalViews,personalOwner])
+  function applyPersonalView(saved:PersonalView){
+    const v=saved.config
+    if(v.layer!==workspaceLayer||!canOpenSection(authProfile,tokenReady,v.layer))return false
+    if(('system' in v&&v.system&&!objects.some(o=>o.id===v.system))||
+      (v.layer==='flows'&&((v.focus&&!infra.some(o=>o.id===v.focus))||(v.flowId&&!flows.some(f=>f.id===v.flowId))))||
+      ('areas' in v&&v.areas.some(id=>!categories.some(c=>'business:'+c.id===id)&&!processes.some(p=>'business:process:'+p.id===id)))){
+      setPersonalViewError('Сохранённый контекст недоступен. Вид не применён.')
+      return false
+    }
+    if(!leaveWorkspace())return false
+    setPersonalViewError('');setViewSelection(saved.id);setTeamViewSelection('')
+    setWorkspaceFiltersBySection(previous=>({...previous,[v.layer]:{query:v.query,kind:v.kind,verification:v.verification}}))
+    if(v.layer==='systems'){setSystemPdFilter(v.pd);setSystemProtectionFilter(v.protection);setViewSystem('');setEquipmentOpen(false);setSystemsShowTechnologyInventory(false)}
+    if(v.layer==='business'){setBusinessView('registry');setAreaIds(v.areas);setViewSystem('')}
+    if(v.layer==='infrastructure'){setViewSystem(v.system);setComponentView(v.mode);setComponentGroupMode(v.group);setShowExternalDependencies(v.external);setZoneMode(v.zones);setFocusedComponent('')}
+    if(v.layer==='flows'){setViewSystem(v.system);setAreaIds(v.areas);setFlowView(v.mode);setFlowLayoutOrientation(v.orientation);setFlowLayoutDensity(v.density);setFlowSystemOverview(v.overview);setFlowDetailPreference(v.detail);setGroupFlowEdges(v.group);setFlowComponentFocus(v.focus);setSelectedFlow(v.flowId);setFlowFocusOnly(v.focusOnly);setFlowDepth(v.depth);setFlowDirection(v.direction);setFlowComponentQuery('')}
+    setActivePersonalLink({id:saved.id,layer:v.layer})
+    return true
+  }
+  useEffect(()=>{
+    if(!pendingPersonalView||!viewCollectionsReady||tokenReady&&!authProfile||personalViews.owner!==personalOwner)return
+    const latest=readPersonalViews(personalOwner)
+    const saved=latest.find(v=>v.id===pendingPersonalView&&v.config.layer===workspaceLayer)
+    setPersonalViews({owner:personalOwner,views:latest})
+    replaceRestoredPersonalUrl.current=true
+    if(!saved)setPersonalViewError('Личный вид не найден в этом браузере или недоступен.')
+    else applyPersonalView(saved)
+    setPendingPersonalView('')
+  },[pendingPersonalView,viewCollectionsReady,tokenReady,authProfile,personalViews,personalOwner,workspaceLayer])
+  // A bookmark describes a particular saved state; do not retain its ID
+  // after manual navigation or filter/layout changes.
+  useEffect(()=>{
+    if(!activePersonalLink)return
+    const saved=savedViews.find(v=>v.id===activePersonalLink.id)
+    if(!saved||JSON.stringify(saved.config)!==currentConfigKey){setActivePersonalLink(null);setViewSelection('')}
+  },[activePersonalLink,currentConfigKey,personalViews,personalOwner])
+  function beginPersonalMutation(){
+    if(!personalOwner||personalMutationRef.current)return null
+    const operation={owner:personalOwner,id:Symbol()}
+    personalMutationRef.current=operation;setPersonalViewBusy(true)
+    return operation
+  }
+  const personalMutationCurrent=(operation:{owner:string;id:symbol})=>personalOwnerRef.current===operation.owner&&personalMutationRef.current===operation
+  function finishPersonalMutation(operation:{owner:string;id:symbol}){
+    if(personalMutationRef.current===operation){personalMutationRef.current=null;setPersonalViewBusy(false)}
+  }
+  async function saveCurrentView(){
+    if(!personalOwner||!config||!validConfig(config)||!viewCollectionsReady||personalMutationRef.current)return
     const name=window.prompt('Название представления (например, Только критичные потоки)')
     if(!name?.trim())return
-    const view:SavedWorkspaceView={id:crypto.randomUUID(),name:name.trim().slice(0,80),layer:workspaceLayer,query:workspaceQuery,kind:workspaceKind,verification:workspaceVerified,...(workspaceLayer==='flows'?{flowLayoutOrientation,flowLayoutDensity,flowSystemOverview,flowDepth,flowDirection}:{})}
-    const next=[...savedViews.filter(v=>v.name!==view.name||v.layer!==view.layer),view].slice(-30)
-    try{localStorage.setItem(VIEWS_STORAGE_KEY,JSON.stringify(next));setSavedViews(next);setViewSelection(view.id);setNotice('Представление сохранено в этом браузере')}catch{setError('Не удалось сохранить представление в браузере')}
+    const title=name.trim().slice(0,80),operation=beginPersonalMutation()
+    if(!operation)return
+    try{
+      const changed=await mutatePersonalViews(operation.owner,()=>personalMutationCurrent(operation),latest=>{
+        const existing=latest.find(v=>v.name===title&&v.config.layer===config.layer)
+        if(!existing&&latest.length>=PERSONAL_VIEW_LIMIT)throw new PersonalViewCapacityError()
+        const view:PersonalView={id:existing?.id||crypto.randomUUID(),name:title,config}
+        return {views:[...latest.filter(v=>v.id!==view.id),view],result:view}
+      })
+      if(changed&&personalMutationCurrent(operation)){
+        const view=changed.result
+        setPersonalViews({owner:operation.owner,views:readPersonalViews(operation.owner)})
+        setViewSelection(view.id);setActivePersonalLink({id:view.id,layer:view.config.layer});setPersonalViewError('');setNotice('Представление сохранено в этом браузере')
+      }
+    }catch(error){if(personalMutationCurrent(operation))setPersonalViewError(error instanceof PersonalViewCapacityError?'Достигнут лимит 30 личных видов. Удалите ненужный или обновите существующий.':'Не удалось сохранить представление в браузере')}
+    finally{finishPersonalMutation(operation)}
   }
   function selectSavedView(id:string){
-    setViewSelection(id)
-    const saved=savedViews.find(v=>v.id===id&&v.layer===workspaceLayer)
-    if(!saved)return
-    setWorkspaceQuery(saved.query);setWorkspaceKind(saved.kind);setWorkspaceVerified(saved.verification);if(saved.layer==='flows'){setFlowLayoutOrientation(saved.flowLayoutOrientation||'horizontal');setFlowLayoutDensity(saved.flowLayoutDensity||'normal');setFlowSystemOverview(saved.flowSystemOverview??false);setFlowDepth(saved.flowDepth??1);setFlowDirection(saved.flowDirection||'both')}
+    if(!id){setViewSelection('');setActivePersonalLink(null);return}
+    const latest=readPersonalViews(personalOwner)
+    const saved=latest.find(v=>v.id===id&&v.config.layer===workspaceLayer)
+    setPersonalViews({owner:personalOwner,views:latest})
+    if(saved&&viewCollectionsReady)applyPersonalView(saved)
+    else if(!saved){setViewSelection('');setActivePersonalLink(null);setPersonalViewError('Личный вид не найден в этом браузере или недоступен.')}
   }
-  function deleteSavedView(){
-    const next=savedViews.filter(v=>v.id!==viewSelection)
-    try{localStorage.setItem(VIEWS_STORAGE_KEY,JSON.stringify(next));setSavedViews(next);setViewSelection('')}catch{setError('Не удалось удалить представление')}
+  async function deleteSavedView(){
+    if(!personalOwner||!activeSavedViews.some(v=>v.id===viewSelection)||personalMutationRef.current)return
+    const id=viewSelection,operation=beginPersonalMutation()
+    if(!operation)return
+    try{
+      const changed=await mutatePersonalViews(operation.owner,()=>personalMutationCurrent(operation),latest=>({views:latest.filter(v=>v.id!==id),result:id}))
+      if(changed&&personalMutationCurrent(operation)){
+        setPersonalViews({owner:operation.owner,views:readPersonalViews(operation.owner)})
+        setViewSelection('');setActivePersonalLink(null);setPersonalViewError('')
+      }
+    }catch{if(personalMutationCurrent(operation))setPersonalViewError('Не удалось удалить представление')}
+    finally{finishPersonalMutation(operation)}
   }
+  const selectedPersonalView=activeSavedViews.find(v=>v.id===viewSelection)
   const activeSystemFilters=[workspaceKind!=='all',systemPdFilter!=='all',systemProtectionFilter!=='all'].filter(Boolean).length
   const workspaceFilters=<div className="workspaceFilters workspaceFiltersCompact">
     <input aria-label="Фильтр по названию" placeholder="Поиск по разделу…" value={workspaceQuery} onChange={e=>setWorkspaceQuery(e.target.value)}/>
@@ -1201,8 +1346,8 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     {layer==='flows'&&<select aria-label="Фильтр достоверности" value={workspaceVerified} onChange={e=>setWorkspaceVerified(e.target.value)}><option value="all">Все статусы</option><option value="draft">Черновик</option><option value="assumed">Предположение</option><option value="verified">Подтверждено</option></select>}
     <button type="button" onClick={()=>{setWorkspaceQuery('');setWorkspaceKind('all');setWorkspaceVerified('all');if(layer==='systems'){setSystemPdFilter('all');setSystemProtectionFilter('all')}}} disabled={!workspaceQuery&&workspaceKind==='all'&&workspaceVerified==='all'&&(layer!=='systems'||(systemPdFilter==='all'&&systemProtectionFilter==='all'))}>Сбросить</button>
     <div className="workspaceViewMenu"><button type="button" aria-expanded={viewsMenuOpen} aria-controls="workspace-view-options" onClick={()=>setViewsMenuOpen(v=>!v)}>Сохранённые виды {viewsMenuOpen?'▴':'▾'}</button>
-    {viewsMenuOpen&&<div id="workspace-view-options" className="workspaceViewOptions"><label>Личный вид<select aria-label="Сохранённое представление" value={activeSavedViews.some(v=>v.id===viewSelection)?viewSelection:''} onChange={e=>selectSavedView(e.target.value)}><option value="">Выбрать…</option>{activeSavedViews.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></label><div className="workspaceViewActions"><button type="button" onClick={saveCurrentView}>Сохранить вид</button><button type="button" disabled={!activeSavedViews.some(v=>v.id===viewSelection)} onClick={deleteSavedView}>Удалить вид</button></div>
-    <label>Вид команды<select aria-label="Командное представление" value={teamViews.some(v=>v.id===teamViewSelection&&v.layer===workspaceLayer)?teamViewSelection:''} onChange={e=>applyTeamView(e.target.value)}><option value="">Выбрать…</option>{teamViews.filter(v=>v.layer===workspaceLayer).map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></label><div className="workspaceViewActions"><button type="button" onClick={saveTeamView}>Сохранить для команды</button><button type="button" disabled={!teamViews.some(v=>v.id===teamViewSelection&&v.layer===workspaceLayer)} onClick={removeTeamView}>Удалить общий вид</button></div>{teamViewError&&<small role="status">{teamViewError}</small>}</div>}</div>
+    {viewsMenuOpen&&<div id="workspace-view-options" className="workspaceViewOptions"><label>Личный вид<select aria-label="Сохранённое представление" value={selectedPersonalView?viewSelection:''} disabled={!personalOwner||!viewCollectionsReady||personalViewBusy} onChange={e=>selectSavedView(e.target.value)}><option value="">Выбрать…</option>{activeSavedViews.map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></label><div className="workspaceViewActions"><button type="button" onClick={saveCurrentView} disabled={!personalOwner||!config||!viewCollectionsReady||personalViewBusy}>Сохранить вид</button><button type="button" disabled={!selectedPersonalView||personalViewBusy} onClick={deleteSavedView}>Удалить вид</button></div>{personalViewBusy&&<small role="status">Сохранение личных видов…</small>}{selectedPersonalView&&<small><a href={personalViewUrl(selectedPersonalView)} onClick={e=>{e.preventDefault();selectSavedView(selectedPersonalView.id)}}>Ссылка на личный вид</a> · только в этом браузере</small>}{!personalOwner&&<small>Личные виды доступны при персональном входе или в отдельном браузерном режиме.</small>}{hasUnownedViews()&&<small>Прежние виды без владельца сохранены отдельно и не перенесены автоматически.</small>}
+    <label>Вид команды (общие фильтры)<select aria-label="Командное представление" value={visibleTeamViews.some(v=>v.id===teamViewSelection&&v.layer===workspaceLayer)?teamViewSelection:''} disabled={!teamCanRead||teamViewBusy} onChange={e=>applyTeamView(e.target.value)}><option value="">Выбрать…</option>{visibleTeamViews.filter(v=>v.layer===workspaceLayer).map(v=><option key={v.id} value={v.id}>{v.name}</option>)}</select></label>{teamCanWrite&&<div className="workspaceViewActions"><button type="button" disabled={teamViewBusy} onClick={saveTeamView}>Сохранить для команды</button><button type="button" disabled={teamViewBusy||!visibleTeamViews.some(v=>v.id===teamViewSelection&&v.layer===workspaceLayer)} onClick={removeTeamView}>Удалить общий вид</button></div>}{teamViewError&&<small role="status">{teamViewError}</small>}</div>}</div>{personalViewError&&<small role="alert">{personalViewError}</small>}
   </div>
     const segmentName=(id:string|null)=>segments.find(s=>s.id===id)?.name||'Не указано'
   const zones=Array.from(new Set(scopedItems.map(i=>nics.find(n=>n.item_id===i.id)?.zone_id||String(i.details.security_zone||'Зона неизвестна'))))
@@ -1447,6 +1592,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     return true
   }
   function openSection(id:Section){
+    if(pendingPersonalView){setPendingPersonalView('');setPersonalViewError('')}
     if(id==='flows'){openFlowWorkspace('',false);return}
     if(!leaveWorkspace())return
     if(id==='home'||id==='systems')setViewSystem('')
@@ -1596,7 +1742,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
               onClick={()=>openSection(id)}>{label}</button>
           })}
       </nav>
-        {(canWrite('systems')||canWrite('infrastructure')||canWrite('networks')||canWrite('flows')||canWrite('import'))&&<div className="globalCommands"><details className="layerActions">
+        {!pendingPersonalView&&(canWrite('systems')||canWrite('infrastructure')||canWrite('networks')||canWrite('flows')||canWrite('import'))&&<div className="globalCommands"><details className="layerActions">
           <summary className="actionButton" aria-label="Создать или импортировать"><ActionIcon action="add" label="Создать или импортировать"/></summary>
           <div className="layerActionMenu">
             {canWrite('systems')&&<button onClick={()=>{setPassportEditId('');setComponentInspectId('');setRegistryOpen(null);setCreateObjectOpen(true)}}>Система</button>}
@@ -1646,6 +1792,12 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
       {notice && <div className="notice" role="status">{notice}<button onClick={()=>setNotice('')}>×</button></div>}
       {error && <div className="error" role="alert">{error}<button onClick={() => setError('')}>×</button></div>}
 
+      {pendingPersonalView?<section className="sectionScene" aria-label="Восстановление личного вида">
+        <p role="status">{error?'Личный вид не удалось загрузить.':'Восстанавливаем сохранённый контекст…'}</p>
+        <p className="hint">Проверяем доступ и точные объекты реестра.</p>
+        {error&&<button type="button" onClick={()=>location.reload()}>Повторить загрузку</button>}
+        <button type="button" onClick={()=>{replaceRestoredPersonalUrl.current=true;setPendingPersonalView('');setPersonalViewError('');setActivePersonalLink(null)}}>Открыть раздел без вида</button>
+      </section>:<>
       {navSection==='systems'&&<SectionHeader title="Системы" views={systemsTabs} actions={<>
         <button type="button" onClick={()=>openSection('home')}>Общая карта</button>
         {canWrite('systems')&&<ActionButton action="add" label="Создать ИС" className="primary" onClick={()=>{setPassportEditId('');setCreateObjectOpen(true)}}/>}
@@ -1991,6 +2143,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
           </div></>}
         </>}
       </section>}
+      </>}
     </main>
     {systemDataId&&<SystemDataMap request={request} systems={objects} components={infra} flows={flows} processes={processes} initialSystemId={systemDataId} onClose={()=>setSystemDataId('')} onOpenFlow={id=>{setSelectedFlow(id);setSystemDataId('');setFlowDataOpen(true)}}/>}
     {networkPathOpen&&<NetworkPathCatalog security={securityTab} systems={objects} canEditAssets={canWrite('networks')} request={request} flows={flows} components={infra} interfaces={nics} segments={segments} initialFlowId={selectedFlow} onClose={()=>{setSecurityTab(false);setNetworkPathOpen(false)}}/>}

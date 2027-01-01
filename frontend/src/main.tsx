@@ -40,7 +40,7 @@ import WikiLinksPanel,{WikiLinksDisclosure} from './WikiLinksPanel'
 import {DiagramComponentLabel,DiagramNodeLabel,diagramCardStyle} from './DiagramVisual'
 import {useDiagramMeasurements} from './DiagramPortNode'
 import {SystemLogo,logoFromAttributes,prepareSystemLogo} from './SystemLogo'
-import {collectPerspectiveFacts,PerspectivePanel,type Perspective,type PerspectiveAccess} from './ArchitecturePerspectives'
+import {collectPerspectiveFacts,PerspectivePanel,perspectiveAvailability,loadingFactCollections,type FactCollections,type FactAvailability,type Perspective,type PerspectiveAccess} from './ArchitecturePerspectives'
 import {SystemSecurityEditor,SystemSecurityMarker,SystemSecuritySummary,readSystemSecurity,pdnLevelLabel,gisClassLabel,type SystemSecurityProfile} from './SystemSecurity'
 import SystemCommercial from './SystemCommercial'
 import SystemTechStack from './SystemTechStack'
@@ -138,11 +138,6 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return response.status === 204 ? undefined as T : response.json()
 }
 
-/** A role may lack a collection; hide only those resources, not login errors. */
-async function permittedCollection<T>(url:string):Promise<T[]>{
- try{return await request<T[]>(url)}
- catch(error){if(error instanceof ApiForbiddenError)return [];throw error}
-}
 function readComponentView() {
   const route=parseWorkspaceRoute(window.location)
   let value=new URLSearchParams(location.search).get('view')
@@ -633,6 +628,8 @@ function App() {
   const [activePersonalLink,setActivePersonalLink]=useState<{id:string;layer:Section}|null>(null)
   const [personalViewError,setPersonalViewError]=useState('')
   const [viewCollectionsReady,setViewCollectionsReady]=useState(false)
+  const [factCollections,setFactCollections]=useState<FactCollections>(loadingFactCollections)
+  const refreshGeneration=useRef(0)
   const [teamViews,setTeamViews]=useState<TeamView[]>([])
   const [teamViewSelection,setTeamViewSelection]=useState('')
   const [teamViewError,setTeamViewError]=useState('')
@@ -773,36 +770,76 @@ function App() {
   const [dirty, setDirty] = useState(false)
 
   const refresh = useCallback(async () => {
-    setFlowCollectionLoaded(false);setViewCollectionsReady(false)
-    const loadBase=()=>Promise.all([permittedCollection<Obj>('/api/objects'),permittedCollection<Rel>('/api/relations'),permittedCollection<Diagram>('/api/diagrams')])
-    const loadComponents=()=>Promise.all([permittedCollection<Infra>('/api/infra'),permittedCollection<Flow>('/api/flows')])
-    const loadNetworks=()=>Promise.all([permittedCollection<Segment>('/api/networks'),permittedCollection<Nic>('/api/network-interfaces')])
-    const loadBusiness=()=>Promise.all([permittedCollection<Category>('/api/business/categories'),permittedCollection<BusinessProcess>('/api/business/processes'),permittedCollection<BusinessLink>('/api/business/system-links')])
-    let d:Diagram[]
-    // A direct personal bookmark needs all of its canonical context before
-    // rendering the section. Independent reads are parallel, and their data
-    // is published together so successive unscoped computations do not
-    // delay restoration on a large registry.
-    if(readPersonalViewId(location.search)){
-      const loadToken=accessToken,loadOpenAccess=openAccess
-      const [[o,r,diagrams],[i,f],[net,interfaces],[cat,proc,links]]=await Promise.all([loadBase(),loadComponents(),loadNetworks(),loadBusiness()])
-      if(loadToken!==accessToken||loadOpenAccess!==openAccess)return
-      d=diagrams
-      setObjects(o);setRelations(r);setDiagrams(d);setInfra(i);setFlows(f);setSegments(net);setNics(interfaces)
-      setCategories(cat);setProcesses(proc);setBusinessLinks(links);setFlowCollectionLoaded(true);setViewCollectionsReady(true)
-    }else{
-      const [o,r,diagrams]=await loadBase();d=diagrams
-      setObjects(o);setRelations(r);setDiagrams(d)
-      const [i,f]=await loadComponents();setInfra(i);setFlows(f);setFlowCollectionLoaded(true)
-      const [net,interfaces]=await loadNetworks();setSegments(net);setNics(interfaces)
-      const [cat,proc,links]=await loadBusiness();setCategories(cat);setProcesses(proc);setBusinessLinks(links);setViewCollectionsReady(true)
+    const generation=++refreshGeneration.current,loadToken=accessToken,loadOpenAccess=openAccess
+    const current=()=>generation===refreshGeneration.current&&loadToken===accessToken&&loadOpenAccess===openAccess
+    const atomic=Boolean(readPersonalViewId(location.search))
+    setFlowCollectionLoaded(false);setViewCollectionsReady(false);setFactCollections(loadingFactCollections)
+    const errors:unknown[]=[]
+    // A denied collection is not proof of an empty register. Keep the legacy
+    // empty-array adapter for inaccessible sections, but mark its facts unavailable.
+    const load=async<T,>(url:string):Promise<{rows:T[]|undefined;status:FactAvailability}>=>{
+      try{return {rows:await request<T[]>(url),status:'ready'}}
+      catch(error){
+        if(error instanceof ApiForbiddenError)return {rows:[],status:'unavailable'}
+        if(atomic)throw error
+        errors.push(error);return {rows:undefined,status:'unavailable'}
+      }
     }
-    if (d.length && !diagramId) {
-      let preferred=''
-      try{preferred=sessionStorage.getItem('architecture-hub:logical-diagram')||''}catch{/* Use the first available diagram. */}
-      const active=d.find(diagram=>diagram.id===preferred)||d[0]
-      setDiagramId(active.id)
-      setPositions(active.positions || {})
+    const group=(...statuses:FactAvailability[]):FactAvailability=>statuses.every(status=>status==='ready')?'ready':'unavailable'
+    const loadBase=()=>Promise.all([load<Obj>('/api/objects'),load<Rel>('/api/relations'),load<Diagram>('/api/diagrams')])
+    const loadComponents=()=>Promise.all([load<Infra>('/api/infra'),load<Flow>('/api/flows')])
+    const loadNetworks=()=>Promise.all([load<Segment>('/api/networks'),load<Nic>('/api/network-interfaces')])
+    const loadBusiness=()=>Promise.all([load<Category>('/api/business/categories'),load<BusinessProcess>('/api/business/processes'),load<BusinessLink>('/api/business/system-links')])
+    let d:Diagram[]=[]
+    try{
+      // Direct bookmarks keep atomic publication and never render partly
+      // restored workspace context. Ordinary views can use independent facts.
+      if(atomic){
+        const [[o,r,diagrams],[i,f],[net,interfaces],[cat,proc,links]]=await Promise.all([loadBase(),loadComponents(),loadNetworks(),loadBusiness()])
+        if(!current())return
+        d=diagrams.rows!
+        setObjects(o.rows!);setRelations(r.rows!);setDiagrams(d);setInfra(i.rows!);setFlows(f.rows!);setSegments(net.rows!);setNics(interfaces.rows!)
+        setCategories(cat.rows!);setProcesses(proc.rows!);setBusinessLinks(links.rows!);setFlowCollectionLoaded(true);setViewCollectionsReady(true)
+        setFactCollections({base:o.status,components:i.status,flows:f.status,networks:group(net.status,interfaces.status),business:group(proc.status,links.status)})
+      }else{
+        const [o,r,diagrams]=await loadBase()
+        if(!current())return
+        // A failed base load cannot establish the canonical context.
+        if(errors.length)throw errors[0]
+        d=diagrams.rows!
+        setObjects(o.rows!);setRelations(r.rows!);setDiagrams(d)
+        setFactCollections(previous=>({...previous,base:o.status}))
+        const [i,f]=await loadComponents()
+        if(!current())return
+        if(i.rows)setInfra(i.rows)
+        if(f.rows){setFlows(f.rows);setFlowCollectionLoaded(true)}
+        setFactCollections(previous=>({...previous,components:i.status,flows:f.status}))
+        const [net,interfaces]=await loadNetworks()
+        if(!current())return
+        if(net.rows)setSegments(net.rows)
+        if(interfaces.rows)setNics(interfaces.rows)
+        setFactCollections(previous=>({...previous,networks:group(net.status,interfaces.status)}))
+        const [cat,proc,links]=await loadBusiness()
+        if(!current())return
+        if(cat.rows)setCategories(cat.rows)
+        if(proc.rows)setProcesses(proc.rows)
+        if(links.rows)setBusinessLinks(links.rows)
+        setFactCollections(previous=>({...previous,business:group(proc.status,links.status)}))
+        setViewCollectionsReady(errors.length===0)
+      }
+      if (d.length && !diagramId) {
+        let preferred=''
+        try{preferred=sessionStorage.getItem('architecture-hub:logical-diagram')||''}catch{/* Use the first available diagram. */}
+        const active=d.find(diagram=>diagram.id===preferred)||d[0]
+        setDiagramId(active.id);setPositions(active.positions || {})
+      }
+      if(errors.length)throw errors[0]
+    }catch(error){
+      if(!current())return
+      // Never strand a spinner after a settled failure, or publish a stale
+      // response from a superseded refresh or account.
+      setFactCollections(previous=>Object.fromEntries(Object.entries(previous).map(([key,status])=>[key,status==='loading'?'unavailable':status])) as FactCollections)
+      throw error
     }
   }, [diagramId])
 
@@ -1720,7 +1757,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   const perspectiveAccess:PerspectiveAccess={overview:true,business:canSee('systems')&&canSee('business'),application:canSee('systems')&&canSee('infrastructure'),data:canSee('systems')&&canSee('flows')&&canSee('infrastructure'),network:canSee('systems')&&canSee('networks')&&canSee('infrastructure'),security:canSee('systems'),services:canSee('systems')&&canSee('infrastructure')}
   const perspectiveFacts=useMemo(()=>collectPerspectiveFacts({systems:objects,components:infra,flows,processes,links:businessLinks,networks:segments,interfaces:nics}),[objects,infra,flows,processes,businessLinks,segments,nics])
   const activePerspective=perspectiveAccess[perspective]?perspective:'overview'
-  const architectureMap=<ArchitectureHome perspective={activePerspective} perspectiveAccess={perspectiveAccess} perspectiveFacts={perspectiveFacts} perspectiveReady={viewCollectionsReady} onPerspectiveChange={view=>{setPerspective(view);if(inspectorOpen&&perspectiveFacts.has(selected))setPanelTab(view==='overview'?'overview':'perspectives')}} scopeControls={relationScope} editAction={relationEditAction} flowSystemId={viewSystem} onFlowSystemChange={setViewSystem} selectedAreaIds={areaIds} setSelectedAreaIds={setAreaIds} onOpenFlow={openFlowCard} onNavigationLockChange={setMapNavigationLocked} mode={layer==='business'?'business':flowMapActive?flowView:homeEntry} logical={{
+  const architectureMap=<ArchitectureHome perspective={activePerspective} perspectiveAccess={perspectiveAccess} perspectiveFacts={perspectiveFacts} perspectiveAvailability={perspectiveAvailability(activePerspective,factCollections)} onPerspectiveChange={view=>{setPerspective(view);if(inspectorOpen&&perspectiveFacts.has(selected))setPanelTab(view==='overview'?'overview':'perspectives')}} scopeControls={relationScope} editAction={relationEditAction} flowSystemId={viewSystem} onFlowSystemChange={setViewSystem} selectedAreaIds={areaIds} setSelectedAreaIds={setAreaIds} onOpenFlow={openFlowCard} onNavigationLockChange={setMapNavigationLocked} mode={layer==='business'?'business':flowMapActive?flowView:homeEntry} logical={{
         relations, positions, saveRelation:canWrite('systems')?async (draft,id)=>{
           const saved=await request<Rel>(id?'/api/relations/'+encodeURIComponent(id):'/api/relations',{
             method:id?'PUT':'POST',body:JSON.stringify(draft)
@@ -2171,7 +2208,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
           <button className={panelTab==='monitoring'?'current':''} onClick={()=>setPanelTab('monitoring')}>Мониторинг</button>
           <button className={panelTab==='incidents'?'current':''} onClick={()=>setPanelTab('incidents')}>Инциденты</button><button className={panelTab==='knowledge'?'current':''} onClick={()=>setPanelTab('knowledge')}>База знаний</button>
         </div>
-        {panelTab==='perspectives'&&detail.kind==='system'&&canSee('systems')&&<PerspectivePanel row={perspectiveFacts.get(detail.id)} view={activePerspective} access={perspectiveAccess} ready={viewCollectionsReady} onChange={setPerspective}
+        {panelTab==='perspectives'&&detail.kind==='system'&&canSee('systems')&&<PerspectivePanel row={perspectiveFacts.get(detail.id)} view={activePerspective} access={perspectiveAccess} availability={perspectiveAvailability(activePerspective,factCollections)} onRetry={()=>{setError('');void refresh().catch(e=>setError(String(e)))}} onChange={setPerspective}
           onOpenProcess={id=>{if(leaveWorkspace())setBusinessPassportId(id)}}
           onOpenComponent={id=>{if(leaveWorkspace()){setComponentInspectId(id);setComponentInspectTab('passport')}}}
           onOpenFlow={openFlowCard}

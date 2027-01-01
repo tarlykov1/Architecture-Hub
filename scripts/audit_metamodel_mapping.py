@@ -55,6 +55,30 @@ def _uuid(value) -> str | None:
         return None
 
 
+def _multi_node_parent_cycles(components: dict) -> set:
+    """Identify exact members of each stored multi-node parent cycle.
+
+    Walk each functional-graph path once, following raw stored references.
+    Self-parent and dangling references have separate diagnostics; tails
+    leading to a cycle are not themselves cycle members.
+    """
+    visited, cyclic = set(), set()
+    for start in components:
+        path, indexes = [], {}
+        key = start
+        while key in components and key not in visited:
+            if key in indexes:
+                cycle = path[indexes[key]:]
+                if len(cycle) > 1:
+                    cyclic.update(cycle)
+                break
+            indexes[key] = len(path)
+            path.append(key)
+            key = components[key]["parent_id"]
+        visited.update(path)
+    return cyclic
+
+
 def inspect_mapping(path: Path, include_ids: bool = False) -> tuple[dict, int]:
     if not path.is_file():
         return {"status": "BLOCKED", "reason": "SQLite snapshot not found"}, 3
@@ -87,6 +111,8 @@ def inspect_mapping(path: Path, include_ids: bool = False) -> tuple[dict, int]:
     by_id = {table: {row[columns[0]]: row for row in rows[table]}
              for table, columns in TABLE_COLUMNS.items()}
     systems = {key for key, row in by_id["objects"].items() if row["kind"] == "system"}
+    component_rows = by_id["infrastructure_items"]
+    parent_cycles = _multi_node_parent_cycles(component_rows)
     cmdb_ids = {}
     stats = {}
     details = []
@@ -139,6 +165,11 @@ def inspect_mapping(path: Path, include_ids: bool = False) -> tuple[dict, int]:
                 ref("parent_id", "infrastructure_items", nullable=True)
                 if row["parent_id"] == raw_id:
                     findings.add("self_parent")
+                parent = component_rows.get(row["parent_id"])
+                if parent is not None and parent["system_id"] != row["system_id"]:
+                    findings.add("cross_system_parent")
+                if raw_id in parent_cycles:
+                    findings.add("parent_cycle")
             elif table == "relations":
                 ref("source_id", "objects", required_kind="system")
                 ref("target_id", "objects", required_kind="system")

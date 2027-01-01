@@ -806,6 +806,9 @@ class TechnologyObservationInput(BaseModel):
             raise ValueError("Monitoring observation timestamp needs a timezone")
         if self.observed_at > datetime.now(timezone.utc) + timedelta(minutes=5):
             raise ValueError("Monitoring observation cannot be timestamped in the future")
+        # SQLite drops the offset, so normalize before persistence. Historical
+        # naive timestamps cannot be repaired without their original offset.
+        self.observed_at = self.observed_at.astimezone(timezone.utc)
         return self
 
 
@@ -1994,27 +1997,45 @@ def record_technology_observation(system_id: UUID, technology_id: UUID,
     return row
 
 
+@app.get("/api/systems/{system_id}/technology-source-claims")
+def list_technology_source_claims(system_id: UUID, db: Session = Depends(db_session)):
+    """Explicit latest claims per source/field; not the truncated observation history."""
+    from .monitoring import MonitoringSource, MonitoringLink
+    from .technology_claims import technology_claims
+    _contract_system(db, system_id)
+    technologies = db.scalars(select(SystemTechnology).where(SystemTechnology.system_id == system_id)).all()
+    observations = db.scalars(select(SystemTechnologyObservation).where(
+        SystemTechnologyObservation.system_id == system_id)).all()
+    return technology_claims(technologies, observations, db.scalars(select(MonitoringSource)).all(),
+                             db.scalars(select(MonitoringLink)).all())
+
+
 @app.get("/api/technology-inventory")
 def technology_inventory(q: str = Query(default="", max_length=200),
                          environment: str = Query(default="", max_length=24),
                          category: str = Query(default="", max_length=36),
+                         conflicts_only: bool = Query(default=False),
                          db: Session = Depends(db_session)):
     """Cross-IS inventory for vulnerability triage – no host scans or CVE guesses.
 
     Observations are explicitly labelled as monitor-reported, not verified by Hub.
     """
-    from .monitoring import MonitoringSource
+    from .monitoring import MonitoringSource, MonitoringLink
+    from .technology_claims import technology_claims, utc
     tech_rows = db.scalars(select(SystemTechnology).order_by(
         SystemTechnology.name, SystemTechnology.version, SystemTechnology.id)).all()
     systems = {row.id:row.name for row in db.scalars(select(ArchitectureObject)).all()}
     components = {row.id:row.name for row in db.scalars(select(InfrastructureItem)).all()}
-    monitors = {row.id:row.name for row in db.scalars(select(MonitoringSource)).all()}
+    monitor_rows = db.scalars(select(MonitoringSource)).all()
+    monitors = {row.id:row.name for row in monitor_rows}
     observations = db.scalars(select(SystemTechnologyObservation)
                               .order_by(SystemTechnologyObservation.observed_at.desc(),
                                         SystemTechnologyObservation.id.desc())).all()
     latest = {}
     for obs in observations:
         latest.setdefault(obs.technology_id, obs)
+    source_claims = technology_claims(tech_rows, observations, monitor_rows,
+                                     db.scalars(select(MonitoringLink)).all())
     today = datetime.now(timezone.utc).date()
     output = []
     for row in tech_rows:
@@ -2023,9 +2044,13 @@ def technology_inventory(q: str = Query(default="", max_length=200),
         if category and row.category != category:
             continue
         obs = latest.get(row.id)
+        claims = source_claims[str(row.id)]
+        if conflicts_only and not any(claims[key] for key in ("version_disagreement", "reachability_disagreement", "passport_disagreement")):
+            continue
         values = (row.name, row.version, row.category, row.environment,
                   systems.get(row.system_id, ""), components.get(row.component_id, ""),
-                  obs.observed_version if obs else "")
+                  obs.observed_version if obs else "",
+                  *(claim["value"] for claim in claims["claims"] if claim["field"] == "version"))
         if q and q.strip().casefold() not in " ".join(str(value) for value in values).casefold():
             continue
         output.append({
@@ -2040,8 +2065,9 @@ def technology_inventory(q: str = Query(default="", max_length=200),
             "out_of_support":bool(row.support_end_date and row.support_end_date < today),
             "observed_version":obs.observed_version if obs else "",
             "reachable":obs.reachable if obs else None,
-            "observed_at":obs.observed_at.isoformat() if obs else None,
+            "observed_at":utc(obs.observed_at).isoformat() if obs else None,
             "observation_source":monitors.get(obs.source_id, "") if obs else "",
+            "source_claims": claims,
             "version_mismatch":bool(obs and row.version and obs.observed_version
                                     and obs.observed_version != row.version),
         })

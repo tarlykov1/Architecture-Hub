@@ -1,11 +1,12 @@
 import React, {useEffect,useState} from 'react'
 import './technologyInventory.css'
+import TechnologySourceClaims,{type SourceClaims} from './TechnologySourceClaims'
 
 type RecordItem={
  id:string;system_id:string;system_name:string;component_id:string|null;component_name:string
  name:string;category:string;version:string;environment:string;lifecycle:string;verification:string
  support_end_date:string|null;out_of_support:boolean;observed_version:string;reachable:boolean|null
- observed_at:string|null;observation_source:string;version_mismatch:boolean
+ observed_at:string|null;observation_source:string;version_mismatch:boolean;source_claims?:SourceClaims
 }
 type Response={count:number;items:RecordItem[]}
 const categoryLabels:Record<string,string>={language:'Язык',framework:'Фреймворк',runtime:'Runtime',database:'СУБД',middleware:'Middleware',platform:'Платформа',os:'ОС',integration:'Интеграция',tool:'Инструмент',other:'Прочее'}
@@ -20,6 +21,7 @@ export default function TechnologyInventory({request,onOpenSystem}:{
  const [query,setQuery]=useState('')
  const [env,setEnv]=useState('')
  const [category,setCategory]=useState('')
+ const [conflictsOnly,setConflictsOnly]=useState(false)
  const [result,setResult]=useState<Response>({count:0,items:[]})
  const [busy,setBusy]=useState(false)
  const [error,setError]=useState('')
@@ -31,6 +33,7 @@ export default function TechnologyInventory({request,onOpenSystem}:{
    if(query.trim())params.set('q',query.trim())
    if(env)params.set('environment',env)
    if(category)params.set('category',category)
+   if(conflictsOnly)params.set('conflicts_only','true')
    try{
     const rows=await request<Response>('/api/technology-inventory?'+params,{signal:controller.signal})
     if(!controller.signal.aborted)setResult(rows)
@@ -41,13 +44,14 @@ export default function TechnologyInventory({request,onOpenSystem}:{
    }
   },200)
   return ()=>{window.clearTimeout(timer);controller.abort()}
- },[request,query,env,category])
+ },[request,query,env,category,conflictsOnly])
  return <section className="technologyInventory" aria-label="Реестр технологий всех ИС">
   <div role="group" aria-label="Фильтры технологий" className="technologyInventoryFilters">
    <label>Технология, версия или ИС<input aria-label="Поиск технологии и версии" value={query} placeholder="PostgreSQL, Python 3.11, Windows…" onChange={e=>setQuery(e.target.value)}/></label>
    <label>Среда<select aria-label="Среда инвентаризации" value={env} onChange={e=>setEnv(e.target.value)}><option value="">Все среды</option>{Object.entries(envLabels).map(([key,value])=><option key={key} value={key}>{value}</option>)}</select></label>
    <label>Категория<select aria-label="Категория технологии" value={category} onChange={e=>setCategory(e.target.value)}><option value="">Все категории</option>{Object.entries(categoryLabels).map(([key,value])=><option key={key} value={key}>{value}</option>)}</select></label>
-   <button type="button" disabled={!query&&!env&&!category} onClick={()=>{setQuery('');setEnv('');setCategory('')}}>Сбросить</button>
+   <label className="technologyInventoryConflictFilter"><input type="checkbox" checked={conflictsOnly} onChange={e=>setConflictsOnly(e.target.checked)}/> Только расхождения</label>
+   <button type="button" disabled={!query&&!env&&!category&&!conflictsOnly} onClick={()=>{setQuery('');setEnv('');setCategory('');setConflictsOnly(false)}}>Сбросить</button>
   </div>
   {error&&<p role="alert">{error}</p>}
   <p role="status">Найдено записей: {result.count}</p>
@@ -58,7 +62,7 @@ export default function TechnologyInventory({request,onOpenSystem}:{
     <td>{item.version||'Не указана'}{item.version_mismatch&&<strong className="technologyInventoryWarning">Версии различаются</strong>}</td>
     <td><button type="button" onClick={()=>onOpenSystem(item.system_id)}>{item.system_name||'Неизвестная ИС'}</button><small>{item.component_name||'ИС в целом'}</small></td>
     <td>{envLabels[item.environment]||item.environment}<small>{item.verification==='verified'?'Подтверждено':item.verification==='assumed'?'Предположение':'Не проверено'}</small></td>
-    <td>{item.observed_at?<><span>{item.reachable===null?'Доступность неизвестна':item.reachable?'Доступна':'Недоступна'}</span><small>Версия: {item.observed_version||'Нет данных'}</small><small>{shortDate(item.observed_at)} · {item.observation_source||'Источник не указан'}{stale(item.observed_at)?' · Устаревшая проверка':''}</small></>:<span>Нет проверки</span>}</td>
+    <td>{item.observed_at?<><small>Последнее сообщение мониторинга</small><span>{item.reachable===null?'Доступность неизвестна':item.reachable?'Доступна':'Недоступна'}</span><small>Версия: {item.observed_version||'Нет данных'}</small><small>{shortDate(item.observed_at)} · {item.observation_source||'Источник не указан'}{stale(item.observed_at)?' · Устаревшая проверка':''}</small></>:<span>Нет проверки</span>}<TechnologySourceClaims data={item.source_claims}/></td>
     <td>{item.out_of_support?<strong className="technologyInventoryWarning">Поддержка закончилась</strong>:item.support_end_date?shortDate(item.support_end_date):'Не указано'}</td>
    </tr>)}</tbody>
   </table></div>

@@ -1,5 +1,6 @@
 import React, {useEffect,useMemo,useState} from 'react'
 import './systemTechStack.css'
+import TechnologySourceClaims,{type SourceClaims} from './TechnologySourceClaims'
 
 type Category='language'|'framework'|'runtime'|'database'|'middleware'|'platform'|'os'|'integration'|'tool'|'other'
 type Env='prod'|'test'|'dev'|'stage'|'other'|'unknown'
@@ -26,6 +27,7 @@ export default function SystemTechStack({systemId,components,readOnly,request}:{
  const base='/api/systems/'+systemId
  const [rows,setRows]=useState<Technology[]>([])
  const [observations,setObservations]=useState<Observation[]>([])
+ const [claims,setClaims]=useState<Record<string,SourceClaims>>({})
  const [sources,setSources]=useState<Source[]>([])
  const [links,setLinks]=useState<Link[]>([])
  const [loading,setLoading]=useState(true)
@@ -38,20 +40,22 @@ export default function SystemTechStack({systemId,components,readOnly,request}:{
  const localComponents=useMemo(()=>components.filter(item=>item.system_id===systemId),[components,systemId])
  const componentMap=useMemo(()=>new Map(localComponents.map(item=>[item.id,item.name])),[localComponents])
  const load=async()=>{
-  const [technologies,checks,monitorSources,monitorLinks]=await Promise.all([
+  const [technologies,checks,monitorSources,monitorLinks,sourceClaims]=await Promise.all([
    request<Technology[]>(base+'/technologies'),request<Observation[]>(base+'/technology-observations'),
-   request<Source[]>('/api/monitoring/sources').catch(()=>[] as Source[]),request<Link[]>('/api/monitoring/links').catch(()=>[] as Link[])
+   request<Source[]>('/api/monitoring/sources').catch(()=>[] as Source[]),request<Link[]>('/api/monitoring/links').catch(()=>[] as Link[]),
+   request<Record<string,SourceClaims>>(base+'/technology-source-claims')
   ])
-  setRows(technologies);setObservations(checks);setSources(monitorSources);setLinks(monitorLinks)
+  setRows(technologies);setObservations(checks);setSources(monitorSources);setLinks(monitorLinks);setClaims(sourceClaims)
  }
  useEffect(()=>{
   let active=true
-  setLoading(true);setError('');setNotice('');setEditorOpen(false);setEditingId('')
+  setLoading(true);setRows([]);setObservations([]);setClaims({});setError('');setNotice('');setEditorOpen(false);setEditingId('')
   Promise.all([
    request<Technology[]>(base+'/technologies'),request<Observation[]>(base+'/technology-observations'),
-   request<Source[]>('/api/monitoring/sources').catch(()=>[] as Source[]),request<Link[]>('/api/monitoring/links').catch(()=>[] as Link[])
-  ]).then(([technologies,checks,monitorSources,monitorLinks])=>{
-   if(active){setRows(technologies);setObservations(checks);setSources(monitorSources);setLinks(monitorLinks)}
+   request<Source[]>('/api/monitoring/sources').catch(()=>[] as Source[]),request<Link[]>('/api/monitoring/links').catch(()=>[] as Link[]),
+   request<Record<string,SourceClaims>>(base+'/technology-source-claims')
+  ]).then(([technologies,checks,monitorSources,monitorLinks,sourceClaims])=>{
+   if(active){setRows(technologies);setObservations(checks);setSources(monitorSources);setLinks(monitorLinks);setClaims(sourceClaims)}
   }).catch(e=>{if(active)setError('Не удалось загрузить технологический стек: '+String(e))})
    .finally(()=>{if(active)setLoading(false)})
   return()=>{active=false}
@@ -124,6 +128,7 @@ export default function SystemTechStack({systemId,components,readOnly,request}:{
        {discrepancy&&<strong className="systemTechStackWarning">Обнаруженная версия отличается от указанной в паспорте</strong>}
        {observation.notes&&<span>Комментарий: {observation.notes}</span>}
       </div>:<p className="systemTechStackHint">Фактическая версия и доступность пока не проверялись.</p>}
+     <TechnologySourceClaims data={claims[item.id]}/>
      {monitors.length?<div className="systemTechStackSources">
        <small>Разрешённые источники мониторинга:</small>
        {monitors.map(({link,source})=>{

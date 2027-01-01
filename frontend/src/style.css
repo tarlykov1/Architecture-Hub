@@ -1166,3 +1166,18 @@ button:disabled{cursor:not-allowed;opacity:.55}
 
 .flowContextUniqueCount{font-size:13px;font-weight:600;color:#233347;line-height:1.4}
 .flowDataCount{flex-wrap:wrap;gap:6px 12px}
+
+/* Exact directed bundle selection shared by the read-only component graph. */
+.componentFlowBundle{min-width:0;margin:8px 0;padding:12px;border:1px solid var(--hub-line);border-radius:10px;background:var(--hub-surface,#fff);color:var(--hub-ink,#252937)}
+.componentFlowBundle header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.componentFlowBundle h3{margin:0;font-size:15px}
+.componentFlowBundle p{margin:5px 0;color:var(--hub-muted);font-size:12px;overflow-wrap:anywhere}
+.componentFlowBundle header>button{flex:none;font-size:20px;line-height:1;padding:7px 10px}
+.componentFlowBundle ul{list-style:none;padding:0;margin:10px 0 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:8px;max-height:34vh;overflow:auto}
+.componentFlowBundle li{display:grid;gap:5px;padding:9px;min-width:0;border:1px solid var(--hub-line);border-radius:8px;overflow-wrap:anywhere}
+.componentFlowBundle li strong{font-size:13px}
+.componentFlowBundle li small,.componentFlowBundle li code{font-size:11px;color:var(--hub-muted);overflow-wrap:anywhere;white-space:normal}
+.componentFlowBundle li a{font-size:12px;color:var(--hub-accent);padding:4px 0;font-weight:600}
+
+.miniArchitecture .boardSelectableEdgeLabel{cursor:pointer;line-height:1.35;z-index:10}
+.miniArchitecture .boardSelectableEdgeLabel:focus-visible,.miniArchitecture .boardSelectableEdgeLabel:hover{outline:2px solid var(--hub-accent,#5346c7);outline-offset:2px}

@@ -9,7 +9,7 @@ import { RegistrySelection } from './RegistrySelection'
 declare const __BUILD_REVISION__: string
 declare const __BUILD_TIME__: string
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ReactFlow, Background, Controls, type Connection, type Edge, type Node, type NodeChange, MarkerType, Position } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
@@ -55,6 +55,7 @@ import {scopedFlowIds} from './flowScope'
 import {shouldShowSystemsOverview} from './flowDetail'
 import {groupComponents,type ComponentGroupMode} from './componentGroups'
 import {ReciprocalEdge} from './ReciprocalEdge'
+import {ComponentFlowBundle} from './ComponentFlowBundle'
 import {ObstacleAwareEdge} from './ObstacleAwareEdge'
 import {ReadonlyFlowNode,autoFlowPorts,type FlowPortPair} from './flowPorts'
 
@@ -266,6 +267,8 @@ function App() {
   const [kisPreview,setKisPreview] = useState<any>(null)
   const [kisResult,setKisResult] = useState('')
   const [focusedComponent,setFocusedComponent]=useState('')
+  const [drillBundle,setDrillBundle]=useState<{pair:string;system:string;ids:string[]}|null>(null)
+  const drillBundleTrigger=useRef<HTMLElement|null>(null)
   const [impactMode,setImpactMode]=useState(false)
   const [diagramEditMode,setDiagramEditMode]=useState(false)
   const [boardHasPendingChanges,setBoardHasPendingChanges]=useState(false)
@@ -1329,7 +1332,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   const impactPaths=impactMode&&focusActive?impactRoutes(focusedComponent,scopedFlows,scopedIds):[]
   const drillNodes:Node[] = scopedItems.map((i,n)=>({id:i.id,type:'readonlyFlowNode',position:(savedComponentPoint(i.id)||drillPositions[i.id]||{x:(n%4)*260,y:Math.floor(n/4)*155}),data:{label:<DiagramComponentLabel name={i.name} kind={i.kind} subtitle={objects.find(o=>o.id===i.system_id)?.name||'ИС не указана'} detail={i.kind+' · '+String(i.details.environment||'Среда не задана')} purpose={i.description?.trim()||String(i.details.purpose||i.details.role||'Назначение не описано')} external={externalIds.has(i.id)} onInspect={()=>{setComponentDraftOwner('');setComponentInspectId(i.id);setComponentInspectTab('passport')}}/>},style:diagramCardStyle({background:i.details.environment==='TEST'?'#fff5e7':viewMode==='security'?'#eaf5f2':'#ffffff',border:i.id===focusedComponent?'1px solid var(--hub-accent)':externalIds.has(i.id)?'2px dashed #c48a4d':'1px solid var(--hub-line)',boxShadow:i.id===focusedComponent?'inset 0 0 0 1px var(--hub-accent)':undefined,opacity:focusActive&&!visibleFocus.has(i.id)?0.28:1})}))
   // Multiple technical flows between the same components share one visual lane.
-  // Individual flow records remain available in the component flow inspector.
+  // Resolve the exact directed anchor bundle on selection; never choose an arbitrary peer.
   const flowAnchorFor=(flow:Flow):FlowPortPair=>{
     const saved=boardViewFlowAnchors[flow.id]
     if(saved)return saved
@@ -1343,6 +1346,18 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     const pair=[flow.source_id,flow.target_id,anchor.source_handle,anchor.target_handle].join('|')
     drillFlowGroups.set(pair,[...(drillFlowGroups.get(pair)||[]),flow])
   }
+  function closeDrillBundle(restoreFocus=false){
+    setDrillBundle(null)
+    if(restoreFocus)requestAnimationFrame(()=>{if(drillBundleTrigger.current?.isConnected)drillBundleTrigger.current.focus({preventScroll:true})})
+  }
+  function selectDrillEdge(pair:string){
+    const group=drillFlowGroups.get(pair)
+    if(!group?.length||!mayLeaveComponentPassport())return
+    setComponentDraftOwner('')
+    drillBundleTrigger.current=document.activeElement instanceof HTMLElement?document.activeElement:null
+    setComponentInspectId('');setSelectedFlow('');setFocusedComponent('')
+    setDrillBundle({pair,system:viewSystem,ids:group.map(f=>f.id).sort()})
+  }
   const drillEdges:Edge[]=Array.from(drillFlowGroups.entries()).map(([pair,pairFlows])=>{
     const first=pairFlows[0]
     const highlighted=impactMode?(visibleFocus.has(first.source_id)&&impacted.has(first.target_id)):(first.source_id===focusedComponent||first.target_id===focusedComponent)
@@ -1351,7 +1366,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     const caption=pairFlows.length>1?flowCountLabel(pairFlows.length):protocol||'Поток данных'
     const anchor=flowAnchorFor(first)
     return {id:'flow-pair:'+pair,source:first.source_id,target:first.target_id,sourceHandle:anchor.source_handle,targetHandle:anchor.target_handle,type:'obstacle-aware',
-      data:{reciprocal,caption,flowIds:pairFlows.map(f=>f.id)},
+      data:{reciprocal,caption,flowIds:pairFlows.map(f=>f.id),onSelect:()=>selectDrillEdge(pair),fullCaption:(pairFlows.length===1?(first.name||caption):caption)+' · '+(infra.find(i=>i.id===first.source_id)?.name||first.source_id)+' → '+(infra.find(i=>i.id===first.target_id)?.name||first.target_id)+' · '+anchor.source_handle+' / '+anchor.target_handle,labelOffsetY:0},
       label:reciprocal?undefined:caption,
       style:{stroke:focusActive&&highlighted?'#166cc2':pairFlows.some(f=>f.security==='unknown')?'#d58c40':'#369279',
         strokeWidth:focusActive&&highlighted?2:1.8,opacity:focusActive&&!highlighted?0.2:1},
@@ -1385,6 +1400,10 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
   })
   const renderedDrillNodes=isComponentGroupOverview?groupedDrillNodes:isComponentGroupDetail?drillNodes.filter(n=>groupMemberIds.has(n.id)):[...viewNetworkNodes,...drillNodes]
   const renderedDrillEdges=isComponentGroupOverview?groupedDrillEdges:isComponentGroupDetail?drillEdges.filter(e=>groupMemberIds.has(e.source)&&groupMemberIds.has(e.target)):drillEdges
+  const bundleMembers=drillBundle&&drillBundle.system===viewSystem&&layer==='infrastructure'&&componentView==='diagram'&&(!diagramEditMode||!!effectiveComponentGroupMode)
+    &&renderedDrillEdges.some(edge=>edge.id==='flow-pair:'+drillBundle.pair)?drillFlowGroups.get(drillBundle.pair):undefined
+  const bundleValid=!!bundleMembers&&bundleMembers.length>0&&bundleMembers.map(f=>f.id).sort().join('|')===drillBundle?.ids.join('|')
+  useEffect(()=>{if(drillBundle&&!bundleValid)setDrillBundle(null)},[drillBundle,bundleValid])
   const canWrite=(resource:PermissionLayer)=>canAccess(authProfile,tokenReady,resource,'write')
   const canSee=(section:Section)=>canOpenSection(authProfile,tokenReady,section)
   const currentWriteLayer=sectionWriteLayer(layer)
@@ -1409,7 +1428,7 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
     setComponentDraftOwner('');setPassportEditId('');closeRegistryEditor()
     setKisOpen(false);setCreateObjectOpen(false);setEditorOpen(false);setResourceCreateSystem('');setInventoryAssetId('');setViewsMenuOpen(false);setRegistrySelected([])
     setNetworkMatrix(false)
-    setExpandedFlowPair('');setFlowFocusOnly(false);setFlowComponentFocus('');setHighlightedFlowComponent('')
+    setExpandedFlowPair('');setDrillBundle(null);setFlowFocusOnly(false);setFlowComponentFocus('');setHighlightedFlowComponent('')
     setDiagramEditMode(false);setFlowEditMode(false);setBoardHasPendingChanges(false)
   }
   function leaveWorkspace(){
@@ -1777,7 +1796,11 @@ const filterInfra=(i:Infra)=>(!viewSystem||i.system_id===viewSystem)&&(workspace
           </div>}
           {drill && effectiveComponentGroupMode&&<div className="componentGroupBar" role="status">{isComponentGroupOverview?`Группы: ${displayedComponentCount} · компонентов: ${scopedItems.length} · потоки между группами: ${groupedComponents?.edges.reduce((n,e)=>n+e.count,0)||0}`:`Группа: ${groupedComponents?.nodes.find(group=>group.id===expandedComponentGroup)?.label||'Неизвестная'} · компонентов: ${displayedComponentCount}`}{expandedComponentGroup&&<button type="button" onClick={()=>{setExpandedComponentGroup('');setFocusedComponent('');setImpactMode(false)}}>← Ко всем группам</button>}</div>}
           {drill&&diagramEditMode&&!effectiveComponentGroupMode&&<ArchitectureBoard demoMode={!tokenReady} key={viewSystem} onDraftStateChange={setBoardHasPendingChanges} systemId={viewSystem} ownerName={objects.find(o=>o.id===viewSystem)?.name||''} ownerBySystemId={Object.fromEntries(objects.map(o=>[o.id,o.name]))} items={infra.filter(i=>i.system_id===viewSystem)} networks={segments} interfaces={nics} flows={flows} savedPositions={componentCanvasPositions[viewSystem]||{}} onPositionChange={node=>moveComponentOnCanvas(viewSystem,node)} request={request} onEditNetwork={id=>{const segment=segments.find(n=>n.id===id);if(segment)editNetwork(segment)}} onCommitted={async()=>{setInfra(await request<Infra[]>('/api/infra'));setFlows(await request<Flow[]>('/api/flows'));setSegments(await request<Segment[]>('/api/networks'));setNics(await request<Nic[]>('/api/network-interfaces'))}}/>}
-          {drill && (!diagramEditMode||!!effectiveComponentGroupMode) && <div className="miniArchitecture" data-active-graph="infrastructure"><ReactFlow minZoom={0.08} maxZoom={renderedDrillNodes.length<=2?0.85:1.2} fitViewOptions={{padding:0.22,maxZoom:renderedDrillNodes.length<=2?0.85:1.2}} key={drill.id+viewMode+(effectiveComponentGroupMode||'components')+expandedComponentGroup} nodes={componentMeasurements.apply(renderedDrillNodes)} edges={renderedDrillEdges} nodeTypes={{readonlyFlowNode:ReadonlyFlowNode}} edgeTypes={{reciprocal:ReciprocalEdge,'obstacle-aware':ObstacleAwareEdge}} onNodeClick={(_,node)=>{if(isComponentGroupOverview){setExpandedComponentGroup(node.id);setFocusedComponent('');setImpactMode(false)}else if(diagramEditMode&&componentCanvasTool==='connect'&&!effectiveComponentGroupMode){if(connectionStart&&connectionStart!==node.id){connectComponents({source:connectionStart,target:node.id,sourceHandle:null,targetHandle:null});setConnectionStart('')}else setConnectionStart(node.id)}else {setFocusedComponent(node.id);setComponentInspectId(node.id);setComponentInspectTab('passport')}}} onPaneClick={()=>{setFocusedComponent('');setConnectionStart('')}} onConnect={diagramEditMode&&!effectiveComponentGroupMode?connectComponents:undefined} onEdgeClick={(_,edge)=>{const pairFlows=visibleDrillFlows.filter(f=>f.source_id===edge.source&&f.target_id===edge.target);const flow=pairFlows[0];if(flow){setSelectedFlow(flow.id);setFocusedComponent(flow.source_id);setComponentInspectId(flow.source_id);setComponentInspectTab('flows')}}} fitView nodesConnectable={diagramEditMode&&!effectiveComponentGroupMode} nodesDraggable={diagramEditMode&&!effectiveComponentGroupMode&&componentCanvasTool==='move'} onNodesChange={changes=>{componentMeasurements.record(changes);if(!effectiveComponentGroupMode)updateComponentDrag(changes)}} onNodeDragStop={(_,node)=>{if(diagramEditMode&&!effectiveComponentGroupMode)moveComponentOnCanvas(viewSystem,node)}}><AutoFit maxFitZoom={renderedDrillNodes.length<=2?0.85:1.2} trackNodeBounds={viewNetworkNodes.length>0&&!effectiveComponentGroupMode} layoutKey={viewMode+(effectiveComponentGroupMode||'components')+expandedComponentGroup+JSON.stringify(boardViewLayout)+JSON.stringify(boardViewFlowAnchors)+visibleDrillFlows.map(f=>f.source_id+f.target_id).join('|')}/><Background gap={20}/><Controls showInteractive={false}/></ReactFlow></div>}
+          {bundleValid&&bundleMembers&&<ComponentFlowBundle key={drillBundle!.pair} flows={bundleMembers}
+            source={infra.find(i=>i.id===bundleMembers[0].source_id)?.name||bundleMembers[0].source_id}
+            target={infra.find(i=>i.id===bundleMembers[0].target_id)?.name||bundleMembers[0].target_id}
+            canOpen={canSee('flows')} onOpen={openFlowCard} onClose={()=>closeDrillBundle(true)}/>}
+          {drill && (!diagramEditMode||!!effectiveComponentGroupMode) && <div className="miniArchitecture" data-active-graph="infrastructure"><ReactFlow minZoom={0.08} maxZoom={renderedDrillNodes.length<=2?0.85:1.2} fitViewOptions={{padding:0.22,maxZoom:renderedDrillNodes.length<=2?0.85:1.2}} key={drill.id+viewMode+(effectiveComponentGroupMode||'components')+expandedComponentGroup} nodes={componentMeasurements.apply(renderedDrillNodes)} edges={renderedDrillEdges} nodeTypes={{readonlyFlowNode:ReadonlyFlowNode}} edgeTypes={{reciprocal:ReciprocalEdge,'obstacle-aware':ObstacleAwareEdge}} onNodeClick={(_,node)=>{closeDrillBundle();if(isComponentGroupOverview){setExpandedComponentGroup(node.id);setFocusedComponent('');setImpactMode(false)}else if(diagramEditMode&&componentCanvasTool==='connect'&&!effectiveComponentGroupMode){if(connectionStart&&connectionStart!==node.id){connectComponents({source:connectionStart,target:node.id,sourceHandle:null,targetHandle:null});setConnectionStart('')}else setConnectionStart(node.id)}else {setFocusedComponent(node.id);setComponentInspectId(node.id);setComponentInspectTab('passport')}}} onPaneClick={()=>{closeDrillBundle();setFocusedComponent('');setConnectionStart('')}} onConnect={diagramEditMode&&!effectiveComponentGroupMode?connectComponents:undefined} onEdgeClick={(_,edge)=>{if(edge.id.startsWith('flow-pair:'))selectDrillEdge(edge.id.slice('flow-pair:'.length))}} fitView nodesConnectable={diagramEditMode&&!effectiveComponentGroupMode} nodesDraggable={diagramEditMode&&!effectiveComponentGroupMode&&componentCanvasTool==='move'} onNodesChange={changes=>{componentMeasurements.record(changes);if(!effectiveComponentGroupMode)updateComponentDrag(changes)}} onNodeDragStop={(_,node)=>{if(diagramEditMode&&!effectiveComponentGroupMode)moveComponentOnCanvas(viewSystem,node)}}><AutoFit maxFitZoom={renderedDrillNodes.length<=2?0.85:1.2} trackNodeBounds={viewNetworkNodes.length>0&&!effectiveComponentGroupMode} layoutKey={viewMode+(effectiveComponentGroupMode||'components')+expandedComponentGroup+JSON.stringify(boardViewLayout)+JSON.stringify(boardViewFlowAnchors)+visibleDrillFlows.map(f=>f.source_id+f.target_id).join('|')}/><Background gap={20}/><Controls showInteractive={false}/></ReactFlow></div>}
           {viewMode==='security'&&!diagramEditMode&&<div className="networkZones">{zones.map(z=><article key={z} className="zoneCard"><h3>{segments.find(s=>s.id===z)?.name||z}</h3>{scopedItems.filter(i=>(nics.find(n=>n.item_id===i.id)?.zone_id||String(i.details.security_zone||'Зона неизвестна'))===z).map(i=><button key={i.id} onClick={()=>setSelected(i.system_id)}><strong>{i.name}</strong><small>{nics.filter(n=>n.item_id===i.id).map(n=>n.name+' · '+segmentName(n.vrf_id)+' · '+segmentName(n.vlan_id)).join('; ')||'Сетевой интерфейс не задан'}</small></button>)}</article>)}</div>}
           {viewMode==='security'&&!diagramEditMode&&<div className="networkLegend">Цвет стрелки: зелёный – указан тип защиты; оранжевый – неизвестно. Наличие TLS не подтверждает защиту всего маршрута. Неподтверждённые параметры требуют проверки.</div>}
           </>}

@@ -427,7 +427,6 @@ export default function ArchitectureHome({perspective,perspectiveAccess,perspect
  </div>
  const toolbarControls=<>
  {scopeControls}
- {!showLogicalRegister&&<PerspectiveSelect value={activePerspective} access={perspectiveAccess} onChange={onPerspectiveChange} disabled={editingLayers||editingSystems}/>}
  {logicalMode&&<div className="logicalRelationSwitch" role="group" aria-label="Представление логических связей">
    <button type="button" aria-pressed={!showLogicalRegister} onClick={()=>logical.onRegisterChange(false)}>Схема</button>
    <button type="button" aria-pressed={showLogicalRegister} disabled={editingSystems} onClick={()=>logical.onRegisterChange(true)}>Реестр</button>
@@ -437,6 +436,7 @@ export default function ArchitectureHome({perspective,perspectiveAccess,perspect
      onClick={()=>logical.onDirectionChange(direction)}>{label}</button>)}
  </div>}
  <div className="homeMapTools"><input ref={mapSearchRef} aria-label="Поиск на карте" value={searchInput} onChange={e=>setQuery(e.target.value)} placeholder="ИС, ВМ или компонент…"/><Disclosure label={mode==='flows'&&selectedAreas.length?'Фильтры и слои · '+selectedAreas.length:'Фильтры и слои'}><select aria-label="Контур карты" value={environment} onChange={e=>setEnvironment(e.target.value)}><option value="all">Все контуры</option>{environments.map(e=><option key={e} value={e}>{e}</option>)}</select>
+ {!showLogicalRegister&&<PerspectiveSelect value={activePerspective} access={perspectiveAccess} onChange={onPerspectiveChange} disabled={editingLayers||editingSystems}/>}
   {!sequence&&!showLogicalRegister&&<details className="homeMapLayersDisclosure"><summary>Слои карты <span aria-hidden="true">▾</span></summary><div className="homeMapLayers" aria-label="Слои карты">{([['systems','Информационные системы']] as const).map(([key,label])=><label key={key}><input type="checkbox" checked={layers[key]} onChange={e=>setLayers(old=>({...old,[key]:e.target.checked}))}/>{label}</label>)}</div></details>}{mode==='flows'&&areaFilters}</Disclosure></div>
   {logicalFocus&&<label className="logicalRelationDepth"><input type="checkbox" checked={showChains} disabled={editingSystems} onChange={event=>setShowChains(event.target.checked)}/> Включить цепочки зависимостей</label>}
  {editAction}

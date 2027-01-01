@@ -543,3 +543,12 @@ body :is(.editorBackdrop,.architectureDrawerBackdrop,.topologyNicBackdrop,.board
     max-width:100%; white-space:normal;
   }
 }
+
+@media (max-width:700px) {
+  .shell .workspaceFiltersCompact .workspaceViewMenu:has(.workspaceViewOptions) {
+    flex:1 1 100%;min-width:0;
+  }
+  .shell .workspaceFiltersCompact .workspaceViewOptions {
+    position:static;width:100%;max-width:100%;box-sizing:border-box;margin-top:6px;overflow-wrap:anywhere;
+  }
+}

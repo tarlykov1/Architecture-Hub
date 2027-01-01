@@ -1,6 +1,7 @@
 """Canonical flow/segment metadata must obey the owning registry grant."""
 from urllib.parse import quote
 from uuid import uuid4
+import pytest
 
 from fastapi.testclient import TestClient
 
@@ -93,3 +94,90 @@ def test_typed_passports_preserve_canonical_data_and_role_boundaries():
     finally:
         app.state.arch_hub_keys = original_keys
         app.state.arch_hub_open_access = original_open
+
+
+@pytest.mark.parametrize("kind", ["flow", "segment"])
+def test_governed_flow_and_segment_cannot_lose_readable_immutable_history(kind):
+    suffix = uuid4().hex
+    with TestClient(app) as c:
+        system = create(c, "/api/objects", {"kind": "system", "name": "Lifecycle " + suffix})
+        a = create(c, "/api/infra", {"kind": "vm", "system_id": system["id"], "name": "A " + suffix})
+        b = create(c, "/api/infra", {"kind": "vm", "system_id": system["id"], "name": "B " + suffix})
+        prefix, path, body = {
+            "flow": ("flow:", "/api/flows", {"source_id": a["id"], "target_id": b["id"], "verification": "draft"}),
+            "segment": ("segment:", "/api/networks", {"kind": "vlan", "verification": "assumed"}),
+        }[kind]
+        record = create(c, path, {**body, "name": "Governed " + prefix + suffix})
+        control = create(c, path, {**body, "name": "Ungoverned " + prefix + suffix})
+        key = prefix + record["id"]
+        metadata_url = "/api/cmdb/records/" + key
+        assert c.put(metadata_url, headers=ADMIN, json=metadata()).status_code == 200
+        assert c.post(metadata_url + "/verify", headers=ADMIN,
+                      json={"expected_revision": 1, "evidence": "Synthetic evidence"}).status_code == 200
+        before = c.get(metadata_url + "/history", headers=ADMIN).json()
+        rejected = c.delete(path + "/" + record["id"], headers=ADMIN)
+        assert rejected.status_code == 409, (prefix, rejected.text)
+        assert c.get(metadata_url, headers=ADMIN).status_code == 200
+        assert c.get(metadata_url + "/history", headers=ADMIN).json() == before
+        assert c.get(metadata_url, headers=ADMIN).json()["verification_status"] == "verified"
+        assert c.put(metadata_url, headers=ADMIN,
+                     json=metadata(2, lifecycle="retired", reason="Retired governance record")).status_code == 200
+        assert c.get(metadata_url, headers=ADMIN).json()["lifecycle"] == "retired"
+        assert c.delete(path + "/" + record["id"], headers=ADMIN).status_code == 409
+        assert c.get(metadata_url + "/history", headers=ADMIN).status_code == 200
+        assert c.delete(path + "/" + control["id"], headers=ADMIN).status_code == 204
+        assert c.get("/api/cmdb/records/" + prefix + control["id"], headers=ADMIN).status_code == 404
+
+
+@pytest.mark.parametrize("kind", ["flow", "segment"])
+def test_concurrent_governance_and_delete_cannot_create_orphan(kind):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    suffix = uuid4().hex
+    with TestClient(app) as c:
+        system = create(c, "/api/objects", {"kind": "system", "name": "Concurrent " + suffix})
+        a = create(c, "/api/infra", {"kind": "vm", "system_id": system["id"], "name": "A " + suffix})
+        b = create(c, "/api/infra", {"kind": "vm", "system_id": system["id"], "name": "B " + suffix})
+        prefix, path, body = {
+            "flow": ("flow:", "/api/flows", {"source_id": a["id"], "target_id": b["id"]}),
+            "segment": ("segment:", "/api/networks", {"kind": "vlan"}),
+        }[kind]
+        record = create(c, path, {**body, "name": "Concurrent " + kind + suffix})
+        key = prefix + record["id"]
+        metadata_url = "/api/cmdb/records/" + key
+        ready = Barrier(2)
+        def save():
+            ready.wait(timeout=10)
+            return c.put(metadata_url, headers=ADMIN, json=metadata()).status_code
+        def delete():
+            ready.wait(timeout=10)
+            return c.delete(path + "/" + record["id"], headers=ADMIN).status_code
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            saved, removed = pool.submit(save), pool.submit(delete)
+            result = (saved.result(timeout=30), removed.result(timeout=30))
+        assert result in {(200, 409), (404, 204)}, result
+        from app.main import SessionLocal, CmdbRecord, CmdbRecordAudit
+        from sqlalchemy import select
+        with SessionLocal() as db:
+            record_present = db.get(CmdbRecord, key) is not None
+            audit_present = db.scalar(select(CmdbRecordAudit.id).where(CmdbRecordAudit.ci_id == key)) is not None
+            assert record_present == audit_present == (result[0] == 200)
+        assert c.get(metadata_url, headers=ADMIN).status_code == (200 if result[0] == 200 else 404)
+
+
+def test_retained_audit_blocks_deletion_even_without_overlay():
+    from app.main import SessionLocal, CmdbRecord
+    suffix = uuid4().hex
+    with TestClient(app) as c:
+        segment = create(c, "/api/networks", {"kind": "zone", "name": "History-only " + suffix})
+        key = "segment:" + segment["id"]
+        url = "/api/cmdb/records/" + key
+        assert c.put(url, headers=ADMIN, json=metadata()).status_code == 200
+        before = c.get(url + "/history", headers=ADMIN).json()
+        # Simulated legacy drift on a disposable DB, not an available API action.
+        with SessionLocal() as db:
+            db.delete(db.get(CmdbRecord, key))
+            db.commit()
+        assert c.get(url + "/history", headers=ADMIN).json() == before
+        assert c.delete("/api/networks/" + segment["id"], headers=ADMIN).status_code == 409
+        assert c.get(url + "/history", headers=ADMIN).json() == before

@@ -1035,6 +1035,26 @@ def _cmdb_node(db: Session, ci_id: str) -> dict:
                         "business_process" if kind == "process" else item.kind}
 
 
+def _lock_typed_registry_item(db: Session, model, item_id: UUID):
+    """Serialize metadata writes and hard deletes of the same canonical row.
+
+    PostgreSQL locks the exact registry row; SQLite needs a write transaction
+    before the check, not a no-op UPDATE of technical fields. Called only
+    at the beginning of a mutation in a fresh request session.
+    """
+    if db.get_bind().dialect.name == "sqlite":
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    return db.scalar(select(model).where(model.id == item_id).with_for_update())
+
+
+def _guard_governed_delete(db: Session, ci_id: str) -> None:
+    if db.get(CmdbRecord, ci_id) is not None or db.scalar(
+            select(CmdbRecordAudit.id).where(CmdbRecordAudit.ci_id == ci_id).limit(1)) is not None:
+        raise HTTPException(409, "У записи есть паспорт КЕ или история проверки. "
+                            "Удаление запрещено; отметьте КЕ выведенной из эксплуатации. "
+                            "История остаётся доступной; архивирование отдельно не реализовано.")
+
+
 def _metadata_node(db: Session, ci_id: str, request: Request) -> dict:
     """Resolve a typed metadata passport without adding new graph identities.
 
@@ -1055,7 +1075,9 @@ def _metadata_node(db: Session, ci_id: str, request: Request) -> dict:
         item_id = UUID(raw_id)
     except (ValueError, TypeError):
         raise HTTPException(404, "Configuration item not found")
-    item = db.get(DataFlow if prefix == "flow" else NetworkSegment, item_id)
+    model = DataFlow if prefix == "flow" else NetworkSegment
+    item = (db.get(model, item_id) if request.method in {"GET", "HEAD"}
+            else _lock_typed_registry_item(db, model, item_id))
     ci_class = FLOW_CI_CLASS if prefix == "flow" else NETWORK_SEGMENT_CI_CLASS if item and item.kind in SEGMENT_KINDS else None
     if item is None or ci_class is None:
         raise HTTPException(404, "Configuration item not found")
@@ -2965,9 +2987,10 @@ def prune_deleted_board_references(db: Session, item_id: UUID, kind: str) -> Non
 
 @app.delete("/api/flows/{flow_id}", status_code=204)
 def delete_flow(flow_id: UUID, request: Request, db: Session = Depends(db_session)):
-    flow = db.get(DataFlow, flow_id)
+    flow = _lock_typed_registry_item(db, DataFlow, flow_id)
     if flow is None:
         raise HTTPException(status_code=404, detail="Flow not found")
+    _guard_governed_delete(db, "flow:" + str(flow_id))
     # A scenario step is a reference to this canonical technical flow. Never
     # silently erase or leave a broken architecture sequence on flow deletion.
     from .flow_scenarios import FlowScenarioStep
@@ -3480,9 +3503,10 @@ def delete_nic(interface_id: UUID, request: Request, db: Session = Depends(db_se
 
 @app.delete("/api/networks/{segment_id}", status_code=204)
 def delete_network(segment_id: UUID, request: Request, db: Session = Depends(db_session)):
-    segment = db.get(NetworkSegment, segment_id)
+    segment = _lock_typed_registry_item(db, NetworkSegment, segment_id)
     if segment is None:
         raise HTTPException(status_code=404, detail="Network not found")
+    _guard_governed_delete(db, "segment:" + str(segment_id))
     if db.scalars(select(NetworkInterface).where(
         (NetworkInterface.zone_id == segment_id) |
         (NetworkInterface.vlan_id == segment_id) |

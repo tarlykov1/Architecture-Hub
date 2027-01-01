@@ -91,8 +91,18 @@ for(const width of [1440,390])test('AH-VIEW-007 exact directed and anchored comp
  await expect(bundle).toContainText(target.name+' → '+source.name)
  await expect(bundle).toContainText(reverse.id)
  await expect(bundle).not.toContainText(first.id)
- await bundle.getByRole('button',{name:'Закрыть список потоков'}).click()
- await sharedButton.focus()
+ // A second keyboard target may be focused before the next animation frame.
+ // Close and move focus in the same browser task, then deliver pending frames.
+ // The previous bundle must not steal focus back from the new arrow.
+ await page.evaluate(async edgeId=>{
+  const close=document.querySelector<HTMLButtonElement>('.componentFlowBundle button[aria-label="Закрыть список потоков"]')!
+  const next=Array.from(document.querySelectorAll<HTMLButtonElement>('button[data-edge-id]')).find(el=>el.dataset.edgeId===edgeId)!
+  close.click()
+  next.focus()
+  await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))
+ },'flow-pair:'+ [source.id,target.id,shared.source_handle,shared.target_handle].join('|'))
+ await expect(bundle).toHaveCount(0)
+ await expect(sharedButton).toBeFocused()
  await page.keyboard.press('Enter')
  const exact=bundle.getByRole('link',{name:'Открыть поток '+second.name+' · '+second.id,exact:true})
  await expect(exact).toHaveAttribute('href','/flows?system='+system.id+'&card='+second.id)

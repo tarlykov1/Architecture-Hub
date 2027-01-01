@@ -152,6 +152,7 @@ export function DecisionExistingChanges({
   )
 
   function choose(nextKind:ExistingKind,nextId:string){
+    if(busy)return
     if(unsaved&&(nextId!==id||nextKind!==kind)&&
       !window.confirm('Есть несохранённые изменения действующего объекта. Отбросить их?'))return
     if(isNewArchitecture(nextKind)&&!nextId)nextId=crypto.randomUUID()
@@ -275,6 +276,9 @@ export function DecisionExistingChanges({
     </div>
     {editable&&<div className="decisionExistingEditor">
       <h4>Запланировать изменение</h4>
+      {busy&&<p role="status">Сохраняем изменения… Дождитесь завершения записи.</p>}
+      <fieldset disabled={busy} className="decisionExistingControls" aria-label="Параметры изменения">
+      <div className="decisionExistingControlGrid">
       <label>Тип объекта<select aria-label="Тип изменяемого объекта" value={kind}
         onChange={e=>{const next=e.target.value as ExistingKind;choose(next,next==='system'?selectedSystem?.id||'':'')}}>
         {selectedSystem&&<option value="system">Информационная система решения</option>}
@@ -333,6 +337,7 @@ export function DecisionExistingChanges({
       {kind==='new_business_link'&&<small>{businessProcesses?.length?'Связь с выбранным процессом появится только в проекте.':'Нет доступных процессов без связи с этой ИС.'}</small>}
       {kind==='business_link'&&<small>{businessLinks?.length?'Можно предложить роль ИС в процессе. Связь и её участники в реестре останутся прежними.':'Нет доступных связей с бизнес-процессами для изменения.'}</small>}
       {!id&&kind==='vm'&&<small>Для удаления ВМ сначала запланируйте удаление её подключённых потоков и отсоединение сетевых интерфейсов.</small>}
+      </div></fieldset>
     </div>}
   </section>
 }

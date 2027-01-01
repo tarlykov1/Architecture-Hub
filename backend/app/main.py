@@ -1293,15 +1293,23 @@ def update_cmdb_rule(rule_id: UUID, payload: CmdbRuleEdit, request: Request,
 def check_cmdb_relationship(source_id: str, target_id: str,
                             relation_kind: str = Query(pattern=r"^(supplies_data_to|integrates_with|depends_on)$"),
                             db: Session = Depends(db_session)):
+    """Read-only endpoint/class-policy preview, not a reservation or duplicate check."""
     source, target = _cmdb_node(db, source_id), _cmdb_node(db, target_id)
-    if source["ci_id"] == target["ci_id"]:
-        raise HTTPException(422, "Self-connection is not supported")
-    if relation_kind == "supplies_data_to" and (
-        not source_id.startswith("component:") or not target_id.startswith("component:")):
-        raise HTTPException(422, "Data flow endpoints must be components")
-    if relation_kind in {"integrates_with", "depends_on"} and (
-        not source_id.startswith("system:") or not target_id.startswith("system:")):
-        raise HTTPException(422, "System relation endpoints must be systems")
+    if relation_kind == "supplies_data_to":
+        if source["ci_id"] == target["ci_id"]:
+            raise HTTPException(422, "Self-connection is not supported")
+        if not source_id.startswith("component:") or not target_id.startswith("component:"):
+            raise HTTPException(422, "Data flow endpoints must be components")
+    else:
+        if not source_id.startswith("system:") or not target_id.startswith("system:"):
+            raise HTTPException(422, "System relation endpoints must be systems")
+        # A system: prefix is a lookup namespace, not proof of stored kind.
+        # Use the same canonical constraints as the relation writer, without
+        # changing legacy readers or converting old ArchitectureObject rows.
+        _validate_logical_relation_endpoints(
+            db, relation_kind, UUID(source["ci_id"].split(":", 1)[1]),
+            UUID(target["ci_id"].split(":", 1)[1]),
+        )
     return _relation_policy(db, relation_kind, source["ci_class"], target["ci_class"])
 
 
@@ -2154,16 +2162,20 @@ def add_relation(payload: RelationCreate, db: Session = Depends(db_session)):
     return _commit_logical_relation(rel, db)
 
 
-def _validate_logical_relation(payload: RelationCreate, db: Session, exclude_id: UUID | None = None):
-    if payload.source_id == payload.target_id:
+def _validate_logical_relation_endpoints(db: Session, kind: str, source_id: UUID, target_id: UUID):
+    if source_id == target_id:
         raise HTTPException(status_code=422, detail="Self-connections are not supported in MVP")
-    source = db.get(ArchitectureObject, payload.source_id)
-    target = db.get(ArchitectureObject, payload.target_id)
+    source = db.get(ArchitectureObject, source_id)
+    target = db.get(ArchitectureObject, target_id)
     if source is None or target is None:
         raise HTTPException(status_code=422, detail="Both objects must exist")
-    error = logical_relation_validation_error(payload.kind, source.kind, target.kind)
+    error = logical_relation_validation_error(kind, source.kind, target.kind)
     if error:
         raise HTTPException(status_code=422, detail=error)
+
+
+def _validate_logical_relation(payload: RelationCreate, db: Session, exclude_id: UUID | None = None):
+    _validate_logical_relation_endpoints(db, payload.kind, payload.source_id, payload.target_id)
     # Existing configurable CMDB class rules are applied after the static
     # canonical type contract. The generic IS map never stores technical flows.
     if payload.kind in RELATION_KINDS:

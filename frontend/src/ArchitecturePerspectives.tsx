@@ -6,6 +6,20 @@ export const perspectives=[
 ] as const
 export type Perspective=typeof perspectives[number][0]
 export type PerspectiveAccess=Record<Perspective,boolean>
+export type FactAvailability='loading'|'ready'|'unavailable'
+export type FactCollection='base'|'components'|'flows'|'networks'|'business'
+export type FactCollections=Record<FactCollection,FactAvailability>
+export const loadingFactCollections:FactCollections={base:'loading',components:'loading',flows:'loading',networks:'loading',business:'loading'}
+const dependencies:Record<Perspective,FactCollection[]>={
+  overview:[],business:['base','business'],application:['base','components'],
+  data:['base','components','flows'],network:['base','components','networks'],
+  security:['base'],services:['base','components'],
+}
+export function perspectiveAvailability(view:Perspective,collections:FactCollections):FactAvailability{
+  const statuses=dependencies[view].map(key=>collections[key])
+  return statuses.includes('unavailable')?'unavailable':statuses.includes('loading')?'loading':'ready'
+}
+
 type System={id:string;kind:string;name:string;attributes?:Record<string,unknown>}
 type Component={id:string;system_id:string;kind:string;name:string;parent_id?:string|null}
 type Flow={id:string;source_id:string;target_id:string;name:string;verification?:string}
@@ -53,13 +67,14 @@ export function PerspectiveSelect({value,access,onChange,disabled=false}:{value:
     {perspectives.filter(([id])=>access[id]).map(([id,label])=><option key={id} value={id}>{label}</option>)}
   </select></label>
 }
-export function perspectiveCaption(row:Facts|undefined,view:Perspective,ready:boolean){
+export function perspectiveCaption(row:Facts|undefined,view:Perspective,availability:FactAvailability){
   if(!row)return 'Тип требует проверки'
+  if(availability==='unavailable')return 'Факты недоступны'
+  if(availability==='loading')return 'Загрузка фактов…'
   if(view==='security'){
     const p=readSystemSecurity(row.system.attributes)
     return 'ПДн: '+(p.personal_data==='yes'?'да · '+pdnLevelLabel(p.pdn_level):p.personal_data==='no'?'нет':'не выяснено')
   }
-  if(!ready)return 'Загрузка фактов…'
   if(view==='business')return 'БП в реестре: '+new Set(row.processes.map(p=>p.process.id)).size
   if(view==='application')return 'Компонентов: '+row.components.length+' · ВМ: '+row.components.filter(c=>c.kind==='vm').length
   if(view==='data')return 'Потоков в реестре: '+row.flows.length
@@ -70,14 +85,14 @@ export function perspectiveCaption(row:Facts|undefined,view:Perspective,ready:bo
 
 const kindLabel:Record<string,string>={zone:'Зона',vlan:'VLAN',vrf:'VRF'}
 const verificationLabel:Record<string,string>={draft:'Черновик',assumed:'Предположение',verified:'Подтверждено'}
-export function PerspectivePanel({row,view,access,ready,onChange,onOpenProcess,onOpenComponent,onOpenFlow,onOpenData,onOpenNetwork}:{row:Facts|undefined;view:Perspective;access:PerspectiveAccess;ready:boolean;onChange:(value:Perspective)=>void;onOpenProcess:(id:string)=>void;onOpenComponent:(id:string)=>void;onOpenFlow:(id:string)=>void;onOpenData:()=>void;onOpenNetwork:(id:string)=>void}){
+export function PerspectivePanel({row,view,access,availability,onRetry,onChange,onOpenProcess,onOpenComponent,onOpenFlow,onOpenData,onOpenNetwork}:{row:Facts|undefined;view:Perspective;access:PerspectiveAccess;availability:FactAvailability;onRetry:()=>void;onChange:(value:Perspective)=>void;onOpenProcess:(id:string)=>void;onOpenComponent:(id:string)=>void;onOpenFlow:(id:string)=>void;onOpenData:()=>void;onOpenNetwork:(id:string)=>void}){
   const safeView=access[view]?view:'overview'
   if(!row)return <p role="status">Каноническая ИС не найдена.</p>
   const items=safeView==='services'?row.components.filter(c=>c.kind==='service'):row.components
   return <section className="architecturePerspectivePanel" aria-label="Ракурсы одной ИС" data-system-id={row.system.id}>
     <PerspectiveSelect value={safeView} access={access} onChange={onChange}/>
     <p className="hint">Одна ИС, факты из действующего реестра. Ракурс не меняет связи, координаты и свойства.</p>
-    {!ready&&safeView!=='security'?<p role="status">Загрузка доступных фактов…</p>:<>
+    {availability==='unavailable'?<><p role="status">Не удалось загрузить факты выбранного ракурса.</p><button type="button" onClick={onRetry}>Повторить загрузку фактов</button></>:availability==='loading'?<p role="status">Загрузка доступных фактов…</p>:<>
       {safeView==='overview'&&<p>Выберите ракурс для просмотра связанных фактов по ID этой ИС.</p>}
       {safeView==='business'&&<><h3>Участие в бизнес-процессах</h3>
         {row.processes.map(({process,role})=><button type="button" className="perspectiveFact" key={process.id+':'+role} data-fact-id={process.id} onClick={()=>onOpenProcess(process.id)}><strong>{process.name}</strong><small>Роль: {role||'не указана'}</small></button>)}

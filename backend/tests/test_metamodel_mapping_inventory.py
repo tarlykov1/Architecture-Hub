@@ -154,3 +154,50 @@ def test_mapping_distinguishes_uuid_aliases_from_cross_registry_ids_and_logical_
         "logical_dependency": 1, "legacy_logical_exchange": 3,
     }
     assert path.read_bytes() == before
+
+
+def test_component_hierarchy_inventory_detects_cross_system_parent_and_cycles(tmp_path, monkeypatch):
+    path = tmp_path / "synthetic-hierarchy.sqlite"
+    system, other, component = _seed(path, monkeypatch)
+    valid_child, valid_leaf, cross, a, b, c, tail, self_parent = (uuid4() for _ in range(8))
+    # Insert historical invalid placements in a disposable copy, not through
+    # the editor: its write validation already prevents these conditions.
+    with sqlite3.connect(path) as db:
+        for ident, owner, parent in (
+            (valid_child, system, system), (valid_leaf, system, valid_child),
+            (cross, system, component), (a, system, b), (b, system, c),
+            (c, system, a), (tail, system, a), (self_parent, other, self_parent),
+        ):
+            db.execute("INSERT INTO infrastructure_items(id,system_id,parent_id,kind,name,description,details) VALUES (?,?,?,?,?,?,?)",
+                       (ident.hex, owner.hex, parent.hex, "vm", "QA-WORK-private-hierarchy", "", "{}"))
+    before = path.read_bytes()
+    auditor = _auditor()
+    report, status = auditor.inspect_mapping(path)
+    assert status == 2, report
+    assert report["issues"] == {"cross_system_parent": 1, "parent_cycle": 3, "self_parent": 1}
+    assert "private_identity_mapping" not in report
+    assert all(str(ident) not in json.dumps(report) and ident.hex not in json.dumps(report)
+               for ident in (valid_child, valid_leaf, cross, a, b, c, tail, self_parent))
+    private, code = auditor.inspect_mapping(path, include_ids=True)
+    assert code == 2
+    findings = {row["stored_id"]: row["issues"] for row in private["private_identity_mapping"]
+                if row["table"] == "infrastructure_items"}
+    assert findings[cross.hex] == ["cross_system_parent"]
+    assert all(findings[ident.hex] == ["parent_cycle"] for ident in (a, b, c))
+    assert all(findings[ident.hex] == [] for ident in (valid_child, valid_leaf, tail))
+    assert findings[self_parent.hex] == ["self_parent"]
+    assert path.read_bytes() == before
+
+
+def test_component_hierarchy_inventory_accepts_valid_nested_tree(tmp_path, monkeypatch):
+    path = tmp_path / "synthetic-hierarchy-valid.sqlite"
+    system, _, _ = _seed(path, monkeypatch)
+    child, leaf = uuid4(), uuid4()
+    with sqlite3.connect(path) as db:
+        for ident, parent in ((child, system), (leaf, child)):
+            db.execute("INSERT INTO infrastructure_items(id,system_id,parent_id,kind,name,description,details) VALUES (?,?,?,?,?,?,?)",
+                       (ident.hex, system.hex, parent.hex, "vm", "QA-WORK-private-hierarchy", "", "{}"))
+    before = path.read_bytes()
+    report, status = _auditor().inspect_mapping(path)
+    assert status == 0 and report["issues"] == {}, report
+    assert path.read_bytes() == before
